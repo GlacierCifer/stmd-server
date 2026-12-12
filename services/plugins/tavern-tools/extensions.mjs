@@ -43,10 +43,15 @@ export function extensionRoots(ST_ROOT, userDir) {
     ];
 }
 
-/** 列出扩展目录（跳过点开头的与 third-party 这种容器目录本身的内容由 ST 管理，这里照常列出）。 */
+/** 列出扩展目录。
+ *  - 用户目录：全部列出（用户自己装的，包括手工拷贝的）；
+ *  - 全局目录：**只列 git 仓库**——public/scripts/extensions 下的 assets / gallery / expressions
+ *    这些是酒馆内置扩展，不是要清理的对象，列出来只会诱导误操作。
+ */
 export function listExtensions(ST_ROOT, userDir) {
     const out = [];
     for (const root of extensionRoots(ST_ROOT, userDir)) {
+        const isGlobal = root.label === '全局';
         let names = [];
         try {
             names = fs.readdirSync(root.dir);
@@ -57,12 +62,9 @@ export function listExtensions(ST_ROOT, userDir) {
             let stat;
             try { stat = fs.statSync(full); } catch { continue; }
             if (!stat.isDirectory()) continue;
-            out.push({
-                name,
-                scope: root.label,
-                path: full,
-                isRepo: fs.existsSync(path.join(full, '.git')),
-            });
+            const isRepo = fs.existsSync(path.join(full, '.git'));
+            if (isGlobal && !isRepo) continue;
+            out.push({ name, scope: root.label, path: full, isRepo });
         }
     }
     return out;
