@@ -14,6 +14,7 @@
  *   - 前端 BETA_FEATURES 里加一条，探测 `/api/plugins/tavern-tools/status` 并读 capabilities。
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -648,6 +649,18 @@ export async function init(router) {
     // 前端回来按 id 取回这段时间生成的内容。
     // [tt-test] 假 SSE 流：验证捕获/落库链路，不消耗 API
     // [tt-test] 客户端上线探针：记录版本与开关状态，用来判断前端到底加载了哪份代码
+    // [tt-test] 验证「gzip 上传」链路：只回传解析结果的摘要，不落盘、不回显内容。
+    // 前端把同一份 payload 分别用明文 / gzip 发一次，sha1 相同就说明 body-parser 正确解压了。
+    router.post('/echo-body', (req, res) => {
+        const raw = JSON.stringify(req.body ?? null);
+        res.json({
+            ok: true,
+            encoding: String(req.headers['content-encoding'] || ''),
+            valueLen: raw.length,
+            sha1: createHash('sha1').update(raw).digest('hex'),
+        });
+    });
+
     router.get('/gen-ping', (req, res) => {
         console.log('[tt-gen] ping ' + new Date().toISOString() + ' ' + (req.originalUrl || '').replace('/api/plugins/tavern-tools/gen-ping', ''));
         res.json({ ok: true });
