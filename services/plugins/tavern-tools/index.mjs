@@ -236,6 +236,22 @@ export async function init(router) {
             label: 'iOS 专属修复',
         };
 
+        // 启动加速（可选补丁）：目录存在就能用；默认一个都不应用
+        capabilities.perfPatches = {
+            available: fs.existsSync(path.join(ROOT, 'patches', 'perf')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/patches?group=perf',
+            label: '启动加速',
+        };
+
+        // 预设按需取：配合「启动瘦身」补丁，单读一个 OpenAI 预设文件
+        capabilities.presetOnDemand = {
+            available: fs.existsSync(path.join(ST_ROOT, 'data', USER_DIR, 'OpenAI Settings')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/preset',
+            label: '预设按需加载',
+        };
+
         res.json({ ok: true, name: info.id, version: VERSION, capabilities });
     });
 
@@ -388,13 +404,14 @@ export async function init(router) {
         }, 900);
     });
 
-    // ── iOS 专属修复（酒馆前端补丁）────────────────────────────
-    router.get('/patches', (_req, res) => {
+    // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
+    router.get('/patches', (req, res) => {
+        const group = typeof req.query?.group === 'string' ? req.query.group : undefined;
         res.json({
             ok: true,
             version: VERSION,
-            patches: listPatches(ROOT, ST_ROOT),
-            hint: '改的是酒馆前端文件：应用后刷新页面生效；酒馆升级会覆盖，回来重新应用即可。',
+            patches: listPatches(ROOT, ST_ROOT, { group }),
+            hint: '改的是酒馆前端 / 服务端文件：前端补丁刷新页面生效，服务端补丁（needsRestart）要重启酒馆。酒馆升级会覆盖，回来重新应用即可。',
         });
     });
 
@@ -412,6 +429,25 @@ export async function init(router) {
         if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
         const report = revertPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
+    });
+
+    // ── 预设按需加载（配合「启动瘦身」补丁）────────────────────
+    // 只读单个 OpenAI 预设文件：启动时不再把 45 个预设全发给浏览器，切换时按名字取一个。
+    // 只接受纯文件名（不含路径分隔符、不以点开头），防目录穿越。
+    router.get('/preset', (req, res) => {
+        const name = typeof req.query?.name === 'string' ? req.query.name : '';
+        if (!name || name !== path.basename(name) || name.startsWith('.')) {
+            return res.status(400).json({ ok: false, version: VERSION, reason: 'bad-name' });
+        }
+        const file = path.join(ST_ROOT, 'data', USER_DIR, 'OpenAI Settings', `${name}.json`);
+        try {
+            if (!fs.existsSync(file)) {
+                return res.status(404).json({ ok: false, version: VERSION, reason: 'not-found', name });
+            }
+            res.type('application/json').send(fs.readFileSync(file, 'utf8'));
+        } catch (error) {
+            res.status(500).json({ ok: false, version: VERSION, reason: String(error?.message || error) });
+        }
     });
 
     // ── 反代解耦：这两条原本只存在于 nginx，直连 8000 的人用不了 ──

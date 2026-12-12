@@ -1,0 +1,4 @@
+    // [tavern-tools] 预设按需取：服务端只下发「当前选中」的那一个，其余为 null（下标仍与名字对得上）。
+    openai_settings.forEach(function (item, i) {
+        openai_settings[i] = item ? JSON.parse(item) : null;
+    });

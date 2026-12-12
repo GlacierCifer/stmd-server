@@ -1,0 +1,6 @@
+/**
+ * Load OpenAI settings from backend data
+ * @param {any} data Settings data from backend
+ * @param {ChatCompletionSettings} settings Saved settings from backend
+ */
+function loadOpenAISettings(data, settings) {

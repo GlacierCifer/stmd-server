@@ -1,0 +1,22 @@
+// Load OpenAI preset settings
+// [tavern-tools] 预设按需取：先把目标预设取回来，再走原来的应用逻辑；包装层替换 presetApplicationPromise，
+// `/preset`、连接配置这些会 await 它的调用方语义不变。
+function onSettingsPresetChange() {
+    const presetName = $('#settings_preset_openai').find(':selected').text();
+    const wrapper = (async () => {
+        const loaded = await stmdEnsureOpenAIPreset(presetName);
+        if (!loaded && openai_setting_names && openai_setting_names[presetName] !== undefined) return;
+        try {
+            onSettingsPresetChangeLoaded();
+        } catch (error) {
+            console.warn('[stmd] 预设应用失败：' + presetName, error);
+            return;
+        }
+        const pending = getPresetApplicationPromise();
+        if (pending !== wrapper) await pending.catch(() => {});
+    })();
+    presetApplicationPromise = wrapper;
+}
+
+function onSettingsPresetChangeLoaded() {
+    const presetNameBefore = oai_settings.preset_settings_openai;

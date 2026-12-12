@@ -1,0 +1,5 @@
+        if (Object.keys(openai_setting_names).includes(data.name)) {
+            oai_settings.preset_settings_openai = data.name;
+            const value = openai_setting_names[data.name];
+            await stmdEnsureOpenAIPreset(data.name);
+            Object.assign(openai_settings[value], presetBody);

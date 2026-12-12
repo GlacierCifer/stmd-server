@@ -1,0 +1,18 @@
+    // [tavern-tools] 启动瘦身：45 个 OpenAI 预设约 20 MB，而启动时只有「当前选中的那个」会被用到，
+    // 其余只在切换 / 导出 / 导入覆盖时才需要。这里只下发选中那份，其余位置置 null（保持下标与
+    // openai_setting_names 对齐），前端按需再向 /api/plugins/tavern-tools/preset 取单个文件。
+    const stmdSelectedPreset = (() => {
+        try {
+            return JSON.parse(settings)?.oai_settings?.preset_settings_openai;
+        } catch {
+            return undefined;
+        }
+    })();
+    const stmdOpenaiSettings = openai_settings.map((item, index) => {
+        const presetName = Array.isArray(openai_setting_names) ? openai_setting_names[index] : undefined;
+        return presetName === stmdSelectedPreset ? item : null;
+    });
+
+    response.send({
+        stmdLazyPresets: { enabled: true, kept: stmdSelectedPreset ?? null },
+        settings,

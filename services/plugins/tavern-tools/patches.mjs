@@ -1,5 +1,5 @@
 /**
- * 酒馆前端补丁（iOS 专属 bug 修复）。
+ * 酒馆前端补丁（iOS 专属 bug 修复 + 启动加速）。
  *
  * 为什么做成补丁而不是改扩展：
  * 这些 bug 在酒馆自己的前端代码里（`public/script.js`、`public/scripts/backgrounds.js`），
@@ -10,11 +10,13 @@
  *   2. 幂等：已经换过就报 applied，不会重复替换；
  *   3. 写之前备份到 `<root>/backup/patches/`，可回滚；
  *   4. 只允许操作补丁 meta 里写死的 `target`，不接受请求传路径。
+ *   5. 分组：`patches/ios/`（修 bug，默认值得装）与 `patches/perf/`（性能优化，按需开）；
+ *      两边同一套格式，`id` 全局唯一，`meta.restart` 为真表示改的是服务端文件、要重启酒馆。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-const PATCH_ROOT = 'patches/ios';
+const PATCH_ROOTS = ['patches/ios', 'patches/perf'];
 
 function readMeta(dir) {
     try {
@@ -36,6 +38,15 @@ function readHunks(dir) {
         });
     }
     return out;
+}
+
+/** 在 patches/ios、patches/perf 里按 id 找目录；找不到返回 null。 */
+function findPatchDir(ROOT, id) {
+    for (const root of PATCH_ROOTS) {
+        const dir = path.join(ROOT, root, id);
+        if (fs.existsSync(path.join(dir, 'meta.json'))) return dir;
+    }
+    return null;
 }
 
 /** 一个文件里的多个 hunk 合成整体状态。 */
@@ -84,37 +95,43 @@ function hunkState(text, hunk) {
     return 'conflict';
 }
 
-export function listPatches(ROOT, ST_ROOT) {
-    const base = path.join(ROOT, PATCH_ROOT);
-    let names = [];
-    try {
-        names = fs.readdirSync(base).filter((name) => fs.statSync(path.join(base, name)).isDirectory());
-    } catch {
-        return [];
-    }
+export function listPatches(ROOT, ST_ROOT, { group } = {}) {
     const out = [];
-    for (const name of names) {
-        const dir = path.join(base, name);
-        const meta = readMeta(dir);
-        if (!meta) continue;
-        const target = path.join(ST_ROOT, meta.target);
-        const exists = fs.existsSync(target);
-        const text = exists ? fs.readFileSync(target, 'utf8') : '';
-        const hunks = readHunks(dir);
-        const states = exists ? hunks.map((hunk) => hunkState(text, hunk)) : hunks.map(() => 'missing');
-        out.push({
-            id: meta.id || name,
-            title: meta.title || name,
-            target: meta.target,
-            upstream: meta.upstream || '',
-            why: meta.why || '',
-            fix: meta.fix || '',
-            risk: meta.risk || '',
-            hunks: hunks.length,
-            status: exists ? summarize(states) : 'missing',
-        });
+    for (const root of PATCH_ROOTS) {
+        const base = path.join(ROOT, root);
+        const rootGroup = path.basename(root);
+        if (group && group !== rootGroup) continue;
+        let names = [];
+        try {
+            names = fs.readdirSync(base).filter((name) => fs.statSync(path.join(base, name)).isDirectory());
+        } catch {
+            continue;
+        }
+        for (const name of names) {
+            const dir = path.join(base, name);
+            const meta = readMeta(dir);
+            if (!meta) continue;
+            const target = path.join(ST_ROOT, meta.target);
+            const exists = fs.existsSync(target);
+            const text = exists ? fs.readFileSync(target, 'utf8') : '';
+            const hunks = readHunks(dir);
+            const states = exists ? hunks.map((hunk) => hunkState(text, hunk)) : hunks.map(() => 'missing');
+            out.push({
+                id: meta.id || name,
+                title: meta.title || name,
+                group: rootGroup,
+                target: meta.target,
+                upstream: meta.upstream || '',
+                why: meta.why || '',
+                fix: meta.fix || '',
+                risk: meta.risk || '',
+                needsRestart: meta.restart === true,
+                hunks: hunks.length,
+                status: exists ? summarize(states) : 'missing',
+            });
+        }
     }
-    return out.sort((a, b) => a.id.localeCompare(b.id));
+    return out.sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id));
 }
 
 function backupTarget(ROOT, target, name) {
@@ -133,7 +150,8 @@ function writeAtomic(target, text) {
 }
 
 function run(ROOT, ST_ROOT, id, direction, { dryRun = true } = {}) {
-    const dir = path.join(ROOT, PATCH_ROOT, id);
+    const dir = findPatchDir(ROOT, id);
+    if (!dir) return { ok: false, reason: 'patch-not-found', id };
     const meta = readMeta(dir);
     if (!meta) return { ok: false, reason: 'patch-not-found', id };
     const target = path.join(ST_ROOT, meta.target);
@@ -179,7 +197,11 @@ function run(ROOT, ST_ROOT, id, direction, { dryRun = true } = {}) {
         changedHunks: applied,
         results,
         needsReload: true,
-        hint: '已改酒馆前端文件：刷新页面生效。酒馆升级会覆盖这些改动，回来重新应用即可。',
+        // 改服务端文件（src/）的补丁刷新页面不够，必须重启酒馆
+        needsRestart: meta.restart === true && applied > 0,
+        hint: meta.restart === true
+            ? '已改酒馆服务端文件：需要重启酒馆（面板「后端更新」或重启进程）后生效。'
+            : '已改酒馆前端文件：刷新页面生效。酒馆升级会覆盖这些改动，回来重新应用即可。',
     };
 }
 

@@ -1,0 +1,29 @@
+/**
+ * [tavern-tools] 按需取单个 OpenAI 预设。
+ *
+ * 启动时服务端只下发「当前选中」那一个预设（其余置 null），切换 / 导出 / 覆盖时才向插件读单个文件。
+ * 取不到时返回 null，调用方保持原设置，不静默改动。
+ * @param {string} name 预设名（= 文件名，不含 .json）
+ * @returns {Promise<object|null>}
+ */
+async function stmdEnsureOpenAIPreset(name) {
+    const index = openai_setting_names ? openai_setting_names[name] : undefined;
+    if (index === undefined) return null;
+    if (openai_settings[index]) return openai_settings[index];
+    try {
+        const response = await fetch('/api/plugins/tavern-tools/preset?name=' + encodeURIComponent(name));
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const preset = await response.json();
+        openai_settings[index] = preset;
+        return preset;
+    } catch (error) {
+        console.warn('[stmd] 预设按需加载失败：' + name, error);
+        return null;
+    }
+}
+/**
+ * Load OpenAI settings from backend data
+ * @param {any} data Settings data from backend
+ * @param {ChatCompletionSettings} settings Saved settings from backend
+ */
+function loadOpenAISettings(data, settings) {

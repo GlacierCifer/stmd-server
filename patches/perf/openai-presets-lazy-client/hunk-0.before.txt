@@ -1,0 +1,3 @@
+    openai_settings.forEach(function (item, i) {
+        openai_settings[i] = JSON.parse(item);
+    });

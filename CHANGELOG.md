@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.8.0 — 2026-12-12
+
+### 新增（启动加速：补丁分组 + 预设按需加载）
+- 补丁支持分组：patches/ios（修 bug）与 patches/perf（性能优化，**默认一个都不应用**），
+  /patches?group=perf 可单独列；补丁 meta 加 `restart`，改服务端文件的补丁会提示「要重启酒馆」。
+- 新增只读路由 `GET /api/plugins/tavern-tools/preset?name=<预设名>`：只读单个 OpenAI 预设文件，
+  只接受纯文件名（防目录穿越）。配合下面两个补丁，启动时不再把 45 个预设（约 20 MB）全发给浏览器。
+- 新补丁 `openai-presets-lazy-server`（src/endpoints/settings.js，需要重启）：
+  /api/settings/get 只下发「当前选中」的预设，其余位置置 null（下标与名字仍对齐）。
+- 新补丁 `openai-presets-lazy-client`（public/scripts/openai.js）：
+  解析容忍 null；切换 / 导出 / 保存覆盖 / 导入覆盖时按名字向插件取单个预设。
+- 版本号按规则进第二位（新增主要功能）。
 ## 0.7.6 — 2026-12-12
 
 ### 文档（交接文档整体修订）

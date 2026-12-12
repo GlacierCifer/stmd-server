@@ -1,0 +1,3 @@
+// Load OpenAI preset settings
+function onSettingsPresetChange() {
+    const presetNameBefore = oai_settings.preset_settings_openai;
