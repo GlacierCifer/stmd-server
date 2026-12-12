@@ -154,16 +154,28 @@ export async function init(router) {
             stats: maintenance.body || undefined,
         };
 
-        // 头像优化：由 tavern-avatar 插件自己提供，这里报「在不在」+ 派生图占多少（可删重建）
+        // 头像优化：由 tavern-avatar 插件自己提供，这里报「在不在」+ 体积效果（原图 vs 派生图）
         const avatarDir = path.join(ST_ROOT, 'plugins', 'tavern-avatar');
         const avatarOut = path.join(ST_ROOT, 'data', USER_DIR, 'avatar-display');
+        const charsDir = path.join(ST_ROOT, 'data', USER_DIR, 'characters');
+        const countFiles = (dir, ext) => {
+            try {
+                return fs.readdirSync(dir).filter((name) => !ext || name.toLowerCase().endsWith(ext)).length;
+            } catch {
+                return 0;
+            }
+        };
         capabilities.avatar = {
             available: fs.existsSync(avatarDir),
             version: VERSION,
             endpoint: '/api/plugins/tavern-avatar',
             label: '角色卡头像优化',
+            linked: fs.existsSync(path.join(ST_ROOT, 'public', 'avatar-display')),
             displayMB: dirMB(avatarOut),
             bigMB: dirMB(path.join(avatarOut, 'big')),
+            cardsMB: dirMB(charsDir),
+            cardCount: countFiles(charsDir, '.png'),
+            displayCount: countFiles(path.join(avatarOut, 'big'), '.png'),
         };
 
         // 聊天备份清理：有备份目录就能用
