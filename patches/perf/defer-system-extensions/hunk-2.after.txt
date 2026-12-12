@@ -1,11 +1,34 @@
     await Promise.allSettled(promises);
     $('#extensions_details').toggleClass('warning', extensionLoadErrors.size > 0);
 
-    // [tavern-tools] 第二轮：等首屏稳定后再补上延后的 system 扩展（不阻塞启动流程）。
+    // [tavern-tools] 第二轮：等「遮罩层已经消失」之后再补上延后的 system 扩展。
+    // 原来固定 2 秒，弱网时正好和角色列表 / 背景 / 头像抢带宽，反而把遮罩层拖得更久。
     if (!stmdDeferredPass && stmdDeferredQueue.length > 0) {
         stmdDeferredPass = true;
-        setTimeout(() => {
-            activateExtensions().catch((error) => console.warn('[tavern-tools] 延后激活失败', error));
-        }, 2000);
+        let fired = false;
+        const runDeferred = () => {
+            if (fired) return;
+            fired = true;
+            setTimeout(() => {
+                activateExtensions().catch((error) => console.warn('[tavern-tools] 延后激活失败', error));
+            }, 3000);
+        };
+        try {
+            eventSource.once(event_types.APP_READY, runDeferred);
+        } catch (error) {
+            console.warn('[tavern-tools] APP_READY 监听失败，改用定时兜底', error);
+        }
+        // 兜底：APP_READY 没来（或已经错过）也要等遮罩层消失再加载，别反过来抢带宽
+        let waits = 0;
+        const waitHidden = () => {
+            if (fired) return;
+            const el = document.getElementById('preloader');
+            const cs = el && getComputedStyle(el);
+            const hidden = !el || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0;
+            if (hidden || waits >= 90) return runDeferred();
+            waits += 1;
+            setTimeout(waitHidden, 2000);
+        };
+        setTimeout(waitHidden, 5000);
     }
 }
