@@ -25,6 +25,7 @@ NGINX_SITE="${TT_NGINX_SITE:-/etc/nginx/sites-available/tavern}"
 MODE=install
 DRY=0
 NO_NGINX=0
+NO_CONFIG=0
 PURGE=0
 
 MARK_BEGIN="# >>> stmd-server >>>"
@@ -47,6 +48,7 @@ while [ $# -gt 0 ]; do
         --update)     MODE=update ;;
         --dry-run|-n) DRY=1 ;;
         --no-nginx)   NO_NGINX=1 ;;
+        --no-config)  NO_CONFIG=1 ;;
         --purge)      PURGE=1 ;;
         --st)         ST="${2:?--st 需要路径}"; shift ;;
         --user)       USER_DIR="${2:?--user 需要用户名}"; shift ;;
@@ -131,6 +133,54 @@ install_plugin() {
     run ln -sfn "$ROOT/services/plugins/tavern-tools" "$ST/plugins/tavern-tools"
     ok "插件软链：$ST/plugins/tavern-tools → $ROOT/services/plugins/tavern-tools"
     warn "插件要重启酒馆才生效（supervisorctl restart st:st_00 或你自己管理进程的方式）"
+}
+
+# 调整酒馆自己的备份配置：清理器要「原料」，所以让酒馆多留一些，最终份数由清理器决定。
+# 只改两行、保留注释；改完用酒馆自带的 js-yaml 校验，解析不过就还原。
+tune_config() {
+    local cfg="$ST/config.yaml"
+    if [ "$NO_CONFIG" = 1 ]; then
+        warn "跳过 config 调整（--no-config）"
+        return 0
+    fi
+    [ -f "$cfg" ] || { warn "没有 $cfg，跳过 config 调整"; return 0; }
+    log "调整酒馆备份配置：$cfg"
+    local backup="$ROOT/backup/config.yaml.$(date +%Y%m%d-%H%M%S)"
+    if [ "$DRY" = 1 ]; then
+        printf '    [dry] 备份到 %s，并把 numberOfBackups 设为 20、maxTotalBackups 设为 200\n' "$backup"
+        return 0
+    fi
+    cp -a "$cfg" "$backup"
+    python3 - "$cfg" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path, encoding='utf-8').read()
+lines = text.split('\n')
+in_backups = False
+changed = 0
+for i, line in enumerate(lines):
+    if re.match(r'^backups:\s*$', line):
+        in_backups = True
+        continue
+    if in_backups and re.match(r'^[A-Za-z_]', line):
+        in_backups = False
+    if not in_backups:
+        continue
+    if re.match(r'^\s+numberOfBackups:\s*-?\d+', line):
+        lines[i] = re.sub(r'numberOfBackups:\s*-?\d+', 'numberOfBackups: 20', line)
+        changed += 1
+    elif re.match(r'^\s+maxTotalBackups:\s*-?\d+', line):
+        lines[i] = re.sub(r'maxTotalBackups:\s*-?\d+', 'maxTotalBackups: 200', line)
+        changed += 1
+open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+print('changed lines:', changed)
+PY
+    if ! node -e "const yaml=require(process.argv[1]+'/node_modules/js-yaml');yaml.load(require('fs').readFileSync(process.argv[2],'utf8'))" "$ST" "$cfg" >/dev/null 2>&1; then
+        cp -a "$backup" "$cfg"
+        die "改完 config.yaml 解析失败，已还原（$backup）"
+    fi
+    ok "config：numberOfBackups=20 / maxTotalBackups=200（备份 $backup）"
+    warn "config 改动要重启酒馆才生效"
 }
 
 render_systemd() {
@@ -222,6 +272,7 @@ do_install() {
     ensure_token
     install_files
     install_plugin
+    tune_config
     render_systemd
     apply_nginx
     smoke || warn "冒烟有失败项，按上面的提示排查"

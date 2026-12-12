@@ -1,5 +1,19 @@
 # 更新日志
 
+## 0.2.0 — 2026-12-12
+
+### 新增
+- **聊天备份清理**：`GET /backups/status`、`POST /backups/prune`（`dryRun` 默认 true）。
+  每个聊天保留**最新 5 个不同长度**的备份；同长度只留最新一份；永远保留最新一份；只处理 30 秒前的文件。
+- `install.sh` 会调整酒馆的备份配置：`numberOfBackups` 5→20（给清理器留"原料"）、`maxTotalBackups` 50→200。
+  改前备份、改后用酒馆自带 `js-yaml` 校验，解析失败自动还原；`--no-config` 可跳过。
+- 控制面新增 capability `backupPrune`。
+
+### 变更
+- `capabilities.bgShrink` 的 `available` 改为「脚本真能跑」才算可用（并带失败原因），
+  不再只看文件是否存在——Windows 上缺 `fcntl` 这种情况会被误报成可用。
+- 版本号从 `VERSION` 文件读，找不到时回退到插件目录，非标准布局也能报版本。
+
 ## 0.1.0 — 2026-12-12
 
 首个可安装版本。把原先散落在服务器上、手工维护的几套脚本收成一个仓库 + 一个安装脚本。

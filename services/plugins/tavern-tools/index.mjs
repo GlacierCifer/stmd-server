@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -24,26 +25,35 @@ export const info = {
     description: '自建后端工具的控制面：状态探测与触发（背景压缩、去重、头像等）。',
 };
 
-/** 与仓库 VERSION 保持一致；前端用它判断「后端版本过旧」。 */
-const VERSION = readVersion();
-
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // Node 解析 ESM 时会跟随软链，所以 HERE 是安装目录里的真实路径：
 // <install>/services/plugins/tavern-tools → 上三级就是 <install>
 const ROOT = path.resolve(HERE, '..', '..', '..');
+
+/** 与仓库 VERSION 保持一致；前端用它判断「后端版本过旧」。 */
+const VERSION = readVersion();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
 const PY = process.env.TT_PYTHON || '/usr/bin/python3';
 const SHRINK = process.env.TT_SHRINK || path.join(ROOT, 'services', 'bg-shrink.py');
 const TIMEOUT_MS = 5 * 60 * 1000;
 
-/** 版本从安装目录里的 VERSION 读，避免代码里再写一份。 */
+// 聊天备份清理
+const USER_DIR = process.env.TT_USER || 'default-user';
+const BACKUP_DIR = process.env.TT_BACKUP_DIR || path.join(ST_ROOT, 'data', USER_DIR, 'backups');
+const KEEP_BACKUPS = Number(process.env.TT_BACKUP_KEEP || 5);
+const MIN_AGE_MS = Number(process.env.TT_BACKUP_MIN_AGE_MS || 30_000);
+
+/** 版本从安装目录里的 VERSION 读；找不到再看插件自己目录（非标准布局时也能报版本）。 */
 function readVersion() {
-    try {
-        return fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim() || '0.0.0';
-    } catch {
-        return '0.0.0';
+    const candidates = [path.join(ROOT, 'VERSION'), path.join(HERE, 'VERSION')];
+    for (const file of candidates) {
+        try {
+            const value = fs.readFileSync(file, 'utf8').trim();
+            if (value) return value;
+        } catch { /* 继续试下一个 */ }
     }
+    return '0.0.0';
 }
 
 let running = false;
@@ -85,9 +95,12 @@ export async function init(router) {
     router.get('/status', async (_req, res) => {
         const capabilities = {};
 
-        // 背景压缩：脚本在不在（本机文件，不需要起服务）
+        // 背景压缩：脚本在不在、**并且真能跑**（只看文件会把「Windows 上缺 fcntl」
+        // 这种事报成「可用」，用户在面板上点了才发现跑不起来）。
+        const shrinkProbe = fs.existsSync(SHRINK) ? await runScript(['--json']) : { code: -1, output: 'no script' };
         capabilities.bgShrink = {
-            available: fs.existsSync(SHRINK),
+            available: shrinkProbe.code === 0,
+            reason: shrinkProbe.code === 0 ? undefined : shrinkProbe.output.trim().split('\n').slice(-1)[0],
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/bg-shrink',
             label: '背景图自动压缩',
@@ -111,6 +124,15 @@ export async function init(router) {
             version: VERSION,
             endpoint: '/api/plugins/tavern-avatar',
             label: '角色卡头像优化',
+        };
+
+        // 聊天备份清理：有备份目录就能用
+        capabilities.backupPrune = {
+            available: fs.existsSync(BACKUP_DIR),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/backups',
+            label: '聊天备份清理',
+            keep: KEEP_BACKUPS,
         };
 
         res.json({ ok: true, name: info.id, version: VERSION, capabilities });
@@ -150,6 +172,48 @@ export async function init(router) {
         } finally {
             running = false;
         }
+    });
+
+    // ── 聊天备份清理 ────────────────────────────────────────
+    // 只读：扫目录 + 数每个文件的消息数，不删任何东西。
+    router.get('/backups/status', (_req, res) => {
+        if (!fs.existsSync(BACKUP_DIR)) {
+            return res.status(404).json({ ok: false, version: VERSION, reason: 'no-backup-dir', dir: BACKUP_DIR });
+        }
+        const groups = scanBackups(BACKUP_DIR);
+        const plan = planPrune(groups, { keep: KEEP_BACKUPS, minAgeMs: MIN_AGE_MS });
+        res.json({
+            ok: true,
+            version: VERSION,
+            dir: BACKUP_DIR,
+            keep: KEEP_BACKUPS,
+            chats: plan.chats.sort((a, b) => b.delete - a.delete),
+            totalBackups: [...groups.values()].reduce((sum, list) => sum + list.length, 0),
+            wouldDelete: plan.toDelete.length,
+            savedMB: Number((plan.savedBytes / 1024 / 1024).toFixed(2)),
+        });
+    });
+
+    // 写操作：默认 dryRun:true，只有显式 { dryRun:false } 才真删。
+    router.post('/backups/prune', (req, res) => {
+        const dryRun = !req.body || req.body.dryRun !== false;
+        if (!fs.existsSync(BACKUP_DIR)) {
+            return res.status(404).json({ ok: false, version: VERSION, reason: 'no-backup-dir', dir: BACKUP_DIR });
+        }
+        const groups = scanBackups(BACKUP_DIR);
+        const plan = planPrune(groups, { keep: KEEP_BACKUPS, minAgeMs: MIN_AGE_MS });
+        const outcome = applyPrune(plan.toDelete, { dryRun });
+        console.log(`[tavern-tools] backups prune dryRun=${dryRun} would=${plan.toDelete.length} deleted=${outcome.deleted.length}`);
+        res.json({
+            ok: outcome.failed.length === 0,
+            version: VERSION,
+            dryRun,
+            keep: KEEP_BACKUPS,
+            wouldDelete: plan.toDelete.length,
+            savedMB: Number((plan.savedBytes / 1024 / 1024).toFixed(2)),
+            deleted: outcome.deleted,
+            failed: outcome.failed,
+        });
     });
 
     console.log(`[tavern-tools] ready v${VERSION}`);
