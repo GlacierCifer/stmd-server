@@ -596,6 +596,12 @@ export async function init(router) {
     // 页面被切后台时连接会被系统拆掉，但服务端这边还会继续收到上游数据；
     // 前端回来按 id 取回这段时间生成的内容。
     // [tt-test] 假 SSE 流：验证捕获/落库链路，不消耗 API
+    // [tt-test] 客户端上线探针：记录版本与开关状态，用来判断前端到底加载了哪份代码
+    router.get('/gen-ping', (req, res) => {
+        console.log('[tt-gen] ping version=' + String(req.query?.version || '?') + ' enabled=' + String(req.query?.enabled || '?'));
+        res.json({ ok: true });
+    });
+
     router.get('/gen-test', (req, res) => {
         res.setHeader('content-type', 'text/event-stream; charset=utf-8');
         res.setHeader('cache-control', 'no-cache');
