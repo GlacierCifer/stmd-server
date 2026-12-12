@@ -1,0 +1,106 @@
+# 接口契约
+
+前后端靠 JSON 字段名对话，这里列清楚每个接口的字段。**改字段名 = 破坏契约**，
+要么同步改前端（`ST-Model-Display/modules/beta/features.js` 里的 `interpret` / `effect` / `formatResult`），
+要么加新字段、保留旧字段。
+
+插件挂载点：`/api/plugins/tavern-tools`。所有 POST 都用酒馆的 CSRF 头（`X-CSRF-Token`）。
+
+---
+
+## 1. 能力总览
+
+### `GET /status`
+
+```json
+{
+  "ok": true,
+  "name": "tavern-tools",
+  "version": "0.6.4",
+  "capabilities": {
+    "bgShrink":    { "available": true, "endpoint": "/api/plugins/tavern-tools/bg-shrink", "label": "背景图自动压缩" },
+    "dedupe":      { "available": true, "endpoint": "/tt-maintenance", "label": "角色卡去重", "stats": { "cards": 107, "withCcv3": 0, "totalMB": 80.8, "auto": false } },
+    "avatar":      { "available": true, "linked": true, "displayMB": 6.7, "bigMB": 33.2, "cardsMB": 85.8,
+                     "cardCount": 107, "displayCount": 108, "bigCount": 107 },
+    "backupPrune": { "available": true, "keep": 5 },
+    "extClean":    { "available": true },
+    "selfUpdate":  { "available": true },
+    "iosPatches":  { "available": true }
+  }
+}
+```
+
+- `available=false` 时前端显示「不可用」并置灰，不发业务请求。
+- `avatar.displayMB / displayCount` 只统计 `avatar-display/` 下的**直属文件**（列表用小图）；
+  `bigMB / bigCount` 统计 `avatar-display/big/`（详情页大图）。别把两者加起来当「小图」。
+
+## 2. 背景压缩
+
+| 接口 | 说明 |
+|---|---|
+| `GET /bg-shrink/status` | `{ok,total,overLimit,totalMB,maxMB,maxEdge,dir,running,lastRun}` |
+| `GET /bg-shrink/estimate` | `{ok,count,beforeMB,afterMB,saveMB,rows:[{name,beforeMB,afterMB,note}]}`，在内存里真压一遍，不落盘 |
+| `POST /bg-shrink/run` `{dryRun}` | `{ok,dryRun,output,lastRun}`；`dryRun` 默认 true |
+
+## 3. 聊天备份清理
+
+| 接口 | 说明 |
+|---|---|
+| `GET /backups/status` | `{ok,keep,files:[{name,sizeMB,messageCount,ageMinutes}],wouldDelete}` |
+| `POST /backups/prune` `{dryRun,keep}` | `{ok,dryRun,wouldDelete,savedMB,deleted:[...]}` |
+
+规则：保留最新 5 个**不同消息数**的备份；同消息数的旧份删除。
+
+## 4. 扩展体积清理
+
+| 接口 | 说明 |
+|---|---|
+| `GET /extensions` | `{ok,extensions:[{name,scope,isRepo}]}`，全局目录只列 git 仓库（内置扩展不列） |
+| `POST /extensions/scan` `{name}` | `{ok,name,scope,totalMB,files,parts:{sourceMB,gitMB,nodeModulesMB,junkMB},junkExamples,git,estimate}` |
+| `POST /extensions/clean` `{name,actions[],dryRun}` | `{ok,beforeMB,afterMB,savedMB,results:[{action,ok,detail,freedMB}]}` |
+
+`actions` 取值：`gc`（安全）、`junk`（安全）、`nodeModules`（谨慎）、`shallow`（危险，历史不可回滚）。
+`dryRun` 默认 true；`actions` 为空直接 400。
+
+## 5. iOS 专属修复（酒馆前端补丁）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /patches` | `{ok,patches:[{id,title,target,upstream,why,fix,risk,hunks,status}]}` |
+| `POST /patches/apply` `{id,dryRun}` | `{ok,id,direction,changedHunks,results,needsReload,hint}`；冲突时 409 + `reason:"conflict"` |
+| `POST /patches/revert` `{id,dryRun}` | 同上 |
+
+`status`：`applied` / `pending` / `partial` / `conflict` / `missing`（目标文件不存在）。
+匹配是「精确文本块 + 行尾无关」；找不到原文只报冲突，不改文件；改前备份到 `backup/patches/`。
+
+## 6. 后端自更新
+
+| 接口 | 说明 |
+|---|---|
+| `GET /update/check` | `{ok,local,repo,repoFrom,repoVersion,head,originHead,behindCommits,needsUpdate,needsBootstrap}` |
+| `POST /update` `{dryRun,restart}` | `{ok,before,after,steps:[...],needsRestart,restarting?,hint}` |
+
+- 找仓库：`TT_REPO_DIR` → `/opt/tavern-tools/.update.json` 的 `repoDir` → `/opt/stmd-server` 等常见位置；找不到就克隆到 `/opt/stmd-server`。
+- 更新动作：`git pull --ff-only` + `install.sh --update --no-nginx --no-config`。
+- `restart:true` 时**先回响应**再重启酒馆（supervisord / systemd，识别不到就只给提示）。
+
+## 7. 维护 API（独立 Python 服务，nginx `/tt-maintenance/`）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /status` | `{cards,withCcv3,totalMB,auto}` |
+| `POST /auto` `{enabled}` | `{auto}`；写 `/root/.tavern-dedupe-auto` 标记文件 |
+| `POST /dedupe` `{compare}` | `{ok,report:{mode:"classify",cards,identical,different,single,invalid,differentCards:[{name,diffKeys}]}}` |
+| `POST /dedupe` `{keep,scope,dry}` | `{ok,report:{mode:"applied"\|"dry-run",deduped,skippedDifferentCount,savedMB}}` |
+
+只处理「chara 与 ccv3 去掉 spec 后内容完全相同」的卡；内容不同的跳过。
+
+## 8. 头像插件（独立 ST 插件 `tavern-avatar`）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /status` | `{ok,cards,display,big,linked,lastRun}` |
+| `GET /check` | 只检查不重建 |
+| `POST /rebuild` | 重建派生图 |
+
+体积累加由 `tavern-tools` 的 `/status` 负责，头像插件只报数量。
