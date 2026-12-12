@@ -1,0 +1,10 @@
+{
+  "fix": "改用 pointerdown 判断\"是否点在菜单外\"再收菜单；选择处理器里遇到 .jg-button / .jg-menu / .mobile-only-menu-toggle 直接返回。",
+  "risk": "改的是酒馆 public 前端文件；酒馆升级会覆盖，补丁状态会回到\"未应用\"，重新应用即可。",
+  "why": "Safari 在派发 click 之前会先把焦点移到 body，原来用 blur 收菜单，于是点按中途菜单就被收掉，点击落到缩略图上而不是按钮；另外缩略图的选择处理器没有排除菜单区域内的点击。",
+  "hunks": 2,
+  "target": "public/scripts/backgrounds.js",
+  "title": "换壁纸：手机端菜单点不动（重命名 / 删除 / 锁背景）",
+  "id": "st-wallpaper-mobile-menu",
+  "upstream": ""
+}

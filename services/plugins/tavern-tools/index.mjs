@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
 import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
+import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -168,6 +169,14 @@ export async function init(router) {
             label: '后端更新',
         };
 
+        // iOS 专属修复：补丁目录存在就能用
+        capabilities.iosPatches = {
+            available: fs.existsSync(path.join(ROOT, 'patches', 'ios')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/patches',
+            label: 'iOS 专属修复',
+        };
+
         res.json({ ok: true, name: info.id, version: VERSION, capabilities });
     });
 
@@ -303,6 +312,32 @@ export async function init(router) {
             const result = await maybeRestart(true);
             console.log('[tavern-tools] restart:', JSON.stringify(result));
         }, 900);
+    });
+
+    // ── iOS 专属修复（酒馆前端补丁）────────────────────────────
+    router.get('/patches', (_req, res) => {
+        res.json({
+            ok: true,
+            version: VERSION,
+            patches: listPatches(ROOT, ST_ROOT),
+            hint: '改的是酒馆前端文件：应用后刷新页面生效；酒馆升级会覆盖，回来重新应用即可。',
+        });
+    });
+
+    router.post('/patches/apply', (req, res) => {
+        const id = req.body?.id;
+        const dryRun = req.body?.dryRun === true;
+        if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        const report = applyPatch(ROOT, ST_ROOT, id, { dryRun });
+        res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
+    });
+
+    router.post('/patches/revert', (req, res) => {
+        const id = req.body?.id;
+        const dryRun = req.body?.dryRun === true;
+        if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        const report = revertPatch(ROOT, ST_ROOT, id, { dryRun });
+        res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
     });
 
     console.log(`[tavern-tools] ready v${VERSION}`);

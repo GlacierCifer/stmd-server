@@ -133,6 +133,11 @@ install_files() {
     run mkdir -p "$ROOT/services" "$ROOT/backup" "$ROOT/cache"
     if [ "$DRY" = 0 ]; then
         cp -a "$REPO_DIR/services/." "$ROOT/services/"
+        # 酒馆前端补丁（iOS 修复）：插件从 <root>/patches/ios 读，必须一起装上
+        if [ -d "$REPO_DIR/patches" ]; then
+            mkdir -p "$ROOT/patches"
+            cp -a "$REPO_DIR/patches/." "$ROOT/patches/"
+        fi
         cp -a "$REPO_DIR/VERSION" "$ROOT/VERSION"
         [ -f "$REPO_DIR/README.md" ] && cp -a "$REPO_DIR/README.md" "$ROOT/README.md"
         printf '%s' "$BLUR_TOKEN" > "$ROOT/.blur-token"

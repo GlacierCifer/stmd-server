@@ -1,0 +1,11 @@
+        // Close mobile menus when something outside of them is pressed.
+        // Do not close them on blur: Safari moves focus to the body before
+        // dispatching click, so a blur handler tears the menu down mid-tap and
+        // the click lands on the background thumbnail instead of its button.
+        .off('pointerdown.bg-mobile-menu')
+        .on('pointerdown.bg-mobile-menu', function (e) {
+            if (!$(e.target).closest('.bg_example.mobile-menu-open, .bg_folder_tile.mobile-menu-open').length) {
+                $('.bg_example.mobile-menu-open').removeClass('mobile-menu-open');
+                $('.bg_folder_tile.mobile-menu-open').removeClass('mobile-menu-open');
+            }
+        })

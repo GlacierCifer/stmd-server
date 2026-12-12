@@ -1,0 +1,192 @@
+/**
+ * 酒馆前端补丁（iOS 专属 bug 修复）。
+ *
+ * 为什么做成补丁而不是改扩展：
+ * 这些 bug 在酒馆自己的前端代码里（`public/script.js`、`public/scripts/backgrounds.js`），
+ * 扩展改不了。上游合并前，只能用"服务端把文件里的这段换成修好的那段"来兜。
+ *
+ * 设计约束：
+ *   1. **精确字符串替换**，不做 diff/patch：找不到原文就报 conflict，绝不猜；
+ *   2. 幂等：已经换过就报 applied，不会重复替换；
+ *   3. 写之前备份到 `<root>/backup/patches/`，可回滚；
+ *   4. 只允许操作补丁 meta 里写死的 `target`，不接受请求传路径。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+
+const PATCH_ROOT = 'patches/ios';
+
+function readMeta(dir) {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+    } catch {
+        return null;
+    }
+}
+
+function readHunks(dir) {
+    const out = [];
+    for (let i = 0; ; i += 1) {
+        const before = path.join(dir, `hunk-${i}.before.txt`);
+        const after = path.join(dir, `hunk-${i}.after.txt`);
+        if (!fs.existsSync(before) || !fs.existsSync(after)) break;
+        out.push({
+            before: fs.readFileSync(before, 'utf8'),
+            after: fs.readFileSync(after, 'utf8'),
+        });
+    }
+    return out;
+}
+
+/** 一个文件里的多个 hunk 合成整体状态。 */
+function summarize(hunkStates) {
+    if (hunkStates.includes('conflict')) return 'conflict';
+    if (hunkStates.every((state) => state === 'applied')) return 'applied';
+    if (hunkStates.every((state) => state === 'pending')) return 'pending';
+    if (hunkStates.includes('applied') && hunkStates.includes('pending')) return 'partial';
+    return 'unknown';
+}
+
+const escapeRe = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * 行尾无关的匹配。
+ *
+ * Windows 上 clone 的酒馆文件是 CRLF、Linux 上是 LF；补丁块是按 LF 存的。
+ * 精确 includes 会在 CRLF 上全部误报 conflict，所以用「把换行替换成 \r?\n」的正则来匹配。
+ */
+function looseRegex(block) {
+    const normalized = block.replace(/\r\n/g, '\n').replace(/\n$/, '');
+    const pattern = normalized.split('\n').map((line) => escapeRe(line)).join('\\r?\\n');
+    return new RegExp(pattern);
+}
+
+function eolOf(text) {
+    return text.includes('\r\n') ? '\r\n' : '\n';
+}
+
+function withEol(block, eol) {
+    return block.replace(/\r\n/g, '\n').replace(/\n/g, eol);
+}
+
+function findBlock(text, block) {
+    if (text.includes(block)) {
+        return { found: true, index: text.indexOf(block), length: block.length };
+    }
+    const match = looseRegex(block).exec(text);
+    if (match) return { found: true, index: match.index, length: match[0].length };
+    return { found: false };
+}
+
+function hunkState(text, hunk) {
+    if (findBlock(text, hunk.after).found) return 'applied';
+    if (findBlock(text, hunk.before).found) return 'pending';
+    return 'conflict';
+}
+
+export function listPatches(ROOT, ST_ROOT) {
+    const base = path.join(ROOT, PATCH_ROOT);
+    let names = [];
+    try {
+        names = fs.readdirSync(base).filter((name) => fs.statSync(path.join(base, name)).isDirectory());
+    } catch {
+        return [];
+    }
+    const out = [];
+    for (const name of names) {
+        const dir = path.join(base, name);
+        const meta = readMeta(dir);
+        if (!meta) continue;
+        const target = path.join(ST_ROOT, meta.target);
+        const exists = fs.existsSync(target);
+        const text = exists ? fs.readFileSync(target, 'utf8') : '';
+        const hunks = readHunks(dir);
+        const states = exists ? hunks.map((hunk) => hunkState(text, hunk)) : hunks.map(() => 'missing');
+        out.push({
+            id: meta.id || name,
+            title: meta.title || name,
+            target: meta.target,
+            upstream: meta.upstream || '',
+            why: meta.why || '',
+            fix: meta.fix || '',
+            risk: meta.risk || '',
+            hunks: hunks.length,
+            status: exists ? summarize(states) : 'missing',
+        });
+    }
+    return out.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function backupTarget(ROOT, target, name) {
+    const dir = path.join(ROOT, 'backup', 'patches');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const dest = path.join(dir, `${stamp}-${path.basename(target)}`);
+    fs.copyFileSync(target, dest);
+    return dest;
+}
+
+function writeAtomic(target, text) {
+    const tmp = `${target}.stmd-tmp`;
+    fs.writeFileSync(tmp, text, 'utf8');
+    fs.renameSync(tmp, target);
+}
+
+function run(ROOT, ST_ROOT, id, direction, { dryRun = true } = {}) {
+    const dir = path.join(ROOT, PATCH_ROOT, id);
+    const meta = readMeta(dir);
+    if (!meta) return { ok: false, reason: 'patch-not-found', id };
+    const target = path.join(ST_ROOT, meta.target);
+    if (!fs.existsSync(target)) return { ok: false, reason: 'target-missing', target: meta.target };
+    const hunks = readHunks(dir);
+    let text = fs.readFileSync(target, 'utf8');
+
+    const results = [];
+    let applied = 0;
+    for (const [index, hunk] of hunks.entries()) {
+        const state = hunkState(text, hunk);
+        if (direction === 'apply') {
+            if (state === 'applied') { results.push({ hunk: index, state: 'already-applied' }); continue; }
+            if (state !== 'pending') { return { ok: false, reason: 'conflict', hunk: index, id }; }
+            if (!dryRun) {
+                const hit = findBlock(text, hunk.before);
+                text = text.slice(0, hit.index) + withEol(hunk.after, eolOf(text)) + text.slice(hit.index + hit.length);
+                applied += 1;
+            } else applied += 1;
+            results.push({ hunk: index, state: 'patched' });
+        } else {
+            if (state === 'pending') { results.push({ hunk: index, state: 'already-reverted' }); continue; }
+            if (state !== 'applied') { return { ok: false, reason: 'conflict', hunk: index, id }; }
+            if (!dryRun) {
+                const hit = findBlock(text, hunk.after);
+                text = text.slice(0, hit.index) + withEol(hunk.before, eolOf(text)) + text.slice(hit.index + hit.length);
+                applied += 1;
+            } else applied += 1;
+            results.push({ hunk: index, state: 'reverted' });
+        }
+    }
+
+    if (!dryRun && applied > 0) {
+        const backup = backupTarget(ROOT, target, meta.target);
+        writeAtomic(target, text);
+        results.push({ backup: path.relative(ROOT, backup) });
+    }
+    return {
+        ok: true,
+        id: meta.id || id,
+        direction,
+        dryRun,
+        changedHunks: applied,
+        results,
+        needsReload: true,
+        hint: '已改酒馆前端文件：刷新页面生效。酒馆升级会覆盖这些改动，回来重新应用即可。',
+    };
+}
+
+export function applyPatch(ROOT, ST_ROOT, id, options) {
+    return run(ROOT, ST_ROOT, id, 'apply', options);
+}
+
+export function revertPatch(ROOT, ST_ROOT, id, options) {
+    return run(ROOT, ST_ROOT, id, 'revert', options);
+}

@@ -1,0 +1,10 @@
+{
+  "hunks": 1,
+  "risk": "改的是酒馆 public 前端文件；酒馆升级会覆盖，补丁状态会回到\"未应用\"，重新应用即可。",
+  "title": "角色卡「替换 / 更新」在 iOS 上没反应",
+  "fix": "在按钮自己的 click 回调里触发文件选择、先绑 change、并把下拉复位提前到第一个 await 之前。",
+  "upstream": "SillyTavern/SillyTavern#6250",
+  "target": "public/script.js",
+  "why": "iOS 上文件选择器会挂起页面 JS。原代码在 await 一个弹窗之后才触发 file input 的 click()，此时用户手势已经失效，iOS 会静默忽略——表现就是点「替换角色卡」毫无反应。",
+  "id": "st-6250-card-replace"
+}

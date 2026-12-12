@@ -1,0 +1,8 @@
+function onSelectBackgroundClick(e) {
+    // Clicks on the per-thumbnail action menu (or its toggle) belong to the
+    // buttons there, not to background selection.
+    if ($(e.target).closest('.jg-button, .jg-menu, .mobile-only-menu-toggle').length) {
+        return;
+    }
+
+    const bgFile = $(this).attr('bgfile');

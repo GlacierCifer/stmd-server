@@ -1,5 +1,18 @@
 # 更新日志
 
+## 0.6.0 — 2026-12-12
+
+### 新增（iOS 专属修复）
+- 酒馆前端补丁机制：`GET /patches`、`POST /patches/apply`、`POST /patches/revert`。
+  - 补丁以「精确文本块 + 行尾无关匹配」存放在 `patches/ios/<id>/`；
+  - 找不到原文就报 conflict，**绝不猜**；幂等；改前备份到 `backup/patches/`；
+  - 只允许操作补丁 meta 里写死的 `target`，不接受请求传路径。
+- 首批两个补丁：
+  - `st-6250-card-replace`：iOS 上角色卡「替换/更新」没反应（上游 PR #6250）；
+  - `st-wallpaper-mobile-menu`：iOS 上换壁纸菜单点不动（重命名 / 删除），
+    原因是 Safari 在 click 前把焦点移到 body，blur 收菜单把点击吃掉。
+- `install.sh` 会把 `patches/` 一起装到安装目录。
+
 ## 0.5.2 — 2026-12-12
 
 ### 文档
