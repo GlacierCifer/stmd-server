@@ -46,10 +46,14 @@
 | 路由 | 由谁服务 | 8000 直连 | 8443 反代 |
 |---|---|---|---|
 | `/api/plugins/tavern-tools/*` | **酒馆插件**（ST 进程） | ✅ | ✅ |
+| `/api/plugins/tavern-tools/maintenance/*` | 插件转发 → 8931 | ✅ | ✅ |
+| `/api/plugins/tavern-tools/blur/*` | 插件转发 → 8932 | ✅ | ✅ |
 | `/api/plugins/tavern-avatar/*` | 酒馆插件 | ✅ | ✅ |
 | `/avatar-display/*` | 酒馆静态（`public/avatar-display` 软链） | ✅ | ✅ |
-| `/tt-maintenance/*` | **nginx location** → 8931 | ❌ 404 | ✅ |
-| `/tt-blur-<token>/*` | **nginx location** → 8932 | ❌ 404 | ✅ |
+| `/tt-maintenance/*` | nginx location → 8931（旧路径，保留） | ❌ 404 | ✅ |
+| `/tt-blur-<token>/*` | nginx location → 8932（旧路径，保留） | ❌ 404 | ✅ |
+
+> 0.7.0 起，去重与预模糊都改走插件转发路由，**直连 8000 也能用**；nginx 那两条只剩兼容用途。
 
 对应到功能：
 
@@ -61,8 +65,8 @@
 | 背景图压缩 | ✅ | 插件路由 |
 | 聊天备份清理 | ✅ | 插件路由 |
 | 角色卡头像优化 | ✅ | 插件路由 + ST 静态软链 |
-| **角色卡去重** | ❌ | 走 `/tt-maintenance/`，那是 nginx 才有的 |
-| App 的**预模糊图** | ❌ | 走 `/tt-blur-<token>/`，nginx 才有的 |
+| 角色卡去重 | ✅ | 走插件转发 `/api/plugins/tavern-tools/maintenance/*` |
+| App 的预模糊图 | ✅ | 走插件转发 `/api/plugins/tavern-tools/blur/*` |
 
 ### 编码规矩（务必遵守）
 

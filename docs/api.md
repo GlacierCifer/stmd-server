@@ -62,6 +62,18 @@
 `actions` 取值：`gc`（安全）、`junk`（安全）、`nodeModules`（谨慎）、`shallow`（危险，历史不可回滚）。
 `dryRun` 默认 true；`actions` 为空直接 400。
 
+## 4.5 直连也能用的两条转发路由
+
+原先 `/tt-maintenance/`、`/tt-blur-<token>/` 只存在于 nginx；现在插件自己转发，
+**直连 8000 也能用**，反代只剩「域名 + 证书」的用途。
+
+| 接口 | 转发到 | 说明 |
+|---|---|---|
+| `GET /api/plugins/tavern-tools/maintenance/*` | `127.0.0.1:8931` | 维护 API（去重）；方法/请求体/响应原样转发 |
+| `GET /api/plugins/tavern-tools/blur/*` | `127.0.0.1:8932/blur/*` | 预模糊图与 `_prewarm`；带 `Cache-Control: max-age=604800` |
+
+旧路径（nginx 直通）仍然保留，两套并存；前端用插件路径，App 的预模糊也用插件路径。
+
 ## 5. iOS 专属修复（酒馆前端补丁）
 
 | 接口 | 说明 |
