@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
+import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -135,6 +136,14 @@ export async function init(router) {
             keep: KEEP_BACKUPS,
         };
 
+        // 扩展体积清理：有扩展目录就能用
+        capabilities.extClean = {
+            available: fs.existsSync(path.join(ST_ROOT, 'data', USER_DIR, 'extensions')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/extensions',
+            label: '扩展体积清理',
+        };
+
         res.json({ ok: true, name: info.id, version: VERSION, capabilities });
     });
 
@@ -214,6 +223,39 @@ export async function init(router) {
             deleted: outcome.deleted,
             failed: outcome.failed,
         });
+    });
+
+    // ── 扩展体积清理 ────────────────────────────────────────
+    // 列表只给名字与元信息，体积要按需探测（有些扩展的 .git 上百 MB，扫一遍要几秒）。
+    router.get('/extensions', (_req, res) => {
+        const list = listExtensions(ST_ROOT, USER_DIR)
+            .map((item) => ({ name: item.name, scope: item.scope, isRepo: item.isRepo }))
+            .sort((a, b) => a.name.localeCompare(b.name));
+        res.json({ ok: true, version: VERSION, extensions: list });
+    });
+
+    // 只读探测：分类体积 + git 统计 + 每个清理动作预计能省多少
+    router.post('/extensions/scan', async (req, res) => {
+        const name = req.body?.name;
+        const report = await scanExtension(ST_ROOT, USER_DIR, name);
+        if (!report.ok) return res.status(404).json({ ok: false, version: VERSION, reason: report.reason, name });
+        res.json({ ...report, version: VERSION });
+    });
+
+    // 清理：dryRun 默认 true；动作必须显式列出来，没列的一律不动
+    router.post('/extensions/clean', async (req, res) => {
+        const name = req.body?.name;
+        const actions = Array.isArray(req.body?.actions) ? req.body.actions : [];
+        const dryRun = req.body?.dryRun !== false;
+        if (!actions.length) {
+            return res.status(400).json({ ok: false, version: VERSION, reason: 'no-actions' });
+        }
+        const report = await cleanExtension(ST_ROOT, USER_DIR, name, actions, { dryRun });
+        if (!report.ok && report.reason === 'not-found') {
+            return res.status(404).json({ ok: false, version: VERSION, reason: 'not-found', name });
+        }
+        console.log(`[tavern-tools] extensions clean name=${name} actions=${actions.join(',')} dryRun=${dryRun} savedMB=${report.savedMB}`);
+        res.json({ ...report, version: VERSION });
     });
 
     console.log(`[tavern-tools] ready v${VERSION}`);

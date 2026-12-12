@@ -1,5 +1,14 @@
 # 更新日志
 
+## 0.3.0 — 2026-12-12
+
+### 新增
+- 扩展体积清理接口：`GET /extensions`、`POST /extensions/scan`、`POST /extensions/clean`。
+  - 按类别统计：源码 / `.git` 历史 / `node_modules`、`__pycache__` 等 / 垃圾文件；
+  - 清理动作：`gc`（安全）、`junk`（安全）、`nodeModules`（谨慎）、`shallow`（危险）；
+  - 全部支持 `dryRun`，默认 true；路径白名单校验，只操作扩展根目录下的子目录。
+- 控制面新增 capability `extClean`。
+
 ## 0.2.0 — 2026-12-12
 
 ### 新增
