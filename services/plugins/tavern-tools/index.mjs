@@ -21,6 +21,7 @@ import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
 import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
+import * as runtimePatches from '../../../boot/engine.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -449,13 +450,72 @@ export async function init(router) {
     });
 
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
+    // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────
+    const runtimeMode = () => globalThis.__ttPatchesActive === true;
+    const isServerTarget = (id) => {
+        const patch = runtimePatches.patches().find((p) => p.id === id);
+        return !!patch && (patch.restart || String(patch.target).startsWith('src/'));
+    };
+    const checkAnchors = (patch) => {
+        try {
+            // 已开启的补丁不再查锚点：同文件补丁会互相改写（例如 defer-heavy 会把
+            // parallel-startup 合并出来的那行再拆开），此时前一个补丁的 after 文本
+            // 已经不存在，但它的效果仍在。只对「关闭中的补丁」检查能不能打开。
+            if (runtimePatches.isEnabled(patch.id)) return true;
+            const file = path.join(ST_ROOT, patch.target);
+            const source = fs.readFileSync(file, 'utf8');
+            const group = runtimePatches.patches()
+                .filter((p) => p.target === patch.target && runtimePatches.isEnabled(p.id));
+            const staged = runtimePatches.applyAll(source, group);
+            return runtimePatches.applyPatch(staged, patch).ok;
+        } catch {
+            return false;
+        }
+    };
+
+    router.get('/runtime-patches', (req, res) => {
+        const active = runtimeMode();
+        res.json({
+            ok: true,
+            active,
+            version: VERSION,
+            state: active ? runtimePatches.patches().map((patch) => ({
+                id: patch.id,
+                group: patch.group,
+                target: patch.target,
+                restart: patch.restart || String(patch.target).startsWith('src/'),
+                enabled: runtimePatches.isEnabled(patch.id),
+                anchorsOk: checkAnchors(patch),
+            })) : [],
+            hint: active
+                ? '开关只改内存：前端补丁刷新页面生效；服务端补丁要重启酒馆。全部关掉 = 酒馆原版。'
+                : '运行时补丁未挂载（启动命令缺少 --import），当前是文件补丁模式。',
+        });
+    });
+
+    router.post('/runtime-patches/toggle', (req, res) => {
+        if (!runtimeMode()) return res.status(409).json({ ok: false, reason: 'runtime-inactive' });
+        const id = req.body?.id;
+        if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        const enabled = req.body?.enabled !== false;
+        runtimePatches.setEnabled(id, enabled);
+        res.json({ ok: true, id, enabled, needsRestart: isServerTarget(id), version: VERSION });
+    });
+
     router.get('/patches', (req, res) => {
         const group = typeof req.query?.group === 'string' ? req.query.group : undefined;
+        const runtime = runtimeMode();
+        const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => runtime
+            ? { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true }
+            : patch);
         res.json({
             ok: true,
             version: VERSION,
-            patches: listPatches(ROOT, ST_ROOT, { group }),
-            hint: '改的是酒馆前端 / 服务端文件：前端补丁刷新页面生效，服务端补丁（needsRestart）要重启酒馆。酒馆升级会覆盖，回来重新应用即可。',
+            runtime,
+            patches,
+            hint: runtime
+                ? '运行时补丁：开关只改内存，不落盘。前端补丁刷新页面生效，服务端补丁要重启酒馆；关掉再刷新/重启即回到原版。'
+                : '改的是酒馆前端 / 服务端文件：前端补丁刷新页面生效，服务端补丁（needsRestart）要重启酒馆。酒馆升级会覆盖，回来重新应用即可。',
         });
     });
 
@@ -463,6 +523,10 @@ export async function init(router) {
         const id = req.body?.id;
         const dryRun = req.body?.dryRun === true;
         if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        if (runtimeMode()) {
+            if (!dryRun) runtimePatches.setEnabled(id, true);
+            return res.json({ ok: true, id, direction: 'apply', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
+        }
         const report = applyPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
     });
@@ -471,6 +535,10 @@ export async function init(router) {
         const id = req.body?.id;
         const dryRun = req.body?.dryRun === true;
         if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        if (runtimeMode()) {
+            if (!dryRun) runtimePatches.setEnabled(id, false);
+            return res.json({ ok: true, id, direction: 'revert', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
+        }
         const report = revertPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
     });
