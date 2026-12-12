@@ -102,14 +102,28 @@ check_deps() {
 }
 
 ensure_token() {
-    if [ -z "$BLUR_TOKEN" ]; then
-        if [ -f "$ROOT/.blur-token" ]; then
-            BLUR_TOKEN=$(cat "$ROOT/.blur-token")
-        else
-            BLUR_TOKEN=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    if [ -n "$BLUR_TOKEN" ]; then
+        ok "blur 前缀（命令行指定）：$BLUR_TOKEN"
+        return 0
+    fi
+    if [ -f "$ROOT/.blur-token" ]; then
+        BLUR_TOKEN=$(cat "$ROOT/.blur-token")
+        ok "blur 前缀（沿用 $ROOT/.blur-token）：$BLUR_TOKEN"
+        return 0
+    fi
+    # 再退一步：从现有 nginx 站点里沿用旧前缀。
+    # 重装时如果这里随机生成新的，App 里的常量（/tt-blur-<token>/）就对不上了。
+    if [ -f "$NGINX_SITE" ]; then
+        local existing
+        existing=$(grep -oE '/tt-blur-[A-Za-z0-9]+/' "$NGINX_SITE" | head -1 | sed -e 's#/tt-blur-##' -e 's#/##')
+        if [ -n "$existing" ]; then
+            BLUR_TOKEN="$existing"
+            ok "blur 前缀（沿用 nginx 里的）：$BLUR_TOKEN"
+            return 0
         fi
     fi
-    ok "blur 前缀：$BLUR_TOKEN"
+    BLUR_TOKEN=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    ok "blur 前缀（新生成）：$BLUR_TOKEN"
 }
 
 # ── 安装 ────────────────────────────────────────────────────
@@ -198,9 +212,11 @@ render_systemd() {
         done
     fi
     run systemctl daemon-reload
-    run systemctl enable --now tavern-blur.service tavern-maintenance.service
+    run systemctl enable tavern-blur.service tavern-maintenance.service
+    # enable --now 对「已经在跑」的服务是空操作：代码更新后必须 restart 才会加载新脚本
+    run systemctl restart tavern-blur.service tavern-maintenance.service
     run systemctl enable --now tt-bg-shrink.path tt-bg-shrink.timer
-    ok "服务已启用"
+    ok "服务已启用并重启（代码更新后才会生效）"
 }
 
 render_block() {

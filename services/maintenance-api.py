@@ -15,11 +15,15 @@ CHARS = os.path.join(BASE, 'data/default-user/characters')
 
 
 def dedupe_script():
-    """脚本可能在酒馆 tools/ 下，也可能在 /opt/tavern-tools 里（两处都有人装）。"""
+    """脚本优先级：显式指定 → 我们安装的副本 → 酒馆 tools/ 下的旧副本。
+
+    以前优先用 `<酒馆>/tools/dedupe-cards.py`，但那是历史遗留（早先手工拷过去的一份），
+    升级后它不会跟着变，导致新功能（--classify）用不上。
+    """
     candidates = [
         os.environ.get('TT_DEDUPE'),
-        os.path.join(BASE, 'tools', 'dedupe-cards.py'),
         '/opt/tavern-tools/services/helpers/dedupe-cards.py',
+        os.path.join(BASE, 'tools', 'dedupe-cards.py'),
     ]
     for path in candidates:
         if path and os.path.exists(path):
