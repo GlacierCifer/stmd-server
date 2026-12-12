@@ -1,0 +1,2 @@
+    const data = await response.json();
+    if (data.result != 'file not find' && data.settings) {

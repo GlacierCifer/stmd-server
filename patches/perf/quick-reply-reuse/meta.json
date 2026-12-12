@@ -1,0 +1,9 @@
+{
+    "id": "quick-reply-reuse",
+    "title": "快捷回复复用设置负载（启动时不再重拉整份设置）",
+    "target": "public/scripts/extensions/quick-reply/index.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "quick-reply 的 loadSets() 启动时会把整份 /api/settings/get 再拉一遍（原本 6.9 MB），而它只用得上 quickReplyPresets 一个字段。",
+    "fix": "在文件末尾加自包含 fetch 钩子（幂等守卫）：命中 /api/settings/get 时只返回 { quickReplyPresets }（实测 20 KB / 0 ms）；负载没就绪最多等 4 秒再退回真实 fetch。",
+    "risk": "改的是酒馆前端扩展文件：刷新页面生效；酒馆升级会覆盖，回面板重新应用即可。依赖 settings-payload-cache。"
+}

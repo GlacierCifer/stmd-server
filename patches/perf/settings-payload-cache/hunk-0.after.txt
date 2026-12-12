@@ -1,0 +1,5 @@
+    const data = await response.json();
+    // [tavern-tools] 缓存整份设置负载：world-info 的 updateWorldInfoList() 只需要 world_names，
+    // 却会把整份 /api/settings/get 再拉一遍（原本 6.9 MB）。这里留一份给前端复用。
+    globalThis.__stSettingsPayload = data;
+    if (data.result != 'file not find' && data.settings) {
