@@ -1,0 +1,1 @@
+    await Promise.all([initLoaderHandle.hide(), fixViewport(), eventSource.emit(event_types.APP_READY)]);

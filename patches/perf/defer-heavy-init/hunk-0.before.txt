@@ -1,0 +1,1 @@
+    await Promise.all([getUserAvatars(true, user_avatar), getCharacters(), getBackgrounds(), initTokenizers()]);

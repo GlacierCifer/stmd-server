@@ -1,0 +1,5 @@
+    await Promise.all([initLoaderHandle.hide(), fixViewport(), eventSource.emit(event_types.APP_READY)]);
+
+    // [tavern-tools] 首屏已就绪：tokenizer 与 scrapers 放到后台，不再挡遮罩
+    void initTokenizers().catch((error) => console.warn('[tavern-tools] tokenizers 后台初始化失败', error));
+    void initScrapers().catch((error) => console.warn('[tavern-tools] scrapers 后台初始化失败', error));

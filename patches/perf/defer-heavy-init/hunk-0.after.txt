@@ -1,0 +1,2 @@
+    // [tavern-tools] tokenizer 不挡首屏：放到 APP_READY 之后后台初始化
+    await Promise.all([getUserAvatars(true, user_avatar), getCharacters(), getBackgrounds()]);

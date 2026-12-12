@@ -1,0 +1,2 @@
+    // [tavern-tools] scrapers 也不挡首屏：放到 APP_READY 之后后台初始化
+    initCustomSelectedSamplers();
