@@ -2,7 +2,7 @@
             continue;
         }
         // [tavern-tools] 第一轮先跳过延后名单里的 system 扩展（第二轮在函数末尾调度）
-        if (stmdDeferredExtensions.has(name) && !stmdDeferredPass) {
+        if (!stmdFirstPassExtensions.has(name) && !stmdDeferredPass) {
             stmdDeferredQueue.push(entry);
             continue;
         }

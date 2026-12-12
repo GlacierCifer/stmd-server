@@ -3,11 +3,13 @@ const sortManifestsByOrder = (a, b) => parseInt(a.loading_order) - parseInt(b.lo
 // [tavern-tools] 启动加速：首屏用不到的东西先记下来，等遮罩层消失后再补（表情 / 画图 / TTS / 向量，
 // 以及几个重型工具扩展：提示词模板、请求日志、关键词搜索、世界书清理）。
 // 这样皮肤和输入增强能更早激活。开关就是「装不装这个补丁」。
-const stmdDeferredExtensions = new Set([
-    'expressions', 'stable-diffusion', 'tts', 'vectors',
-    'third-party/ST-Prompt-Template', 'third-party/RecentRequestLog',
-    'third-party/sillytavern-keyword-search', 'third-party/ST-Extension-Cleanup-World-Lorebook',
-    'third-party/JS-Slash-Runner',
+// [tavern-tools] 启动加速（可见优先）：第一轮只激活首屏看得见的扩展——
+// 小美化集（皮肤/背景/滚动条）和头像改写；其余全部记进队列，等遮罩层消失后再补。
+// 用户进主页后会先看、划、再进聊天，这段时间正好用来加载其余功能。
+const stmdFirstPassExtensions = new Set([
+    'third-party/ST-Model-Display',
+    'third-party/SillyTavern-AvatarDeblur',
 ]);
 const stmdDeferredQueue = [];
 let stmdDeferredPass = false;
+
