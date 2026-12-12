@@ -41,6 +41,29 @@ sudo bash install.sh --uninstall             # 摘掉服务/插件/nginx 片段�
 sudo bash install.sh --update                # git pull 后重装
 ```
 
+### 可选：运行时补丁（启动加速 / 后台生成捕获）
+
+补丁只在内存里生效，**磁盘上永远是酒馆原版**，删掉启动参数就完全回滚。默认**不挂载**，装好后端也不会自动生效。
+
+要启用，把酒馆的启动命令改成（步骤 `install.sh` 装完也会打印）：
+
+```bash
+node --import file:///opt/tavern-tools/boot/register.mjs server.js
+```
+
+并带上两个环境变量：
+
+```
+TT_PATCH_DIR=/opt/tavern-tools/patches
+TT_PATCH_STATE=/opt/tavern-tools/state/patches.json
+```
+
+- 用 systemd 就在酒馆自己的 `[Service]` 里加 `Environment=`；用 supervisord 就加在 `command=` 与环境变量段。
+- 不挂载也能用：控制面、预模糊、背景压缩、**生成代理（后台生成恢复）** 都不依赖补丁；只有「服务端被动捕获」和各类启动加速补丁需要它。
+- 补丁的锚点按酒馆 **1.19.1** 写；换别的版本时锚点对不上的补丁会被跳过（fail-safe，等于没打），不会把酒馆弄坏。
+- 开关在「小美化集 → 性能优化 → 运行时补丁」里，`GET /api/plugins/tavern-tools/runtime-patches` 可以看每个补丁的 `enabled / anchorsOk`。
+
+
 ## 它改了你机器上的哪些地方
 
 全部在这几处，卸载脚本会原样摘掉：
@@ -49,7 +72,7 @@ sudo bash install.sh --update                # git pull 后重装
 |---|---|
 | `/opt/tavern-tools/` | 程序、缓存、备份（`STMD_ROOT` 可改） |
 | `/etc/systemd/system/tavern-blur.service` 等 5 个单元 | 服务定义 |
-| `<酒馆>/plugins/tavern-tools` | **软链**到 `/opt/tavern-tools/services/plugins/tavern-tools`（酒馆升级不会丢代码） |
+| `<酒馆>/plugins/tavern-tools` | 桩插件（转发到 `/opt/tavern-tools/services/plugins/tavern-tools`；后端不在时只告警，不影响酒馆启动） |
 | `nginx` 站点配置 | 一段带标记的 `location`（`/tt-maintenance/`、`/tt-blur-<前缀>/`），改前自动备份、`nginx -t` 失败自动还原 |
 
 不会动：酒馆官方文件、`config.yaml`、角色卡与聊天数据。

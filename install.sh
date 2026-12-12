@@ -130,9 +130,15 @@ ensure_token() {
 
 install_files() {
     log "安装文件到 $ROOT（版本 $VERSION）"
-    run mkdir -p "$ROOT/services" "$ROOT/backup" "$ROOT/cache"
+    run mkdir -p "$ROOT/services" "$ROOT/backup" "$ROOT/cache" "$ROOT/state"
     if [ "$DRY" = 0 ]; then
         cp -a "$REPO_DIR/services/." "$ROOT/services/"
+        # 运行时补丁引擎必须放在 <root>/boot：插件按 ../../../boot/engine.mjs 找它，
+        # 启动命令也用 --import file://<root>/boot/register.mjs
+        if [ -d "$REPO_DIR/services/plugins/tavern-tools/boot" ]; then
+            mkdir -p "$ROOT/boot"
+            cp -a "$REPO_DIR/services/plugins/tavern-tools/boot/." "$ROOT/boot/"
+        fi
         # 酒馆前端补丁（iOS 修复）：插件从 <root>/patches/ios 读，必须一起装上
         if [ -d "$REPO_DIR/patches" ]; then
             mkdir -p "$ROOT/patches"
@@ -318,6 +324,11 @@ smoke() {
     else
         warn "酒馆插件软链不对"; fail=1
     fi
+    if [ -f "$ROOT/boot/register.mjs" ]; then
+        ok "运行时补丁引擎已就位（$ROOT/boot）"
+    else
+        warn "缺 $ROOT/boot/register.mjs，启动加速/捕获补丁不会生效"; fail=1
+    fi
     return "$fail"
 }
 
@@ -341,8 +352,20 @@ do_install() {
 
 下一步：
   1) 重启酒馆让插件生效
-  2) 酒馆设置 → 扩展 → 小美化集 → 「测试中」，三条应显示「可用」
-  3) 不想用了：bash install.sh --uninstall
+  2) 如果想让「启动加速 / 后台生成捕获」这些补丁生效，把酒馆的启动命令改成：
+
+       node --import file://$ROOT/boot/register.mjs server.js
+
+     并带上环境变量（用 systemd 就在 [Service] 里加 Environment=）：
+
+       TT_PATCH_DIR=$ROOT/patches
+       TT_PATCH_STATE=$ROOT/state/patches.json
+       TT_ST=$ST
+
+     不加这几行也不会坏：插件照常工作，只是补丁不生效（磁盘上永远是酒馆原版）。
+     不想留补丁时删掉 --import 就行，一条命令回滚。
+  3) 酒馆设置 → 扩展 → 小美化集 → 「测试中」，三条应显示「可用」
+  4) 不想用了：bash install.sh --uninstall
 
 EOF
 }

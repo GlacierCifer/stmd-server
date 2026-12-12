@@ -23,7 +23,14 @@ import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
 import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
-import * as runtimePatches from '../../../boot/engine.mjs';
+// boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
+// 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
+let runtimePatches = null;
+try {
+    runtimePatches = await import('../../../boot/engine.mjs');
+} catch (error) {
+    console.warn('[tavern-tools] 运行时补丁引擎不可用（boot/engine.mjs），补丁功能关闭：' + String(error?.message || error));
+}
 import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
 
@@ -542,12 +549,14 @@ export async function init(router) {
 
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────
-    const runtimeMode = () => globalThis.__ttPatchesActive === true;
+    const runtimeMode = () => globalThis.__ttPatchesActive === true && runtimePatches !== null;
     const isServerTarget = (id) => {
+        if (!runtimePatches) return false;
         const patch = runtimePatches.patches().find((p) => p.id === id);
         return !!patch && (patch.restart || String(patch.target).startsWith('src/'));
     };
     const checkAnchors = (patch) => {
+        if (!runtimePatches) return false;
         try {
             // 已开启的补丁不再查锚点：同文件补丁会互相改写（例如 defer-heavy 会把
             // parallel-startup 合并出来的那行再拆开），此时前一个补丁的 after 文本
@@ -853,6 +862,7 @@ export async function init(router) {
 
     // [tavern-tools] 服务端被动捕获：forwardFetchResponse tee 的入口，按角色名只留最新一条
     console.log('[tt-gen] capture hook registered');
+    genCapture.configure(path.join(ROOT, 'generations'));
     // 补丁里的守卫会先问这里：这条生成是不是用户主动停的（是 → 照旧 abort 上游）
     globalThis.__ttShouldAbort = (id) => Boolean(id) && stoppedIds.has(String(id));
     globalThis.__ttCaptureStart = (charName, genId) => {

@@ -10,7 +10,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const DIR = process.env.TT_GEN_DIR || '/opt/tavern-tools/generations';
+let DIR = process.env.TT_GEN_DIR || '/opt/tavern-tools/generations';
+
+/** 由插件在 init 时按真实安装目录覆盖（--root 装到别处时不再写死 /opt）。 */
+export function configure(dir) {
+    if (dir) DIR = dir;
+}
 const TTL_MS = 30 * 60 * 1000;
 const MAX_ENTRIES = 50;
 
