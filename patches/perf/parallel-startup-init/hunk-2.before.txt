@@ -1,0 +1,4 @@
+    await getUserAvatars(true, user_avatar);
+    await getCharacters();
+    await getBackgrounds();
+    await initTokenizers();

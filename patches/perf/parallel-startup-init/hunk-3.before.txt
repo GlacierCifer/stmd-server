@@ -1,0 +1,3 @@
+    await initLoaderHandle.hide();
+    await fixViewport();
+    await eventSource.emit(event_types.APP_READY);

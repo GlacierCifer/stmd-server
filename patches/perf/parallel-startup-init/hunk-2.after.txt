@@ -1,0 +1,2 @@
+    // [tavern-tools] 并行：头像 / 角色列表 / 背景 / tokenizer 互不依赖
+    await Promise.all([getUserAvatars(true, user_avatar), getCharacters(), getBackgrounds(), initTokenizers()]);

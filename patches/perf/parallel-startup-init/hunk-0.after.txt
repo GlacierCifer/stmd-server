@@ -1,0 +1,2 @@
+    // [tavern-tools] 启动并行化：这几件事互不依赖，串行等就是白等（跨境链路上每次 300 ms 起）。
+    await Promise.all([getClientVersion(), initSecrets(), readSecretState(), initLocales()]);

@@ -1,0 +1,4 @@
+    await getClientVersion();
+    await initSecrets();
+    await readSecretState();
+    await initLocales();

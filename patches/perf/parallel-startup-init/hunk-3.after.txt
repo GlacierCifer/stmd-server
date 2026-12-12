@@ -1,0 +1,2 @@
+    // [tavern-tools] 并行：收加载动画、修视口、发 APP_READY 不必串行
+    await Promise.all([initLoaderHandle.hide(), fixViewport(), eventSource.emit(event_types.APP_READY)]);

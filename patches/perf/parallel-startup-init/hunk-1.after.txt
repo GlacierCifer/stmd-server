@@ -1,0 +1,2 @@
+    // [tavern-tools] 并行：系统消息与设置互不依赖
+    await Promise.all([initSystemMessages(), getSettings(initLoaderHandle)]);
