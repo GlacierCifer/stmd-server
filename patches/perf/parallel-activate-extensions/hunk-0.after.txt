@@ -1,0 +1,15 @@
+                const promise = addExtensionLocale(name, manifest).finally(() =>
+                    Promise.all([addExtensionScript(name, manifest), addExtensionStyle(name, manifest)]),
+                );
+                // [tavern-tools] 并行激活：原来每个扩展都要 await 完才处理下一个（21 个串行 40 秒）。
+                // 这里只挂链、不进 await，循环直接处理下一个；链式 promise 仍进 promises，最后统一等待。
+                const activationPromise = promise
+                    .then(() => {
+                        activeExtensions.add(name);
+                        return callExtensionHook(name, 'activate');
+                    })
+                    .catch(err => {
+                        console.log('Could not activate extension', name, err);
+                        extensionLoadErrors.add(t`Extension "${displayName}" failed to load: ${err}`);
+                    });
+                promises.push(activationPromise);
