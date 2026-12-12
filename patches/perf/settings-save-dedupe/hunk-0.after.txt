@@ -1,0 +1,3 @@
+let stmdLastSavedBody = '';
+
+export async function saveSettings(loopCounter = 0) {
