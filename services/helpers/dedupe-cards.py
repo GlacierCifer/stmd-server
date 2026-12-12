@@ -87,13 +87,75 @@ def process(path, keep, dry_run):
     return result
 
 
+def classify(path):
+    """判断一张卡能不能安全去重。
+
+    - identical: chara 与 ccv3 去掉 spec 标记后内容完全一样 → 可以安全删一份
+    - different: 两边内容真的不同（可能有 V3 专属字段/assets）→ 跳过，等用户决定
+    - single:    只有其中一份 → 不是去重对象
+    - invalid:   解析失败
+    """
+    with open(path, 'rb') as fh:
+        data = fh.read()
+    if data[:8].hex() != '89504e470d0a1a0a':
+        return None
+    chunks, _ = read_text_chunks(data)
+    has_a, has_b = 'chara' in chunks, 'ccv3' in chunks
+    if not has_a and not has_b:
+        return None
+    if has_a != has_b:
+        return {'state': 'single', 'name': os.path.basename(path)}
+    a = normalized(chunks['chara'])
+    b = normalized(chunks['ccv3'])
+    if a is None or b is None:
+        return {'state': 'invalid', 'name': os.path.basename(path)}
+    if a == b:
+        return {'state': 'identical', 'name': os.path.basename(path)}
+    # 找出顶层差异字段，给用户一句人话（不打印内容，避免把角色设定倒进日志）
+    keys = sorted(set(a) | set(b))
+    diff = [k for k in keys if a.get(k) != b.get(k)]
+    return {
+        'state': 'different',
+        'name': os.path.basename(path),
+        'diffKeys': diff[:8],
+        'charaKeys': len(a),
+        'ccv3Keys': len(b),
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--keep', choices=['chara', 'ccv3'], default='chara')
     ap.add_argument('--all', action='store_true')
     ap.add_argument('--name', default=None)
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--classify', action='store_true',
+                    help='只分类：完全相同 / 内容不同 / 单份，输出 JSON')
     args = ap.parse_args()
+
+    if args.classify:
+        names = [n for n in sorted(os.listdir(CHARS_DIR)) if n.lower().endswith('.png')]
+        identical, different, single, invalid = [], [], [], []
+        for name in names:
+            try:
+                res = classify(os.path.join(CHARS_DIR, name))
+            except Exception as e:                     # 坏图不该拖垮整轮
+                invalid.append({'name': name, 'error': str(e)})
+                continue
+            if not res:
+                continue
+            {'identical': identical, 'different': different,
+             'single': single, 'invalid': invalid}[res['state']].append(res)
+        print(json.dumps({
+            'mode': 'classify',
+            'cards': len(names),
+            'identical': len(identical),
+            'different': len(different),
+            'single': len(single),
+            'invalid': len(invalid),
+            'differentCards': different[:50],
+        }, ensure_ascii=False))
+        return 0
 
     if not args.all and not args.name:
         print('specify --all or --name')
@@ -103,12 +165,17 @@ def main():
              [n for n in sorted(os.listdir(CHARS_DIR)) if n.lower().endswith('.png')])
 
     done, saved, skipped = 0, 0, 0
+    different = []
     for name in names:
         path = os.path.join(CHARS_DIR, name)
         if not os.path.exists(path):
             skipped += 1
             continue
         try:
+            cls = classify(path)
+            if cls and cls['state'] == 'different':
+                different.append(name)                 # 内容不同：跳过，留给用户决定
+                continue
             res = process(path, args.keep, args.dry_run)
         except Exception as e:
             print(f'FAIL {name}: {e}', file=sys.stderr)
@@ -122,8 +189,10 @@ def main():
         'cards': len(names),
         'deduped': done,
         'skipped': skipped,
+        'skippedDifferent': different[:50],
+        'skippedDifferentCount': len(different),
         'savedMB': round(saved / 1024 / 1024, 1),
-    }))
+    }, ensure_ascii=False))
     return 0
 
 

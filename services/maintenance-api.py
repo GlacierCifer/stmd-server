@@ -14,6 +14,32 @@ AUTO_FLAG = '/root/.tavern-dedupe-auto'
 CHARS = os.path.join(BASE, 'data/default-user/characters')
 
 
+def dedupe_script():
+    """脚本可能在酒馆 tools/ 下，也可能在 /opt/tavern-tools 里（两处都有人装）。"""
+    candidates = [
+        os.environ.get('TT_DEDUPE'),
+        os.path.join(BASE, 'tools', 'dedupe-cards.py'),
+        '/opt/tavern-tools/services/helpers/dedupe-cards.py',
+    ]
+    for path in candidates:
+        if path and os.path.exists(path):
+            return path
+    return None
+
+
+def parse_last_json(text):
+    """脚本最后一行是 JSON；找不到就返回 None（由调用方退回原文）。"""
+    for line in reversed((text or '').strip().splitlines()):
+        line = line.strip()
+        if not line.startswith('{'):
+            continue
+        try:
+            return json.loads(line)
+        except Exception:
+            continue
+    return None
+
+
 def stats():
     cards = 0
     ccv3 = 0
@@ -77,12 +103,22 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {'error': 'keep must be chara or ccv3'})
             return
         scope = payload.get('scope', 'all')
-        args = ['python3', 'tools/dedupe-cards.py', '--keep', keep]
-        args += ['--all'] if scope == 'all' else ['--name', str(scope)]
+        script = dedupe_script()
+        if not script:
+            self._send(500, {'error': '找不到 dedupe-cards.py（tools/ 或 /opt/tavern-tools 里都没有）'})
+            return
+        if payload.get('compare'):
+            args = ['python3', script, '--classify']
+        else:
+            args = ['python3', script, '--keep', keep]
+            args += ['--all'] if scope == 'all' else ['--name', str(scope)]
+            if payload.get('dryRun') or payload.get('dry'):
+                args.append('--dry-run')
         try:
             out = subprocess.run(args, cwd=BASE, capture_output=True, text=True, timeout=900)
             self._send(200, {
                 'ok': out.returncode == 0,
+                'report': parse_last_json(out.stdout),
                 'output': out.stdout.strip()[-500:],
                 'error': out.stderr.strip()[-300:],
                 'stats': stats(),

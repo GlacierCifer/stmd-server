@@ -28,9 +28,24 @@ export const info = {
 };
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// Node 解析 ESM 时会跟随软链，所以 HERE 是安装目录里的真实路径：
-// <install>/services/plugins/tavern-tools → 上三级就是 <install>
-const ROOT = path.resolve(HERE, '..', '..', '..');
+
+/**
+ * 找安装根目录：不能按固定层级推算——插件的实际位置可能是
+ * `<root>/services/plugins/tavern-tools`（仓库布局）也可能是 `<root>/services/tavern-tools-plugin`（服务器上的布局）。
+ * 判据是「这一层有 VERSION 文件」，最多往上找 5 层。
+ */
+function findRoot(start) {
+    let dir = start;
+    for (let i = 0; i < 5; i += 1) {
+        if (fs.existsSync(path.join(dir, 'VERSION'))) return dir;
+        const parent = path.dirname(dir);
+        if (parent === dir) break;
+        dir = parent;
+    }
+    return path.resolve(start, '..', '..', '..');
+}
+
+const ROOT = findRoot(HERE);
 
 /** 与仓库 VERSION 保持一致；前端用它判断「后端版本过旧」。 */
 const VERSION = readVersion();

@@ -1,5 +1,17 @@
 # 更新日志
 
+## 0.5.0 — 2026-12-12
+
+### 新增
+- 角色卡去重支持「先对比、再清理」：
+  - `dedupe-cards.py --classify`：把卡分成「内容完全相同 / 内容不同 / 只有一份 / 解析失败」四类，输出 JSON；
+  - 清理时**只动内容完全相同的**，内容不同的直接跳过并在结果里列出来，留待后续单独处理；
+  - `/tt-maintenance/dedupe` 支持 `{compare: true}` 分类模式，并把脚本 JSON 解析成结构化 `report` 返回。
+- `maintenance-api.py` 不再写死脚本路径：`TT_DEDUPE` → `<酒馆>/tools/dedupe-cards.py` → `/opt/tavern-tools/services/helpers/`，三处任一存在即可。
+
+### 修复
+- 插件安装根目录改为「往上找 VERSION 文件」，不再依赖固定目录层级（服务器上的 `services/tavern-tools-plugin` 布局之前会算错，导致版本显示为空、bg-shrink 误报找不到脚本）。
+
 ## 0.4.1 — 2026-12-12
 
 ### 修复 / 补强
