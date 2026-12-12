@@ -392,6 +392,19 @@ if new != text:
 PY
         nginx -t >/dev/null 2>&1 && systemctl reload nginx || warn "nginx 校验失败，检查 $NGINX_SITE"
     fi
+    # 卸载不动酒馆自己的文件，但有两处「我们留下的痕迹」要说清楚，
+    # 否则以后升级酒馆会被本地改动拦住、或者不知道备份配置去哪了。
+    if grep -q 'picker suspends the page on iOS' "$ST/public/script.js" 2>/dev/null \
+       || grep -q 'pointerdown.bg-mobile-menu' "$ST/public/scripts/backgrounds.js" 2>/dev/null; then
+        warn "iOS 补丁仍留在酒馆的 public/ 里：升级酒馆前先到面板「iOS 专属修复」点还原，"
+        warn "否则 git pull 可能因本地改动被拒（或升级后补丁被覆盖、需重新应用）。"
+    fi
+    local cfg_backup
+    cfg_backup=$(ls -1t "$ROOT"/backup/config.yaml.* 2>/dev/null | head -1 || true)
+    if [ -n "$cfg_backup" ]; then
+        warn "酒馆 config.yaml 里的 numberOfBackups 仍是安装时改的值；要还原：cp \"$cfg_backup\" $ST/config.yaml"
+    fi
+
     if [ "$PURGE" = 1 ]; then
         log "删除安装目录 $ROOT"
         run rm -rf "$ROOT"
