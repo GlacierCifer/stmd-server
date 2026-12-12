@@ -1,0 +1,4 @@
+        // [tavern-tools] 启动瘦身：主题（约 2.5 MB）只在切换 / 编辑主题时才用得到，
+        // 启动时上色用的是 power_user 里已保存的颜色值。这里只发名字，内容按需取。
+        themes: themes.map((theme) => ({ name: theme && theme.name ? theme.name : "", __stmdLazy: true })),
+        movingUIPresets,

@@ -1,12 +1,8 @@
-const onBeforeGeneration = async (_generationType, _options = {}, isDryRun = false) => {
-    if (isDryRun) {
-        log('Before-generation hook skipped due to dryRun.');
-        return;
-    }
-    if (selected_group && this_chid === undefined) {
-        log('Before-generation hook skipped for event before group wrapper.');
-        return;
-    }
-    await autoExec.handleBeforeGeneration();
-};
-eventSource.on(event_types.GENERATION_AFTER_COMMANDS, (...args) => executeIfReadyElseQueue(onBeforeGeneration, args));
+const loadSets = async () => {
+    const response = await fetch('/api/settings/get', {
+        method: 'POST',
+        headers: getRequestHeaders(),
+        body: JSON.stringify({}),
+    });
+
+    if (response.ok) {

@@ -139,6 +139,26 @@ async function probeLocal(url, timeoutMs = 1500) {
     }
 }
 
+/**
+ * 只读用户目录里的单个 JSON 文件（供「预设 / 主题按需加载」使用）。
+ * 只接受纯文件名：不含路径分隔符、不以点开头，避免目录穿越。
+ */
+function sendUserJson(res, subdir, rawName) {
+    const name = typeof rawName === 'string' ? rawName : '';
+    if (!name || name !== path.basename(name) || name.startsWith('.')) {
+        return res.status(400).json({ ok: false, version: VERSION, reason: 'bad-name' });
+    }
+    const file = path.join(ST_ROOT, 'data', USER_DIR, subdir, `${name}.json`);
+    try {
+        if (!fs.existsSync(file)) {
+            return res.status(404).json({ ok: false, version: VERSION, reason: 'not-found', name });
+        }
+        return res.type('application/json').send(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+        return res.status(500).json({ ok: false, version: VERSION, reason: String(error?.message || error) });
+    }
+}
+
 export async function init(router) {
     // ── 控制面：一次探测拿到所有能力 ─────────────────────────
     router.get('/status', async (_req, res) => {
@@ -250,6 +270,14 @@ export async function init(router) {
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/preset',
             label: '预设按需加载',
+        };
+
+        // 主题按需取：配合「启动瘦身」补丁，单读一个主题文件
+        capabilities.themeOnDemand = {
+            available: fs.existsSync(path.join(ST_ROOT, 'data', USER_DIR, 'themes')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/theme',
+            label: '主题按需加载',
         };
 
         res.json({ ok: true, name: info.id, version: VERSION, capabilities });
@@ -431,23 +459,14 @@ export async function init(router) {
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
     });
 
-    // ── 预设按需加载（配合「启动瘦身」补丁）────────────────────
-    // 只读单个 OpenAI 预设文件：启动时不再把 45 个预设全发给浏览器，切换时按名字取一个。
-    // 只接受纯文件名（不含路径分隔符、不以点开头），防目录穿越。
+    // ── 按需加载（配合「启动瘦身」补丁）──────────────────────
+    // 只读用户目录里的单个 JSON 文件：启动时不再把 45 个预设 / 140 个主题全发给浏览器，
+    // 切换时按名字取一个。只接受纯文件名（不含路径分隔符、不以点开头），防目录穿越。
     router.get('/preset', (req, res) => {
-        const name = typeof req.query?.name === 'string' ? req.query.name : '';
-        if (!name || name !== path.basename(name) || name.startsWith('.')) {
-            return res.status(400).json({ ok: false, version: VERSION, reason: 'bad-name' });
-        }
-        const file = path.join(ST_ROOT, 'data', USER_DIR, 'OpenAI Settings', `${name}.json`);
-        try {
-            if (!fs.existsSync(file)) {
-                return res.status(404).json({ ok: false, version: VERSION, reason: 'not-found', name });
-            }
-            res.type('application/json').send(fs.readFileSync(file, 'utf8'));
-        } catch (error) {
-            res.status(500).json({ ok: false, version: VERSION, reason: String(error?.message || error) });
-        }
+        sendUserJson(res, 'OpenAI Settings', req.query?.name);
+    });
+    router.get('/theme', (req, res) => {
+        sendUserJson(res, 'themes', req.query?.name);
     });
 
     // ── 反代解耦：这两条原本只存在于 nginx，直连 8000 的人用不了 ──

@@ -1,0 +1,33 @@
+/**
+ * [tavern-tools] 按需取单个主题文件。
+ *
+ * 启动时服务端只下发主题名字（{ name, __stmdLazy: true }），切换 / 编辑主题时才读单个文件；
+ * 取不到时返回 null，调用方保持原样，不静默改设置。
+ * @param {string} name
+ * @returns {Promise<object|null>}
+ */
+async function stmdEnsureTheme(name) {
+    try {
+        const response = await fetch('/api/plugins/tavern-tools/theme?name=' + encodeURIComponent(name));
+        if (!response.ok) throw new Error('HTTP ' + response.status);
+        const theme = await response.json();
+        const index = themes.findIndex(x => x.name == name);
+        if (index !== -1) themes[index] = theme;
+        return theme;
+    } catch (error) {
+        console.warn('[stmd] 主题按需加载失败：' + name, error);
+        return null;
+    }
+}
+
+async function applyTheme(name) {
+    let theme = themes.find(x => x.name == name);
+
+    // [tavern-tools] 启动时只下发了名字，切到这个主题时现取一次内容
+    if (theme && theme.__stmdLazy) {
+        theme = await stmdEnsureTheme(name);
+    }
+
+    if (!theme) {
+        return;
+    }

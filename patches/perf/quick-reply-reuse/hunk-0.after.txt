@@ -1,44 +1,21 @@
-const onBeforeGeneration = async (_generationType, _options = {}, isDryRun = false) => {
-    if (isDryRun) {
-        log('Before-generation hook skipped due to dryRun.');
-        return;
+const loadSets = async () => {
+    // [tavern-tools] 复用 getSettings() 已经取回的整份负载（这里只用到 quickReplyPresets），
+    // 不再重复拉一遍整份设置；负载还没就绪时最多等 4 秒，等不到才退回一次真实请求。
+    let payload = globalThis.__stSettingsPayload;
+    if (!payload) {
+        const deadline = Date.now() + 4000;
+        while (!payload && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            payload = globalThis.__stSettingsPayload;
+        }
     }
-    if (selected_group && this_chid === undefined) {
-        log('Before-generation hook skipped for event before group wrapper.');
-        return;
+    if (!payload) {
+        const response = await fetch('/api/settings/get', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({}),
+        });
+        if (response.ok) payload = await response.json();
     }
-    await autoExec.handleBeforeGeneration();
-};
-eventSource.on(event_types.GENERATION_AFTER_COMMANDS, (...args) => executeIfReadyElseQueue(onBeforeGeneration, args));
 
-// [tavern-tools] quick-reply 的 loadSets() 只用得上 quickReplyPresets，却在启动时把整份
-// /api/settings/get 再拉一遍（原始 6.9 MB / 解压后约 27 MB）。这里复用 getSettings() 已经
-// 取回的预设列表，只返回它要的那一个字段——省掉一次 ~27 MB 的 stringify 与 parse。
-// 兼容：payload 还没就绪时最多等 4 秒（正常都在 100 ms 内），等不到才退回真实 fetch。
-(() => {
-    if (globalThis.__stQuickReplyCacheHook) return;
-    globalThis.__stQuickReplyCacheHook = true;
-    const origFetch = globalThis.fetch;
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    globalThis.fetch = async function (input) {
-        try {
-            const url = typeof input === 'string' ? input : (input && input.url) || '';
-            if (url.includes('/api/settings/get')) {
-                const deadline = Date.now() + 4000;
-                let payload = globalThis.__stSettingsPayload;
-                while (!payload && Date.now() < deadline) {
-                    await sleep(100);
-                    payload = globalThis.__stSettingsPayload;
-                }
-                const presets = payload && payload.quickReplyPresets;
-                if (Array.isArray(presets)) {
-                    return new Response(JSON.stringify({ quickReplyPresets: presets }), {
-                        status: 200,
-                        headers: { 'Content-Type': 'application/json' },
-                    });
-                }
-            }
-        } catch { /* 任何异常都退回真实 fetch */ }
-        return origFetch.apply(this, arguments);
-    };
-})();
+    if (payload) {

@@ -1,0 +1,10 @@
+{
+    "id": "themes-lazy-server",
+    "title": "启动瘦身：设置接口只下发主题名字（内容按需取）",
+    "target": "src/endpoints/settings.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "restart": true,
+    "why": "主题（140 个文件）在 /api/settings/get 里占约 2.56 MB（解压后）。启动时并不需要它们的内容——界面颜色来自 settings 里已保存的 power_user 值，主题只在用户切换/编辑时才用到。",
+    "fix": "响应里把 themes 换成 [{ name, __stmdLazy: true }] 名字列表；切换主题时前端向 /api/plugins/tavern-tools/theme?name=… 取单个文件。",
+    "risk": "改的是酒馆服务端接口文件，应用后必须重启酒馆；酒馆升级会覆盖，回来重新应用即可。与 openai-presets-lazy-server 改的是同一文件的不同位置，两个可以同时装。"
+}
