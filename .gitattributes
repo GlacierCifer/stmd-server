@@ -1,0 +1,7 @@
+# 这些文件在 Linux 上执行/被 systemd 读取，必须保持 LF
+* text=auto
+*.sh        text eol=lf
+*.py        text eol=lf
+*.mjs       text eol=lf
+*.in        text eol=lf
+VERSION     text eol=lf
