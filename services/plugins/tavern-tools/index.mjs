@@ -19,7 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
-import { checkUpdate, applyUpdate } from './selfupdate.mjs';
+import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -274,12 +274,20 @@ export async function init(router) {
         res.status(report.ok ? 200 : 503).json({ ...report, version: VERSION });
     });
 
-    // 写操作：默认 dryRun。真更新会跑 install.sh --update --no-nginx --no-config，
-    // 然后提示「重启酒馆」——插件代码在 ST 进程里，必须重启才生效。
+    // 写操作：默认 dryRun。真更新会跑 install.sh --update --no-nginx --no-config；
+    // restart:true 时更新完会**先把响应发出去**再重启酒馆（否则请求会被自己杀掉）。
     router.post('/update', async (req, res) => {
         const dryRun = req.body?.dryRun !== false;
+        const wantRestart = req.body?.restart === true;
         const report = await applyUpdate(ROOT, { dryRun });
-        res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
+        if (!report.ok || dryRun || !wantRestart) {
+            return res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
+        }
+        res.json({ ...report, version: VERSION, restarting: true });
+        setTimeout(async () => {
+            const result = await maybeRestart(true);
+            console.log('[tavern-tools] restart:', JSON.stringify(result));
+        }, 900);
     });
 
     console.log(`[tavern-tools] ready v${VERSION}`);

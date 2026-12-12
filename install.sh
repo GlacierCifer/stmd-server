@@ -352,7 +352,12 @@ do_update() {
     if [ -d "$REPO_DIR/.git" ]; then
         ( cd "$REPO_DIR" && git pull --ff-only ) || die "git pull 失败（本地有改动？先 commit 或 stash）"
     fi
-    exec bash "$REPO_DIR/install.sh" --st "$ST" --user "$USER_DIR"
+    # 把 --no-nginx / --no-config 一起传下去：面板上的「后端更新」只更新程序与服务，
+    # 不该顺手重写 nginx 站点或酒馆 config。
+    local passthrough=()
+    [ "$NO_NGINX" = 1 ] && passthrough+=(--no-nginx)
+    [ "$NO_CONFIG" = 1 ] && passthrough+=(--no-config)
+    exec bash "$REPO_DIR/install.sh" --st "$ST" --user "$USER_DIR" "${passthrough[@]}"
 }
 
 case "$MODE" in

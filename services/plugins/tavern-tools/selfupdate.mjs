@@ -64,6 +64,38 @@ function repoVersion(dir) {
     }
 }
 
+/** 找出「怎么重启酒馆」：先 supervisord，再 systemd，都没有就返回 null。 */
+async function detectRestart() {
+    const sup = await run('supervisorctl', ['status'], '/', 15_000);
+    if (sup.code === 0 && sup.out.trim()) {
+        const lines = sup.out.split('\n').filter((line) => line.trim());
+        const hits = lines
+            .map((line) => line.split(/\s+/)[0])
+            .filter((name) => /st|tavern|silly/i.test(name));
+        if (hits.length === 1) return { manager: 'supervisor', target: hits[0] };
+    }
+    const units = await run('systemctl', ['list-units', '--type=service', '--no-legend'], '/', 15_000);
+    if (units.code === 0) {
+        const hits = units.out.split('\n')
+            .map((line) => line.trim().split(/\s+/)[0])
+            .filter((name) => /sillytavern|tavern/i.test(name));
+        if (hits.length === 1) return { manager: 'systemd', target: hits[0] };
+    }
+    return null;
+}
+
+/** 重启酒馆：调用方要先把 HTTP 响应发出去，再调它（否则请求会被自己杀死）。 */
+export async function restartTavern() {
+    const target = await detectRestart();
+    if (!target) return { ok: false, reason: 'no-manager', hint: '没识别出酒馆由谁管理，请手动重启' };
+    const args = target.manager === 'supervisor'
+        ? ['restart', target.target]
+        : ['restart', target.target];
+    const cmd = target.manager === 'supervisor' ? 'supervisorctl' : 'systemctl';
+    const result = await run(cmd, args, '/', 60_000);
+    return { ok: result.code === 0, manager: target.manager, target: target.target, output: result.out.slice(-500) };
+}
+
 export async function checkUpdate(ROOT) {
     const local = (() => { try { return fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim(); } catch { return null; } })();
     const repo = findRepo(ROOT);
@@ -145,4 +177,12 @@ export async function applyUpdate(ROOT, { dryRun = true } = {}) {
     } finally {
         busy = false;
     }
+}
+
+/** 更新后是否顺手重启酒馆（面板传 restart:true 才会做）。
+ *  注意：重启会杀掉当前进程，所以调用方必须先把响应发出去。
+ */
+export async function maybeRestart(requested) {
+    if (!requested) return { ok: false, skipped: true };
+    return restartTavern();
 }
