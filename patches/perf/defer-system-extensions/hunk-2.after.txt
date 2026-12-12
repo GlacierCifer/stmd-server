@@ -1,20 +1,27 @@
     await Promise.allSettled(promises);
     $('#extensions_details').toggleClass('warning', extensionLoadErrors.size > 0);
 
-    // [tavern-tools] 第二轮：等「遮罩层已经消失」之后再补上延后的 system 扩展。
-    // 原来固定 2 秒，弱网时正好和角色列表 / 背景 / 头像抢带宽，反而把遮罩层拖得更久。
-    if (!stmdDeferredPass && stmdDeferredQueue.length > 0) {
-        stmdDeferredPass = true;
+    // [tavern-tools] 分档加载：遮罩消失后 3 秒放「聊天档」，再过 12 秒放「按需档」。
+    // 进主页的头十几秒，带宽优先给角色头像（看得见的部分），TTS/向量/画图这些不抢路。
+    if (stmdDeferredPass === 0 && stmdDeferredQueue.length > 0) {
         let fired = false;
-        const runDeferred = () => {
+        const runWaves = () => {
             if (fired) return;
             fired = true;
             setTimeout(() => {
-                activateExtensions().catch((error) => console.warn('[tavern-tools] 延后激活失败', error));
+                stmdDeferredPass = 1;
+                activateExtensions()
+                    .catch((error) => console.warn('[tavern-tools] 聊天档延后激活失败', error))
+                    .finally(() => {
+                        setTimeout(() => {
+                            stmdDeferredPass = 2;
+                            activateExtensions().catch((error) => console.warn('[tavern-tools] 按需档延后激活失败', error));
+                        }, 12000);
+                    });
             }, 3000);
         };
         try {
-            eventSource.once(event_types.APP_READY, runDeferred);
+            eventSource.once(event_types.APP_READY, runWaves);
         } catch (error) {
             console.warn('[tavern-tools] APP_READY 监听失败，改用定时兜底', error);
         }
@@ -25,7 +32,7 @@
             const el = document.getElementById('preloader');
             const cs = el && getComputedStyle(el);
             const hidden = !el || cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0;
-            if (hidden || waits >= 90) return runDeferred();
+            if (hidden || waits >= 90) return runWaves();
             waits += 1;
             setTimeout(waitHidden, 2000);
         };
