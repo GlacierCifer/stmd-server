@@ -1,0 +1,23 @@
+    // [tavern-tools] 生成请求走插件代理：服务端捕获，切后台也能落库（不依赖前端 fetch 包装）
+    const ttGenId = (crypto.randomUUID?.() || String(Date.now()) + Math.random().toString(16).slice(2));
+    let ttChatId = '';
+    try { ttChatId = String(SillyTavern?.getContext?.().chatId || ''); } catch { /* ignore */ }
+    try {
+        localStorage.setItem('stmd.gen.pending', JSON.stringify({
+            id: ttGenId,
+            target: '/api/backends/chat-completions/generate',
+            startedAt: Date.now(),
+        }));
+    } catch { /* ignore */ }
+    const generate_url = '/api/plugins/tavern-tools/gen-proxy?target=' + encodeURIComponent('/api/backends/chat-completions/generate');
+    const response = await fetch(generate_url, {
+        method: 'POST',
+        body: JSON.stringify(generate_data),
+        headers: {
+            ...getRequestHeaders(),
+            'x-tt-gen-id': ttGenId,
+            'x-tt-capture-type': 'chat',
+            'x-tt-chat': ttChatId,
+        },
+        signal: signal,
+    });
