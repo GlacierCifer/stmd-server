@@ -108,6 +108,16 @@ function readVersion() {
 let running = false;
 let lastRun = { at: 0, code: null, output: '' };
 
+/**
+ * /status 的结果缓存。
+ *
+ * 这个接口会被面板在打开「测试中」时一次调用，里面要跑背景压缩脚本、探维护 API、扫目录算体积，
+ * 服务端本身 ~0.1 s，但外网往返 + 手机弱网很容易超过面板的 3 s 超时（表现就是「连不上后端」）。
+ * 这些能力状态不会秒级变化，缓存 60 s；超时后重新算。
+ */
+let statusCache = { at: 0, body: null };
+const STATUS_TTL_MS = 60_000;
+
 function runScript(args) {
     return new Promise((resolve) => {
         let out = '';
@@ -162,6 +172,10 @@ function sendUserJson(res, subdir, rawName) {
 export async function init(router) {
     // ── 控制面：一次探测拿到所有能力 ─────────────────────────
     router.get('/status', async (_req, res) => {
+        // 60 秒内重复调用直接回缓存：面板一次要打好几个探测，弱网下重算容易撞上 3 s 超时。
+        if (statusCache.body && Date.now() - statusCache.at < STATUS_TTL_MS) {
+            return res.json({ ...statusCache.body, cachedAgeMs: Date.now() - statusCache.at });
+        }
         const capabilities = {};
 
         // 背景压缩：脚本在不在、**并且真能跑**（只看文件会把「Windows 上缺 fcntl」
@@ -176,7 +190,7 @@ export async function init(router) {
         };
 
         // 角色卡去重：旁边的维护 API（python，默认 8931）
-        const maintenance = await probeLocal(process.env.TT_MAINTENANCE_URL || 'http://127.0.0.1:8931/status');
+        const maintenance = await probeLocal(process.env.TT_MAINTENANCE_URL || 'http://127.0.0.1:8931/status', 800);
         capabilities.dedupe = {
             available: maintenance.available,
             reason: maintenance.available ? undefined : maintenance.reason,
@@ -280,7 +294,9 @@ export async function init(router) {
             label: '主题按需加载',
         };
 
-        res.json({ ok: true, name: info.id, version: VERSION, capabilities });
+        const body = { ok: true, name: info.id, version: VERSION, capabilities };
+        statusCache = { at: Date.now(), body };
+        res.json(body);
     });
 
     // ── 背景压缩 ────────────────────────────────────────────
@@ -514,3 +530,4 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
