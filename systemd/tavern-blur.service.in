@@ -1,0 +1,13 @@
+[Unit]
+Description=Tavern background pre-blur service (stmd-server)
+After=network.target
+
+[Service]
+Environment=TT_BG_DIR=__ST__/data/__USER__/backgrounds
+Environment=TT_BLUR_CACHE=__ROOT__/cache
+ExecStart=/usr/bin/python3 __ROOT__/services/tt-blur.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

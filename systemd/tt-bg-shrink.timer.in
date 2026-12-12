@@ -1,0 +1,10 @@
+[Unit]
+Description=背景压缩兜底巡检（每 30 分钟一次，防 path 单元漏事件）
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=30min
+Unit=tt-bg-shrink.service
+
+[Install]
+WantedBy=timers.target

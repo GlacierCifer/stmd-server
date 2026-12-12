@@ -1,0 +1,9 @@
+[Unit]
+Description=监听酒馆背景目录（有新上传就压一次）
+
+[Path]
+PathModified=__ST__/data/__USER__/backgrounds
+Unit=tt-bg-shrink.service
+
+[Install]
+WantedBy=paths.target

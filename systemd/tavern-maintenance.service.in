@@ -1,0 +1,12 @@
+[Unit]
+Description=SillyTavern local maintenance API (stmd-server)
+After=network.target
+
+[Service]
+Environment=TT_ST=__ST__
+ExecStart=/usr/bin/python3 __ROOT__/services/maintenance-api.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

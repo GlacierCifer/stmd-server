@@ -1,0 +1,14 @@
+# 由 stmd-server 安装脚本插入；手改会被下一次安装覆盖。
+location /tt-maintenance/ {
+    auth_basic "SillyTavern";
+    auth_basic_user_file __HTPASSWD__;
+    proxy_pass http://127.0.0.1:8931/;
+    proxy_set_header Host $host;
+}
+
+location /tt-blur-__BLUR_TOKEN__/ {
+    proxy_pass http://127.0.0.1:8932/blur/;
+    proxy_set_header Host $host;
+    proxy_buffering off;
+    expires 7d;
+}

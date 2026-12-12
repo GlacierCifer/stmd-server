@@ -1,0 +1,84 @@
+# stmd-server · 酒馆自建后端工具
+
+给 **自己部署 SillyTavern** 的人用的一组服务端增强。装一次，全部能力都就位；
+酒馆里的「小美化集 → 测试中」会自己探测到它们，没装的人那边只是灰着，不会报错。
+
+> 前端扩展在另一个仓库：[ST-Model-Display](https://github.com/GlacierCifer/ST-Model-Display)
+> 两个仓库互不依赖：前端没有后端照样正常工作；后端没有前端也能用命令行。
+
+## 能装出什么
+
+| 能力 | 做什么 | 服务 |
+|---|---|---|
+| **背景图自动压缩** | 背景目录里单张 >1MB 的图，自动压到长边 2400 / JPEG q85；原件整份备份，文件名不变 | `tt-bg-shrink`（systemd path + timer） |
+| **角色卡头像优化** | 把角色卡里的展示图剥离成派生小图，页面只加载派生图 | `tavern-avatar` 插件（需要单独装） |
+| **角色卡去重** | 角色卡里同一份数据被存两遍（chara / ccv3），去重后体积减半 | `tavern-maintenance` :8931 |
+| **预模糊背景** | 手机端不再逐帧做全屏 backdrop 模糊，改用服务端预烘焙的小图 | `tavern-blur` :8932 |
+| **控制面** | 上面这些都挂在酒馆自己的 `/api/plugins/tavern-tools/` 下，前端探测一次就知道有什么 | `tavern-tools` 插件 |
+
+## 安装
+
+要求：Linux + systemd + python3 + Pillow（`apt-get install -y python3-pil`）+ node 18 以上（酒馆自带）。
+
+```bash
+git clone https://github.com/GlacierCifer/stmd-server.git
+cd stmd-server
+sudo bash install.sh
+```
+
+装完要做一步：**重启酒馆**，让它加载服务端插件（supervisord 的话是 `supervisorctl restart st:st_00`）。
+然后到酒馆「扩展 → 小美化集 → 测试中」，对应条目会从「未检测到后端」变成「可用」。
+
+常用参数：
+
+```bash
+sudo bash install.sh --check                 # 只体检，不改任何东西
+sudo bash install.sh --dry-run               # 只打印会做什么
+sudo bash install.sh --st /root/SillyTavern-1.19.1 --user default-user
+sudo bash install.sh --no-nginx              # 只装服务与插件，不动 nginx
+sudo bash install.sh --uninstall             # 摘掉服务/插件/nginx 片段（数据保留）
+sudo bash install.sh --update                # git pull 后重装
+```
+
+## 它改了你机器上的哪些地方
+
+全部在这几处，卸载脚本会原样摘掉：
+
+| 位置 | 内容 |
+|---|---|
+| `/opt/tavern-tools/` | 程序、缓存、备份（`STMD_ROOT` 可改） |
+| `/etc/systemd/system/tavern-blur.service` 等 5 个单元 | 服务定义 |
+| `<酒馆>/plugins/tavern-tools` | **软链**到 `/opt/tavern-tools/services/plugins/tavern-tools`（酒馆升级不会丢代码） |
+| `nginx` 站点配置 | 一段带标记的 `location`（`/tt-maintenance/`、`/tt-blur-<前缀>/`），改前自动备份、`nginx -t` 失败自动还原 |
+
+不会动：酒馆官方文件、`config.yaml`、角色卡与聊天数据。
+
+## 回滚
+
+- 单个功能：`systemctl disable --now tavern-blur`（其余同理），不影响酒馆本体
+- nginx：`ls /opt/tavern-tools/backup/nginx-*.conf`，挑一份拷回去 + `nginx -t && systemctl reload nginx`
+- 全部：`sudo bash install.sh --uninstall`；要连数据一起删加 `--purge`
+
+## 安全边界
+
+- 接口全在 `/api/plugins/` 下，**走酒馆自己的登录态与 CSRF**，不另开证书、不另建密码。
+- 服务只监听 `127.0.0.1`，外网只能经 nginx 进来。
+- 脚本调用是固定参数 `spawn(python3, [脚本, 参数])`，不拼 shell，不接受用户输入当路径。
+- `/tt-blur-<前缀>/` 故意不带 basic auth（页面里的 `<img>` 无法应答 401），安全靠随机前缀；
+  前缀在安装时生成，存在 `/opt/tavern-tools/.blur-token`。
+
+## 目录
+
+```
+install.sh        安装 / 检查 / 卸载 / 更新
+services/         bg-shrink.py · tt-blur.py · maintenance-api.py · plugins/tavern-tools/
+systemd/          单元模板（安装时替换路径）
+nginx/            location 片段
+docs/             接口契约与设计说明
+```
+
+## 已知限制
+
+- 只支持 systemd 的 Linux（BSD/macOS/Alpine 需要自己起服务）
+- 酒馆插件机制要求 `enableServerPlugins: true`（默认就是）
+- 头像优化是独立插件（`tavern-avatar`），本仓库只负责探测它、报告它，不代装

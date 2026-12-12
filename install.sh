@@ -1,0 +1,303 @@
+#!/usr/bin/env bash
+#
+# stmd-server —— 酒馆自建后端工具：一键安装 / 检查 / 卸载
+#
+#   bash install.sh                 # 装：服务 + systemd + nginx 片段 + 酒馆插件
+#   bash install.sh --check         # 只体检，什么都改
+#   bash install.sh --dry-run       # 只打印将要做什么
+#   bash install.sh --uninstall     # 摘掉 systemd/nginx/插件（数据保留）
+#   bash install.sh --update        # git pull 后重跑安装
+#
+# 常用覆盖：--st /path/to/SillyTavern   --user default-user   --blur-token <随机串>
+#
+set -euo pipefail
+
+REPO_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VERSION=$(tr -d '[:space:]' < "$REPO_DIR/VERSION")
+
+ROOT="${STMD_ROOT:-/opt/tavern-tools}"
+ST="${TT_ST:-}"
+USER_DIR="${TT_USER:-default-user}"
+BLUR_TOKEN="${TT_BLUR_TOKEN:-}"
+HTPASSWD="${TT_HTPASSWD:-/etc/nginx/tavern.htpasswd}"
+NGINX_SITE="${TT_NGINX_SITE:-/etc/nginx/sites-available/tavern}"
+
+MODE=install
+DRY=0
+NO_NGINX=0
+PURGE=0
+
+MARK_BEGIN="# >>> stmd-server >>>"
+MARK_END="# <<< stmd-server <<<"
+
+log()  { printf '\033[36m==>\033[0m %s\n' "$*"; }
+ok()   { printf '\033[32m OK \033[0m %s\n' "$*"; }
+warn() { printf '\033[33m  ! \033[0m %s\n' "$*"; }
+die()  { printf '\033[31mERR \033[0m %s\n' "$*" >&2; exit 1; }
+
+usage() {
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    exit 0
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --check)      MODE=check ;;
+        --uninstall)  MODE=uninstall ;;
+        --update)     MODE=update ;;
+        --dry-run|-n) DRY=1 ;;
+        --no-nginx)   NO_NGINX=1 ;;
+        --purge)      PURGE=1 ;;
+        --st)         ST="${2:?--st 需要路径}"; shift ;;
+        --user)       USER_DIR="${2:?--user 需要用户名}"; shift ;;
+        --blur-token) BLUR_TOKEN="${2:?--blur-token 需要值}"; shift ;;
+        --root)       ROOT="${2:?--root 需要路径}"; shift ;;
+        -h|--help)    usage ;;
+        *)            die "未知参数：$1（用 --help 看用法）" ;;
+    esac
+    shift
+done
+
+run() {
+    if [ "$DRY" = 1 ]; then
+        printf '    [dry] %s\n' "$*"
+        return 0
+    fi
+    "$@"
+}
+
+# ── 前置检查 ────────────────────────────────────────────────
+
+need_root() {
+    [ "$(id -u)" = 0 ] || die "需要 root（systemd 单元和 nginx 配置要写系统目录）"
+}
+
+detect_st() {
+    if [ -z "$ST" ]; then
+        ST=$(ls -d /root/SillyTavern-* /opt/SillyTavern-* 2>/dev/null | sort -V | tail -1 || true)
+    fi
+    [ -n "$ST" ] || die "没找到酒馆目录，用 --st /path/to/SillyTavern 指定"
+    [ -f "$ST/server.js" ] || die "$ST 看起来不是酒馆目录（缺 server.js）"
+    [ -d "$ST/data/$USER_DIR" ] || die "$ST/data/$USER_DIR 不存在，检查 --user"
+    ok "酒馆目录：$ST（用户：$USER_DIR）"
+}
+
+check_deps() {
+    command -v python3 >/dev/null || die "缺 python3"
+    python3 -c 'import PIL' 2>/dev/null || die "缺 Pillow：apt-get install -y python3-pil"
+    command -v systemctl >/dev/null || die "这台机器没有 systemd，本脚本装不了服务"
+    if [ "$NO_NGINX" = 0 ] && [ -f "$NGINX_SITE" ]; then
+        command -v nginx >/dev/null || warn "有站点配置但没有 nginx 命令，跳过 nginx 步骤"
+    fi
+    ok "依赖齐全（python3 / Pillow / systemd）"
+}
+
+ensure_token() {
+    if [ -z "$BLUR_TOKEN" ]; then
+        if [ -f "$ROOT/.blur-token" ]; then
+            BLUR_TOKEN=$(cat "$ROOT/.blur-token")
+        else
+            BLUR_TOKEN=$(head -c 5 /dev/urandom | od -An -tx1 | tr -d ' \n')
+        fi
+    fi
+    ok "blur 前缀：$BLUR_TOKEN"
+}
+
+# ── 安装 ────────────────────────────────────────────────────
+
+install_files() {
+    log "安装文件到 $ROOT（版本 $VERSION）"
+    run mkdir -p "$ROOT/services" "$ROOT/backup" "$ROOT/cache"
+    if [ "$DRY" = 0 ]; then
+        cp -a "$REPO_DIR/services/." "$ROOT/services/"
+        cp -a "$REPO_DIR/VERSION" "$ROOT/VERSION"
+        [ -f "$REPO_DIR/README.md" ] && cp -a "$REPO_DIR/README.md" "$ROOT/README.md"
+        printf '%s' "$BLUR_TOKEN" > "$ROOT/.blur-token"
+        chmod +x "$ROOT"/services/*.py 2>/dev/null || true
+    fi
+    ok "文件就位"
+}
+
+install_plugin() {
+    log "挂载酒馆服务端插件"
+    run mkdir -p "$ST/plugins"
+    run ln -sfn "$ROOT/services/plugins/tavern-tools" "$ST/plugins/tavern-tools"
+    ok "插件软链：$ST/plugins/tavern-tools → $ROOT/services/plugins/tavern-tools"
+    warn "插件要重启酒馆才生效（supervisorctl restart st:st_00 或你自己管理进程的方式）"
+}
+
+render_systemd() {
+    log "写入 systemd 单元"
+    if [ "$DRY" = 0 ]; then
+        for f in "$REPO_DIR"/systemd/*.in; do
+            out="/etc/systemd/system/$(basename "$f" .in)"
+            sed -e "s|__ROOT__|$ROOT|g" \
+                -e "s|__ST__|$ST|g" \
+                -e "s|__USER__|$USER_DIR|g" \
+                -e "s|__BLUR_TOKEN__|$BLUR_TOKEN|g" \
+                "$f" > "$out"
+        done
+    fi
+    run systemctl daemon-reload
+    run systemctl enable --now tavern-blur.service tavern-maintenance.service
+    run systemctl enable --now tt-bg-shrink.path tt-bg-shrink.timer
+    ok "服务已启用"
+}
+
+render_block() {
+    sed -e "s|__BLUR_TOKEN__|$BLUR_TOKEN|g" -e "s|__HTPASSWD__|$HTPASSWD|g" \
+        "$REPO_DIR/nginx/tavern-locations.conf.in"
+}
+
+apply_nginx() {
+    if [ "$NO_NGINX" = 1 ] || [ ! -f "$NGINX_SITE" ]; then
+        warn "跳过 nginx（没配置或 --no-nginx）"
+        return 0
+    fi
+    log "插入 nginx 片段：$NGINX_SITE"
+    local backup="$ROOT/backup/nginx-$(date +%Y%m%d-%H%M%S).conf"
+    if [ "$DRY" = 0 ]; then
+        cp -a "$NGINX_SITE" "$backup"
+        BLOCK="$(render_block)" MARK_BEGIN="$MARK_BEGIN" MARK_END="$MARK_END" \
+            python3 - "$NGINX_SITE" <<'PY'
+import os, re, sys
+path = sys.argv[1]
+begin, end = os.environ['MARK_BEGIN'], os.environ['MARK_END']
+block = os.environ['BLOCK'].rstrip() + '\n'
+text = open(path, encoding='utf-8').read()
+text = re.sub(re.escape(begin) + r'.*?' + re.escape(end) + r'\n?', '', text, flags=re.S)
+m = re.search(r'^[ \t]*listen[^;]*ssl[^;]*;[ \t]*$', text, flags=re.M)
+if not m:
+    sys.exit('没有找到 listen ... ssl 行，无法定位插入点')
+text = text[:m.end()] + '\n' + begin + '\n' + block + end + text[m.end():]
+open(path, 'w', encoding='utf-8').write(text)
+PY
+        if ! nginx -t >/dev/null 2>&1; then
+            cp -a "$backup" "$NGINX_SITE"
+            die "nginx 配置校验失败，已还原。手动看：nginx -t"
+        fi
+        systemctl reload nginx
+    else
+        printf '    [dry] 会备份到 %s 并插入片段\n' "$backup"
+    fi
+    ok "nginx 已重载（备份：$backup）"
+}
+
+smoke() {
+    log "冒烟检查"
+    local fail=0
+    if systemctl is-active --quiet tavern-maintenance.service; then
+        if curl -sf --max-time 5 http://127.0.0.1:8931/status >/dev/null; then
+            ok "维护 API :8931 通"
+        else
+            warn "服务在跑但 :8931 没响应"; fail=1
+        fi
+    else
+        warn "tavern-maintenance 没在跑"; fail=1
+    fi
+    if systemctl is-active --quiet tavern-blur.service; then
+        ok "预模糊 :8932 服务在跑"
+    else
+        warn "tavern-blur 没在跑"; fail=1
+    fi
+    if [ -e "$ST/plugins/tavern-tools/index.mjs" ]; then
+        ok "酒馆插件已挂载"
+    else
+        warn "酒馆插件软链不对"; fail=1
+    fi
+    return "$fail"
+}
+
+do_install() {
+    need_root
+    detect_st
+    check_deps
+    ensure_token
+    install_files
+    install_plugin
+    render_systemd
+    apply_nginx
+    smoke || warn "冒烟有失败项，按上面的提示排查"
+    cat <<EOF
+
+安装完成（stmd-server $VERSION）
+  安装目录   $ROOT
+  酒馆目录   $ST
+  blur 前缀  /tt-blur-$BLUR_TOKEN/
+
+下一步：
+  1) 重启酒馆让插件生效
+  2) 酒馆设置 → 扩展 → 小美化集 → 「测试中」，三条应显示「可用」
+  3) 不想用了：bash install.sh --uninstall
+
+EOF
+}
+
+# ── 检查 / 卸载 ─────────────────────────────────────────────
+
+do_check() {
+    detect_st
+    check_deps
+    ensure_token >/dev/null
+    log "当前状态"
+    for u in tavern-blur.service tavern-maintenance.service tt-bg-shrink.path tt-bg-shrink.timer; do
+        if systemctl is-active --quiet "$u"; then ok "$u 运行中"; else warn "$u 未运行"; fi
+    done
+    smoke || true
+    log "接口自测"
+    curl -s --max-time 5 http://127.0.0.1:8931/status || warn "维护 API 不通"
+    echo
+}
+
+do_uninstall() {
+    need_root
+    detect_st
+    log "停用并移除服务"
+    run systemctl disable --now tavern-blur.service tavern-maintenance.service tt-bg-shrink.path tt-bg-shrink.timer || true
+    if [ "$DRY" = 0 ]; then
+        rm -f /etc/systemd/system/tavern-blur.service \
+              /etc/systemd/system/tavern-maintenance.service \
+              /etc/systemd/system/tt-bg-shrink.service \
+              /etc/systemd/system/tt-bg-shrink.path \
+              /etc/systemd/system/tt-bg-shrink.timer
+    fi
+    run systemctl daemon-reload
+    log "摘掉酒馆插件"
+    run rm -f "$ST/plugins/tavern-tools"
+    log "移除 nginx 片段"
+    if [ -f "$NGINX_SITE" ] && [ "$DRY" = 0 ]; then
+        BLOCK="x" MARK_BEGIN="$MARK_BEGIN" MARK_END="$MARK_END" python3 - "$NGINX_SITE" <<'PY'
+import os, re, sys
+path = sys.argv[1]
+begin, end = os.environ['MARK_BEGIN'], os.environ['MARK_END']
+text = open(path, encoding='utf-8').read()
+new = re.sub(re.escape(begin) + r'.*?' + re.escape(end) + r'\n?', '', text, flags=re.S)
+if new != text:
+    open(path, 'w', encoding='utf-8').write(new)
+    print('nginx 片段已移除')
+PY
+        nginx -t >/dev/null 2>&1 && systemctl reload nginx || warn "nginx 校验失败，检查 $NGINX_SITE"
+    fi
+    if [ "$PURGE" = 1 ]; then
+        log "删除安装目录 $ROOT"
+        run rm -rf "$ROOT"
+    else
+        warn "数据保留在 $ROOT（要一起删：--purge）"
+    fi
+    ok "卸载完成，重启酒馆生效"
+}
+
+do_update() {
+    log "更新代码"
+    if [ -d "$REPO_DIR/.git" ]; then
+        ( cd "$REPO_DIR" && git pull --ff-only ) || die "git pull 失败（本地有改动？先 commit 或 stash）"
+    fi
+    exec bash "$REPO_DIR/install.sh" --st "$ST" --user "$USER_DIR"
+}
+
+case "$MODE" in
+    install)   do_install ;;
+    check)     do_check ;;
+    uninstall) do_uninstall ;;
+    update)    do_update ;;
+esac
