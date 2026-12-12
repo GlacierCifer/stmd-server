@@ -151,8 +151,41 @@ install_files() {
 install_plugin() {
     log "挂载酒馆服务端插件"
     run mkdir -p "$ST/plugins"
-    run ln -sfn "$ROOT/services/plugins/tavern-tools" "$ST/plugins/tavern-tools"
-    ok "插件软链：$ST/plugins/tavern-tools → $ROOT/services/plugins/tavern-tools"
+    # 以前是软链。实测：后端目录被删掉时，软链会让酒馆的插件加载循环整体抛错
+    # （"Plugin loading failed."），排在它后面的插件一起被跳过。
+    # 改成「桩插件」：后端不在就只打一行警告，酒馆与其他插件照常。
+    if [ "$DRY" = 1 ]; then
+        printf '    [dry] 写入桩插件：%s/plugins/tavern-tools/index.mjs → %s\n' "$ST" "$ROOT"
+        return 0
+    fi
+    run rm -rf "$ST/plugins/tavern-tools"
+    run mkdir -p "$ST/plugins/tavern-tools"
+    cat > "$ST/plugins/tavern-tools/index.mjs" <<PLUGIN
+/**
+ * 桩插件：真正的实现装在 $ROOT 下，这里只做转发。
+ *
+ * 为什么不用软链：软链断掉时酒馆的插件加载会整体失败，连累同目录其他插件；
+ * 桩插件把 import 包在 try 里，后端不在也不会影响酒馆启动。
+ */
+export const info = {
+    id: 'tavern-tools',
+    name: 'Tavern Tools',
+    description: '自建后端控制面（后端不在时自动跳过，不影响酒馆与其他插件）。',
+};
+
+const TARGET = '$ROOT/services/plugins/tavern-tools/index.mjs';
+
+export async function init(router) {
+    try {
+        const mod = await import(TARGET);
+        return await mod.init(router);
+    } catch (error) {
+        console.warn('[tavern-tools] 后端不在（' + (error && error.message ? error.message : error) + '），控制面跳过；酒馆其余功能不受影响。');
+        return () => {};
+    }
+}
+PLUGIN
+    ok "插件桩：$ST/plugins/tavern-tools/index.mjs → $ROOT/services/plugins/tavern-tools"
     warn "插件要重启酒馆才生效（supervisorctl restart st:st_00 或你自己管理进程的方式）"
 }
 
@@ -344,7 +377,7 @@ do_uninstall() {
     fi
     run systemctl daemon-reload
     log "摘掉酒馆插件"
-    run rm -f "$ST/plugins/tavern-tools"
+    run rm -rf "$ST/plugins/tavern-tools"
     log "移除 nginx 片段"
     if [ -f "$NGINX_SITE" ] && [ "$DRY" = 0 ]; then
         BLOCK="x" MARK_BEGIN="$MARK_BEGIN" MARK_END="$MARK_END" python3 - "$NGINX_SITE" <<'PY'
