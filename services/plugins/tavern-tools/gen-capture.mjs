@@ -93,6 +93,14 @@ export function createCapture(id, type = 'text') {
             }
         },
         finish(status = 'ok') {
+            // 非流式响应（整包 JSON）没有 data: 行，兜底从 choices[0].message.content 取
+            if (entry.type === 'chat' && !entry.text && raw.length) {
+                try {
+                    const json = JSON.parse(raw.toString('utf8'));
+                    const content = json?.choices?.[0]?.message?.content ?? json?.choices?.[0]?.text;
+                    if (content) entry.text = content;
+                } catch { /* 不是 JSON 就放弃 */ }
+            }
             entry.status = status;
             entry.finishedAt = Date.now();
             prune();

@@ -15,6 +15,8 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
@@ -23,6 +25,7 @@ import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 import * as runtimePatches from '../../../boot/engine.mjs';
 import * as telemetry from './telemetry.mjs';
+import * as genCapture from './gen-capture.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -71,6 +74,8 @@ function dirMB(dir) {
 
 /** 与仓库 VERSION 保持一致；前端用它判断「后端版本过旧」。 */
 const VERSION = readVersion();
+const genRequests = new Map();
+const activeCaptures = new Map();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
 const PY = process.env.TT_PYTHON || '/usr/bin/python3';
@@ -92,6 +97,49 @@ const TIMEOUT_MS = 5 * 60 * 1000;
 // 聊天备份清理
 const USER_DIR = process.env.TT_USER || 'default-user';
 const BACKUP_DIR = process.env.TT_BACKUP_DIR || path.join(ST_ROOT, 'data', USER_DIR, 'backups');
+
+/**
+ * [tavern-tools] 把捕获到的完整回复追加到酒馆聊天文件（JSONL），
+ * 让服务端成为唯一真相；前端回来 reloadCurrentChat 就能看到。
+ * 只追加、去重；写失败只告警。
+ */
+function ttAppendChatMessage({ avatar, chat, name, text }) {
+    try {
+        if (!chat || !text) return false;
+        const BACKSLASH = String.fromCharCode(92);
+        if (chat.includes('/') || chat.includes(BACKSLASH)) return false;
+        const chatsRoot = path.join(ST_ROOT, 'data', USER_DIR, 'chats');
+        if (!fs.existsSync(chatsRoot)) return false;
+        // 聊天目录用的是角色名（不是头像文件名）：按 chatId 在目录里找真实文件
+        let file = null;
+        for (const dir of fs.readdirSync(chatsRoot)) {
+            const candidate = path.join(chatsRoot, dir, chat.endsWith('.jsonl') ? chat : chat + '.jsonl');
+            if (fs.existsSync(candidate)) { file = candidate; break; }
+        }
+        if (!file) return false;
+        const newline = String.fromCharCode(10);
+        const lines = fs.readFileSync(file, 'utf8').trimEnd().split(newline);
+        if (lines.length) {
+            try {
+                const last = JSON.parse(lines[lines.length - 1]);
+                if (last && String(last.mes) === String(text)) return false;
+            } catch { /* 最后一行不是合法 JSON 就跳过去重 */ }
+        }
+        const message = {
+            name: name || 'assistant',
+            is_user: false,
+            is_system: false,
+            send_date: new Date().toISOString(),
+            extra: {},
+            mes: text,
+        };
+        fs.appendFileSync(file, JSON.stringify(message) + newline);
+        return true;
+    } catch (error) {
+        console.warn('[tt-gen] 追加聊天消息失败', error?.message);
+        return false;
+    }
+}
 const KEEP_BACKUPS = Number(process.env.TT_BACKUP_KEEP || 5);
 const MIN_AGE_MS = Number(process.env.TT_BACKUP_MIN_AGE_MS || 30_000);
 
@@ -542,6 +590,127 @@ export async function init(router) {
         }
         const report = revertPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
+    });
+
+    // ── 生成捕获代理：前端把生成请求转到这里，转发给本机酒馆，同时存一份文本 ──
+    // 页面被切后台时连接会被系统拆掉，但服务端这边还会继续收到上游数据；
+    // 前端回来按 id 取回这段时间生成的内容。
+    // [tt-test] 假 SSE 流：验证捕获/落库链路，不消耗 API
+    router.get('/gen-test', (req, res) => {
+        res.setHeader('content-type', 'text/event-stream; charset=utf-8');
+        res.setHeader('cache-control', 'no-cache');
+        let i = 0;
+        const timer = setInterval(() => {
+            i += 1;
+            res.write('data: ' + JSON.stringify({ choices: [{ delta: { content: '测' } }] }) + String.fromCharCode(10, 10));
+            if (i >= 12) { clearInterval(timer); res.end(); }
+        }, 300);
+        req.on('close', () => clearInterval(timer));
+    });
+
+    router.all('/gen-proxy', async (req, res) => {
+        const target = String(req.query?.target || '');
+        const isBackendTarget = target.startsWith('/api/backends/');
+        const isTestTarget = target === '/api/plugins/tavern-tools/gen-test';
+        if (!(isBackendTarget || isTestTarget)) {
+            return res.status(400).json({ ok: false, reason: 'bad-target' });
+        }
+        const id = String(req.headers['x-tt-gen-id'] || '');
+        const type = String(req.headers['x-tt-capture-type'] || 'text');
+        console.log('[tt-gen] proxy id=' + (id || '(none)') + ' target=' + target);
+        const capture = id ? genCapture.createCapture(id, type === 'chat' ? 'chat' : 'text') : null;
+        if (capture && id) activeCaptures.set(id, capture);
+        // 角色名用 ST 请求体里自带的 char_name；chat_id 只在部分源里有，缺了用前端索引
+        const avatar = String(req.headers['x-tt-avatar'] || '');
+        const chat = String(req.body?.chat_id || req.headers['x-tt-chat'] || '');
+        const charName = String(req.body?.char_name || req.headers['x-tt-charname'] || '');
+        const port = req.socket?.localPort || 8000;
+        let clientGone = false;
+        res.on('close', () => { clientGone = true; });
+        const headers = { ...req.headers };
+        delete headers.host;
+        delete headers['content-length'];
+        headers['accept-encoding'] = 'identity';
+        const body = req.method === 'GET' || req.method === 'HEAD' ? null : Buffer.from(JSON.stringify(req.body ?? {}));
+
+        const forward = (secure) => {
+            const url = new URL(`${secure ? 'https' : 'http'}://127.0.0.1:${port}${target}`);
+            const init = {
+                method: req.method,
+                headers: { ...headers, host: `127.0.0.1:${port}` },
+                rejectUnauthorized: false,
+                timeout: 300000,
+            };
+            const client = secure ? https : http;
+            const upstreamReq = client.request(url, init, (upstream) => {
+                res.status(upstream.statusCode || 502);
+                res.setHeader('content-type', upstream.headers['content-type'] || 'text/plain; charset=utf-8');
+                res.setHeader('cache-control', 'no-cache');
+                upstream.on('data', (chunk) => {
+                    if (capture) capture.push(chunk);
+                    if (!clientGone) {
+                        try { res.write(chunk); } catch { /* 客户端已断开 */ }
+                    }
+                });
+                upstream.on('end', () => {
+                    if (!clientGone) { try { res.end(); } catch { /* ignore */ } }
+                    if (capture) {
+                        // 客户端已经断开（切后台/被杀）：把完整回复写进聊天文件，回来重载即可
+                        if (clientGone && capture.entry.text && chat) {
+                            capture.entry.persisted = ttAppendChatMessage({ avatar, chat, name: charName, text: capture.entry.text });
+                        }
+                        capture.finish('ok');
+                    }
+                });
+                upstream.on('error', () => {
+                    if (capture) capture.finish('error');
+                    res.end();
+                });
+            });
+            if (id) genRequests.set(id, upstreamReq);
+            upstreamReq.on('close', () => { if (id && genRequests.get(id) === upstreamReq) genRequests.delete(id); });
+            upstreamReq.on('error', (error) => {
+                if (secure) {
+                    // 酒馆没开 ssl 时回退 http
+                    forward(false);
+                    return;
+                }
+                if (capture) capture.finish('error');
+                if (!res.headersSent) res.status(502).json({ ok: false, reason: String(error?.message || error) });
+                else res.end();
+            });
+            if (body) upstreamReq.write(body);
+            upstreamReq.end();
+        };
+        forward(true);
+    });
+
+    router.post('/generation/stop', (req, res) => {
+        console.log('[tt-gen] stop id=' + String(req.query?.id || req.body?.id || '(none)'));
+        const id = String(req.query?.id || req.body?.id || '');
+        const upstreamReq = id ? genRequests.get(id) : null;
+        let stopped = false;
+        if (upstreamReq) {
+            try { upstreamReq.destroy(); stopped = true; } catch { /* ignore */ }
+            genRequests.delete(id);
+        }
+        const capture = id ? activeCaptures.get(id) : null;
+        if (capture) {
+            try { capture.finish('stopped'); } catch { /* ignore */ }
+            activeCaptures.delete(id);
+        }
+        res.json({ ok: true, stopped, id });
+    });
+
+    router.get('/generation/get', (req, res) => {
+        const id = String(req.query?.id || '');
+        const item = id ? genCapture.get(id) : null;
+        if (!item) return res.status(404).json({ ok: false, reason: 'not-found' });
+        res.json({ ok: true, ...item });
+    });
+
+    router.get('/generation/list', (req, res) => {
+        res.json({ ok: true, list: genCapture.list(Number(req.query?.limit) || 20) });
     });
 
     // ── 卡顿日志（长线）：前端只上报慢事件，服务端按天 JSONL 存储，按功能排名 ──
