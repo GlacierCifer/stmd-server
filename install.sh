@@ -419,6 +419,9 @@ do_update() {
     if [ -d "$REPO_DIR/.git" ]; then
         ( cd "$REPO_DIR" && git pull --ff-only ) || die "git pull 失败（本地有改动？先 commit 或 stash）"
     fi
+    # 兜底：调用方没传 --st / --user 时自己探测，否则下面 exec 会带着空参数报错
+    [ -n "${ST:-}" ] || detect_st
+    [ -n "${USER_DIR:-}" ] || USER_DIR="default-user"
     # 把 --no-nginx / --no-config 一起传下去：面板上的「后端更新」只更新程序与服务，
     # 不该顺手重写 nginx 站点或酒馆 config。
     local passthrough=()

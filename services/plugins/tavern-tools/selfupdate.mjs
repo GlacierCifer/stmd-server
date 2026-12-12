@@ -125,7 +125,7 @@ export async function checkUpdate(ROOT) {
     };
 }
 
-export async function applyUpdate(ROOT, { dryRun = true } = {}) {
+export async function applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun = true } = {}) {
     if (busy) return { ok: false, reason: 'busy' };
     busy = true;
     try {
@@ -156,9 +156,12 @@ export async function applyUpdate(ROOT, { dryRun = true } = {}) {
         }
 
         // 只更新程序与服务：不动 nginx、不动酒馆配置
+        // --st / --user 必须显式传：否则 install.sh 的 --update 分支里这两个变量是空的，
+        // 会报 "--st 需要路径" 并让整个更新失败（0.7.3 之前的真实 bug）。
         const install = await run('bash', [
             path.join(repo.dir, 'install.sh'),
             '--update', '--no-nginx', '--no-config',
+            '--st', ST_ROOT, '--user', USER_DIR,
         ], repo.dir, TIMEOUT_MS);
         steps.push({ action: 'install', ok: install.code === 0, detail: install.out.slice(-1500) });
 

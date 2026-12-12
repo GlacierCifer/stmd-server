@@ -377,7 +377,7 @@ export async function init(router) {
     router.post('/update', async (req, res) => {
         const dryRun = req.body?.dryRun !== false;
         const wantRestart = req.body?.restart === true;
-        const report = await applyUpdate(ROOT, { dryRun });
+        const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun });
         if (!report.ok || dryRun || !wantRestart) {
             return res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
         }
