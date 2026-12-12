@@ -1,0 +1,17 @@
+    if (from.body && to.socket) {
+        // [tavern-tools] 生成内容在服务端 tee 一份：不改变转发，插件按角色名保存最新一条
+        try {
+            const requestBody = to.req?.body;
+            const charName = String(requestBody?.char_name || '').trim();
+            const isGroup = Array.isArray(requestBody?.group_names) && requestBody.group_names.length > 0;
+            if (charName && !isGroup && typeof globalThis.__ttCaptureStart === 'function') {
+                const capture = globalThis.__ttCaptureStart(charName);
+                if (capture) {
+                    to.__ttCapture = capture;
+                    from.body.on('data', (chunk) => { try { capture.push(chunk); } catch { /* ignore */ } });
+                    from.body.on('end', () => { try { capture.finish('ok'); } catch { /* ignore */ } });
+                    from.body.on('error', () => { try { capture.finish('error'); } catch { /* ignore */ } });
+                }
+            }
+        } catch { /* 捕获失败不影响转发 */ }
+        from.body.pipe(to);

@@ -1,0 +1,10 @@
+        const controller = new AbortController();
+        request.socket.removeAllListeners('close');
+        request.socket.on('close', function () {
+            // [tavern-tools] 正在捕获时不中止上游：假装前端还在，收完再落库
+            console.log('[tt-gen] req close capture=' + Boolean(response.__ttCapture));
+            if (response.__ttCapture) return;
+            controller.abort();
+        });
+
+        if (!isTextCompletion && Array.isArray(request.body.tools) && request.body.tools.length > 0) {

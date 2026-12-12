@@ -1,0 +1,2 @@
+    const url = `/scripts/extensions/${name}/${manifest.js}`;
+    console.debug(`callExtensionHook: Calling hook "${hookName}" (function "${hookFunctionName}") for extension "${name}"`);

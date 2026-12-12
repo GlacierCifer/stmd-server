@@ -1,0 +1,9 @@
+{
+    "id": "gen-keepalive-openai",
+    "title": "捕获进行中不因客户端断开而中止上游生成",
+    "target": "src/endpoints/backends/chat-completions.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "酒馆的生成接口在客户端 socket 关闭时会 abort 上游；切后台等于立刻掐断生成，服务端也就拿不到后半段。",
+    "fix": "OpenAI/自定义线路的 close 处理器里加判断：response 正在被捕获（__ttCapture）时不 abort，让上游自然结束。",
+    "risk": "运行时补丁。只在有捕获时跳过 abort；没有捕获时行为不变（照旧中止）。"
+}

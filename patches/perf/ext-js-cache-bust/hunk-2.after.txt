@@ -1,0 +1,4 @@
+    // [tavern-tools] 与 addExtensionScript 用同一个带版本号的 URL：否则 import() 会把同一份
+    // 扩展脚本当成另一个模块再执行一遍（有 activate 钩子的扩展——如酒馆助手——会注册两次）
+    const url = `/scripts/extensions/${name}/${manifest.js}${String(manifest.js).includes('?') ? '&' : '?'}v=${encodeURIComponent(String(manifest.version || '0'))}`;
+    console.debug(`callExtensionHook: Calling hook "${hookName}" (function "${hookFunctionName}") for extension "${name}"`);

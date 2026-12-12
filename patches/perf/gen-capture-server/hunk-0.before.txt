@@ -1,0 +1,2 @@
+    if (from.body && to.socket) {
+        from.body.pipe(to);
