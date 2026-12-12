@@ -74,7 +74,14 @@ need_root() {
 
 detect_st() {
     if [ -z "$ST" ]; then
-        ST=$(ls -d /root/SillyTavern-* /opt/SillyTavern-* 2>/dev/null | sort -V | tail -1 || true)
+        # 不能只看目录名：机器上常有 SillyTavern-backup / -backend-changes 这类备份目录。
+        # 判据是「同时有 server.js 和 data/」，再按版本号从新到旧挑第一个。
+        for d in $(ls -d /root/SillyTavern-* /opt/SillyTavern-* 2>/dev/null | sort -V -r); do
+            if [ -f "$d/server.js" ] && [ -d "$d/data" ]; then
+                ST="$d"
+                break
+            fi
+        done
     fi
     [ -n "$ST" ] || die "没找到酒馆目录，用 --st /path/to/SillyTavern 指定"
     [ -f "$ST/server.js" ] || die "$ST 看起来不是酒馆目录（缺 server.js）"
