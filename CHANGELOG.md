@@ -1,5 +1,13 @@
 # 更新日志
 
+## 0.7.0 — 2026-12-12
+
+### 新增（直连也能用）
+- 把两条原先只存在于 nginx 的路由搬进插件，**直连 8000 也能用**，反代只剩「域名 + 证书」的用途：
+  - `GET /api/plugins/tavern-tools/blur/*` → 本机 8932（预模糊图；带 7 天缓存头）；
+  - `/api/plugins/tavern-tools/maintenance/*` → 本机 8931（去重 API；方法/请求体/响应原样转发）。
+- 能力声明里 dedupe 的 `endpoint` 改为插件路径，另留 `directEndpoint` 记录旧的 nginx 路径。
+
 ## 0.6.6 — 2026-12-12
 
 ### 文档
