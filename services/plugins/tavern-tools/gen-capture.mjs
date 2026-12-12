@@ -17,6 +17,9 @@ const MAX_ENTRIES = 50;
 /** @type {Map<string, {id:string,type:string,text:string,bytes:number,status:string,startedAt:number,finishedAt:number}>} */
 const captures = new Map();
 
+/** chatId -> 最新一次生成的 id（每聊天只留最新一条） */
+const latestByChat = new Map();
+
 function ensureDir() {
     fs.mkdirSync(DIR, { recursive: true });
 }
@@ -140,4 +143,21 @@ export function list(limit = 20) {
         .sort((a, b) => b.startedAt - a.startedAt)
         .slice(0, limit)
         .map(({ id, type, status, bytes, startedAt, finishedAt }) => ({ id, type, status, bytes, startedAt, finishedAt }));
+}
+
+/** 登记某个聊天的本次生成；旧的那条（含落盘文件）直接丢弃，只保留最新。 */
+export function setChat(id, chat) {
+    if (!id || !chat) return;
+    const previous = latestByChat.get(chat);
+    latestByChat.set(chat, id);
+    if (previous && previous !== id) {
+        captures.delete(previous);
+        try { fs.unlinkSync(path.join(DIR, `${previous}.json`)); } catch { /* ignore */ }
+    }
+}
+
+/** 取某个聊天的最新一条捕获。 */
+export function latest(chat) {
+    const id = latestByChat.get(chat);
+    return id ? get(id) : null;
 }

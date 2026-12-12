@@ -598,7 +598,7 @@ export async function init(router) {
     // [tt-test] 假 SSE 流：验证捕获/落库链路，不消耗 API
     // [tt-test] 客户端上线探针：记录版本与开关状态，用来判断前端到底加载了哪份代码
     router.get('/gen-ping', (req, res) => {
-        console.log('[tt-gen] ping version=' + String(req.query?.version || '?') + ' enabled=' + String(req.query?.enabled || '?'));
+        console.log('[tt-gen] ping ' + new Date().toISOString() + ' version=' + String(req.query?.version || '?') + ' enabled=' + String(req.query?.enabled || '?'));
         res.json({ ok: true });
     });
 
@@ -630,6 +630,7 @@ export async function init(router) {
         const avatar = String(req.headers['x-tt-avatar'] || '');
         const chat = String(req.body?.chat_id || req.headers['x-tt-chat'] || '');
         const charName = String(req.body?.char_name || req.headers['x-tt-charname'] || '');
+        if (id && chat) genCapture.setChat(id, chat);
         const port = req.socket?.localPort || 8000;
         let clientGone = false;
         res.on('close', () => { clientGone = true; });
@@ -711,6 +712,13 @@ export async function init(router) {
     router.get('/generation/get', (req, res) => {
         const id = String(req.query?.id || '');
         const item = id ? genCapture.get(id) : null;
+        if (!item) return res.status(404).json({ ok: false, reason: 'not-found' });
+        res.json({ ok: true, ...item });
+    });
+
+    router.get('/generation/latest', (req, res) => {
+        const chat = String(req.query?.chat || '');
+        const item = chat ? genCapture.latest(chat) : null;
         if (!item) return res.status(404).json({ ok: false, reason: 'not-found' });
         res.json({ ok: true, ...item });
     });
