@@ -125,8 +125,12 @@ export async function checkUpdate(ROOT) {
     };
 }
 
-export async function applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun = true } = {}) {
+export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dryRun = true } = {}) {
     if (busy) return { ok: false, reason: 'busy' };
+    // 参数守卫：早期版本漏传 ST_ROOT 时，dryRun 会静默变 true（点了等于没更新），这里直接报错
+    if (typeof ST_ROOT !== 'string' || !ST_ROOT) {
+        return { ok: false, reason: 'st-root-missing', hint: '调用方没传酒馆目录' };
+    }
     busy = true;
     try {
         let repo = findRepo(ROOT);
