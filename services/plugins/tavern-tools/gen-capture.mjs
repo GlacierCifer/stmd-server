@@ -42,6 +42,7 @@ export function createCapture(id, type = 'text') {
         status: 'running',
         startedAt: Date.now(),
         finishedAt: 0,
+        persisted: false,
     };
     captures.set(id, entry);
     if (captures.size > MAX_ENTRIES) {
@@ -105,6 +106,7 @@ export function createCapture(id, type = 'text') {
                     bytes: entry.bytes,
                     startedAt: entry.startedAt,
                     finishedAt: entry.finishedAt,
+                    persisted: entry.persisted === true,
                 }));
             } catch {
                 // 落盘失败也不影响内存里的结果
