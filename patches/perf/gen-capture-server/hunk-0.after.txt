@@ -5,7 +5,8 @@
             const charName = String(requestBody?.char_name || '').trim();
             const isGroup = Array.isArray(requestBody?.group_names) && requestBody.group_names.length > 0;
             if (charName && !isGroup && typeof globalThis.__ttCaptureStart === 'function') {
-                const capture = globalThis.__ttCaptureStart(charName);
+                // 把生成 id 一起传下去：插件据此判断「这条是不是用户点了停止」
+                const capture = globalThis.__ttCaptureStart(charName, to.req?.headers?.['x-tt-gen-id']);
                 if (capture) {
                     to.__ttCapture = capture;
                     from.body.on('data', (chunk) => { try { capture.push(chunk); } catch { /* ignore */ } });

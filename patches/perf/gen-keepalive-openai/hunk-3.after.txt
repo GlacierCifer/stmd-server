@@ -1,0 +1,8 @@
+        const messages = convertMistralMessages(request.body.messages, getPromptNames(request));
+        const controller = new AbortController();
+        request.socket.removeAllListeners('close');
+        request.socket.on('close', function () {
+            // [tavern-tools] 正在捕获时不中止上游：假装前端还在，收完再落库
+            if (response.__ttCapture && !globalThis.__ttShouldAbort?.(request.headers['x-tt-gen-id'])) return;
+            controller.abort();
+        });

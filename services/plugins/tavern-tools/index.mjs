@@ -76,6 +76,8 @@ function dirMB(dir) {
 const VERSION = readVersion();
 const genRequests = new Map();
 const activeCaptures = new Map();
+/** 用户点了「停止」的生成 id：服务端守卫据此照旧中止上游（否则停止也会继续跑） */
+const stoppedIds = new Set();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
 const PY = process.env.TT_PYTHON || '/usr/bin/python3';
@@ -739,6 +741,12 @@ export async function init(router) {
     router.post('/generation/stop', (req, res) => {
         console.log('[tt-gen] stop id=' + String(req.query?.id || req.body?.id || '(none)'));
         const id = String(req.query?.id || req.body?.id || '');
+        // 先登记「这条是用户主动停的」：服务端补丁的守卫会看它决定要不要中止上游。
+        // 不登记的话，守卫分不清「切后台」和「点停止」，停止也会继续跑到结束。
+        if (id) {
+            stoppedIds.add(id);
+            if (stoppedIds.size > 50) stoppedIds.delete(stoppedIds.values().next().value);
+        }
         const upstreamReq = id ? genRequests.get(id) : null;
         let stopped = false;
         if (upstreamReq) {
@@ -845,17 +853,21 @@ export async function init(router) {
 
     // [tavern-tools] 服务端被动捕获：forwardFetchResponse tee 的入口，按角色名只留最新一条
     console.log('[tt-gen] capture hook registered');
-    globalThis.__ttCaptureStart = (charName) => {
+    // 补丁里的守卫会先问这里：这条生成是不是用户主动停的（是 → 照旧 abort 上游）
+    globalThis.__ttShouldAbort = (id) => Boolean(id) && stoppedIds.has(String(id));
+    globalThis.__ttCaptureStart = (charName, genId) => {
         try {
-            console.log('[tt-gen] capture start char=' + charName);
+            console.log('[tt-gen] capture start char=' + charName + (genId ? ' gen=' + genId : ''));
             const id = 'srv-' + Date.now() + '-' + Math.random().toString(16).slice(2);
             const capture = genCapture.createCapture(id, 'chat');
             genCapture.setChat(id, charName);
             const originalFinish = capture.finish.bind(capture);
             capture.finish = (status) => {
                 try {
-                    // 客户端断开过才写（否则酒馆自己会保存，避免重复）；截断也保留内容
-                if (capture.entry.clientGone && capture.entry.text && capture.entry.text.length >= 12) {
+                    // 客户端断开过才写（否则酒馆自己会保存，避免重复）；截断也保留内容。
+                    // 用户主动「停止」不写：酒馆自己会把已生成的部分留在气泡里并保存。
+                    const userStopped = Boolean(genId) && stoppedIds.has(String(genId));
+                    if (status !== 'stopped' && !userStopped && capture.entry.clientGone && capture.entry.text && capture.entry.text.length >= 12) {
                         const file = ttNewestChatFile(charName);
                         if (file) capture.entry.persisted = ttAppendToFile(file, charName, capture.entry.text);
                     }

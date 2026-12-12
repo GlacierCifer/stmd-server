@@ -1,0 +1,6 @@
+    const apiKey = readSecret(request.user.directories, SECRET_KEYS.COHERE, request.body.secret_id);
+    const controller = new AbortController();
+    request.socket.removeAllListeners('close');
+    request.socket.on('close', function () {
+        controller.abort();
+    });
