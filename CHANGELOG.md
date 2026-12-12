@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.6.3 — 2026-12-12
+
+### 修复
+- avatar 能力里 `displayMB` / `displayCount` 之前算的是 `big/` 子目录（大图），
+  而角色列表实际加载的是 `avatar-display/` 下的直属小图。改为分别统计：
+  小图 `displayMB/displayCount`、大图 `bigMB/bigCount`，避免「除零」和算错效果。
+
 ## 0.6.2 — 2026-12-12
 
 ### 新增

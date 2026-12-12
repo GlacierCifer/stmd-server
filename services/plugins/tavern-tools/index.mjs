@@ -165,17 +165,29 @@ export async function init(router) {
                 return 0;
             }
         };
+        // 只算目录里的直属文件（不算子目录）：列表用的是 avatar-display/ 下的小图，big/ 是详情页大图
+        const flatFiles = (dir) => {
+            try {
+                return fs.readdirSync(dir, { withFileTypes: true }).filter((item) => item.isFile());
+            } catch {
+                return [];
+            }
+        };
+        const flatMB = (dir) => Math.round((flatFiles(dir).reduce((sum, item) => {
+            try { return sum + fs.statSync(path.join(dir, item.name)).size; } catch { return sum; }
+        }, 0) / 1048576) * 10) / 10;
         capabilities.avatar = {
             available: fs.existsSync(avatarDir),
             version: VERSION,
             endpoint: '/api/plugins/tavern-avatar',
             label: '角色卡头像优化',
             linked: fs.existsSync(path.join(ST_ROOT, 'public', 'avatar-display')),
-            displayMB: dirMB(avatarOut),
+            displayMB: flatMB(avatarOut),
             bigMB: dirMB(path.join(avatarOut, 'big')),
             cardsMB: dirMB(charsDir),
             cardCount: countFiles(charsDir, '.png'),
-            displayCount: countFiles(path.join(avatarOut, 'big'), '.png'),
+            displayCount: flatFiles(avatarOut).length,
+            bigCount: countFiles(path.join(avatarOut, 'big')),
         };
 
         // 聊天备份清理：有备份目录就能用
