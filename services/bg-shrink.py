@@ -21,13 +21,18 @@
   python3 bg-shrink.py --dry-run  只报告会动哪些文件
   python3 bg-shrink.py --report   列出所有背景的尺寸/体积
 """
-import fcntl
+import io
 import json
 import os
 import shutil
 import sys
 import tempfile
 import time
+
+try:
+    import fcntl  # Linux / macOS：真正的文件锁
+except ImportError:  # Windows 没有 fcntl，退化成「用锁文件存在性判断」
+    fcntl = None
 
 from PIL import Image, ImageOps
 
@@ -51,6 +56,12 @@ def human(n):
 
 def lock():
     os.makedirs(os.path.dirname(LOCK_PATH), exist_ok=True)
+    if fcntl is None:
+        # Windows：没有 flock，用「锁文件是否存在」近似；进程崩溃会留下残留锁，可手动删
+        if os.path.exists(LOCK_PATH):
+            return None
+        open(LOCK_PATH, "w").close()
+        return open(LOCK_PATH, "w")
     fh = open(LOCK_PATH, "w")
     try:
         fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -69,9 +80,8 @@ def backup(path):
     return dest
 
 
-def shrink(path):
-    """返回 (旧体积, 新体积, 说明)；失败抛异常。"""
-    before = os.path.getsize(path)
+def _reencode(path, sink):
+    """把 path 按规则重编码后写进 sink（文件对象）。返回尺寸信息。"""
     ext = os.path.splitext(path)[1].lower()
     with Image.open(path) as raw:
         if getattr(raw, "is_animated", False):
@@ -98,16 +108,59 @@ def shrink(path):
             fmt, kwargs = "JPEG", {"quality": QUALITY, "optimize": True, "progressive": True}
             if ext not in JPEG_EXT:
                 note = "JPEG字节"
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".bgs-", suffix=ext)
-        os.close(fd)
-        try:
-            im.save(tmp, fmt, **kwargs)
-            os.replace(tmp, path)
-        finally:
-            if os.path.exists(tmp):
-                os.remove(tmp)
+        im.save(sink, fmt, **kwargs)
+        return f"{im.width}x{im.height}{' ' + note if note else ''}"
+
+
+def shrink(path):
+    """返回 (旧体积, 新体积, 说明)；失败抛异常。"""
+    before = os.path.getsize(path)
+    ext = os.path.splitext(path)[1].lower()
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".bgs-", suffix=ext)
+    os.close(fd)
+    try:
+        with open(tmp, "wb") as fh:
+            note = _reencode(path, fh)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     after = os.path.getsize(path)
-    return before, after, f"{im.width}x{im.height}{' ' + note if note else ''}"
+    return before, after, note
+
+
+def estimate():
+    """只算不写：把超限的背景在内存里压一遍，报告能省多少（给面板做决定用）。"""
+    rows = []
+    for name in sorted(os.listdir(BG_DIR)) if os.path.isdir(BG_DIR) else []:
+        path = os.path.join(BG_DIR, name)
+        if not os.path.isfile(path) or os.path.splitext(name)[1].lower() not in IMAGE_EXT:
+            continue
+        size = os.path.getsize(path)
+        if size <= MAX_BYTES:
+            continue
+        try:
+            buf = io.BytesIO()
+            note = _reencode(path, buf)
+            after = buf.tell()
+        except Exception as exc:
+            rows.append({"name": name, "beforeMB": round(size / 1048576, 2), "error": str(exc)})
+            continue
+        rows.append({
+            "name": name,
+            "beforeMB": round(size / 1048576, 2),
+            "afterMB": round(after / 1048576, 2),
+            "note": note,
+        })
+    before = sum(row["beforeMB"] for row in rows)
+    after = sum(row.get("afterMB", row["beforeMB"]) for row in rows)
+    print(json.dumps({
+        "count": len(rows),
+        "beforeMB": round(before, 1),
+        "afterMB": round(after, 1),
+        "saveMB": round(before - after, 1),
+        "rows": rows[:20],
+    }, ensure_ascii=False))
 
 
 def report():
@@ -158,6 +211,8 @@ def emit_json():
 
 
 def main():
+    if "--estimate" in sys.argv:
+        return estimate()
     if "--json" in sys.argv:
         return emit_json()
     dry = "--dry-run" in sys.argv

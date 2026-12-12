@@ -48,6 +48,25 @@ function findRoot(start) {
 
 const ROOT = findRoot(HERE);
 
+/** 目录体积（MB，一位小数）；不存在返回 0。用于「这个目录占了多少」。 */
+function dirMB(dir) {
+    try {
+        let total = 0;
+        const walk = (current) => {
+            for (const item of fs.readdirSync(current, { withFileTypes: true })) {
+                const full = path.join(current, item.name);
+                if (item.isSymbolicLink()) continue;
+                if (item.isDirectory()) { walk(full); continue; }
+                try { total += fs.statSync(full).size; } catch { /* 单个文件算不出来不影响整体 */ }
+            }
+        };
+        walk(dir);
+        return Math.round((total / 1048576) * 10) / 10;
+    } catch {
+        return 0;
+    }
+}
+
 /** 与仓库 VERSION 保持一致；前端用它判断「后端版本过旧」。 */
 const VERSION = readVersion();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
@@ -135,13 +154,16 @@ export async function init(router) {
             stats: maintenance.body || undefined,
         };
 
-        // 头像优化：由 tavern-avatar 插件自己提供，这里只报「在不在」
+        // 头像优化：由 tavern-avatar 插件自己提供，这里报「在不在」+ 派生图占多少（可删重建）
         const avatarDir = path.join(ST_ROOT, 'plugins', 'tavern-avatar');
+        const avatarOut = path.join(ST_ROOT, 'data', USER_DIR, 'avatar-display');
         capabilities.avatar = {
             available: fs.existsSync(avatarDir),
             version: VERSION,
             endpoint: '/api/plugins/tavern-avatar',
             label: '角色卡头像优化',
+            displayMB: dirMB(avatarOut),
+            bigMB: dirMB(path.join(avatarOut, 'big')),
         };
 
         // 聊天备份清理：有备份目录就能用
@@ -191,6 +213,21 @@ export async function init(router) {
             const last = result.output.trim().split('\n').filter(Boolean).pop();
             const parsed = JSON.parse(last);
             res.json({ ok: true, version: VERSION, ...parsed, running, lastRun });
+        } catch {
+            res.status(500).json({ ok: false, version: VERSION, reason: 'bad-output', output: result.output.slice(-2000) });
+        }
+    });
+
+    // 估算：真的在内存里压一遍（不落盘），告诉你「点了能省多少」
+    router.get('/bg-shrink/estimate', async (_req, res) => {
+        const result = await runScript(['--estimate']);
+        if (result.code !== 0) {
+            return res.status(503).json({ ok: false, version: VERSION, reason: 'script-failed', output: result.output.slice(-2000) });
+        }
+        try {
+            const last = result.output.trim().split('\n').filter(Boolean).pop();
+            const parsed = JSON.parse(last);
+            res.json({ ok: true, version: VERSION, ...parsed });
         } catch {
             res.status(500).json({ ok: false, version: VERSION, reason: 'bad-output', output: result.output.slice(-2000) });
         }
