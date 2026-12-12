@@ -1,0 +1,1 @@
+            fetch(`/scripts/extensions/${name}/manifest.json`).then(async response => {
