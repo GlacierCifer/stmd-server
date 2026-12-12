@@ -1,9 +1,0 @@
-{
-    "id": "gen-route-proxy",
-    "title": "生成请求直接走插件代理（服务端捕获，不依赖前端 fetch 包装）",
-    "target": "public/scripts/openai.js",
-    "upstream": "SillyTavern/SillyTavern 1.19.1",
-    "why": "前端的 fetch 包装在部分环境下没有被触发（生成请求仍直连），导致服务端捕获不到、切后台无法落库。把生成模块自己的 URL 改成插件代理，等于在源头保证「一定经过服务端」。",
-    "fix": "在 sendOpenAIRequest 里把 generate_url 换成 /api/plugins/tavern-tools/gen-proxy?target=...，并附上生成 id / chat id；酒馆其余解析逻辑不变。",
-    "risk": "运行时补丁。代理把请求原样转发给酒馆自己的接口，失败会 502 并由前端回退逻辑处理；关闭开关即回到直连。"
-}
