@@ -1,0 +1,3 @@
+        if (activeExtensions.has(name)) {
+            continue;
+        }

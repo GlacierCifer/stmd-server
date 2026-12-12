@@ -1,0 +1,8 @@
+const sortManifestsByOrder = (a, b) => parseInt(a.loading_order) - parseInt(b.loading_order) || String(a.display_name).localeCompare(String(b.display_name));
+
+// [tavern-tools] 启动加速：这几类 system 扩展在首屏用不到（表情 / 画图 / TTS / 向量），
+// 先把它们记下来，等其余扩展激活完再补上——这样第三方扩展（皮肤、输入增强）能更早激活。
+// 开关就是「装不装这个补丁」：默认不装。
+const stmdDeferredExtensions = new Set(['expressions', 'stable-diffusion', 'tts', 'vectors']);
+const stmdDeferredQueue = [];
+let stmdDeferredPass = false;

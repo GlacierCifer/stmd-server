@@ -1,0 +1,11 @@
+    await Promise.allSettled(promises);
+    $('#extensions_details').toggleClass('warning', extensionLoadErrors.size > 0);
+
+    // [tavern-tools] 第二轮：等首屏稳定后再补上延后的 system 扩展（不阻塞启动流程）。
+    if (!stmdDeferredPass && stmdDeferredQueue.length > 0) {
+        stmdDeferredPass = true;
+        setTimeout(() => {
+            activateExtensions().catch((error) => console.warn('[tavern-tools] 延后激活失败', error));
+        }, 2000);
+    }
+}

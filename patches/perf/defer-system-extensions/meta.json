@@ -1,0 +1,9 @@
+{
+    "id": "defer-system-extensions",
+    "title": "启动加速：表情 / 画图 / TTS / 向量 延迟到第二轮激活",
+    "target": "public/scripts/extensions.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "酒馆的扩展是串行激活的（每个 await 完才轮到下一个）。表情、画图、TTS、向量这四类 system 扩展在首屏都用不到，却排在第三方扩展（皮肤 / 输入增强）前面，把它们挪后能让皮肤和输入相关扩展更早激活。",
+    "fix": "第一轮跳过这四类并记进队列；首屏稳定 2 秒后再跑一轮 activateExtensions() 把它们补上，不阻塞启动。",
+    "risk": "这是可选补丁，默认不装。装了以后：打开表情 / 画图 / TTS / 向量面板的前 2–3 秒可能是空的；表情立绘这类依赖扩展 onload 的显示可能要到第二轮才出现。需要一次视觉回归再决定要不要长期留着。"
+}
