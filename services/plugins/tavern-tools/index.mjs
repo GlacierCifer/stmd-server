@@ -22,6 +22,7 @@ import { listExtensions, scan as scanExtension, clean as cleanExtension } from '
 import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 import * as runtimePatches from '../../../boot/engine.mjs';
+import * as telemetry from './telemetry.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -541,6 +542,29 @@ export async function init(router) {
         }
         const report = revertPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
+    });
+
+    // ── 卡顿日志（长线）：前端只上报慢事件，服务端按天 JSONL 存储，按功能排名 ──
+    router.post('/telemetry/event', (req, res) => {
+        const events = Array.isArray(req.body?.events) ? req.body.events : [];
+        const result = telemetry.ingest(events);
+        res.json({ ok: true, ...result });
+    });
+
+    router.get('/telemetry/rank', (req, res) => {
+        const days = Math.max(1, Math.min(365, Number(req.query?.days) || 30));
+        const limit = Math.max(1, Math.min(200, Number(req.query?.limit) || 50));
+        res.json({ ok: true, ...telemetry.rank({ days, limit }) });
+    });
+
+    router.get('/telemetry/raw', (req, res) => {
+        const days = Math.max(1, Math.min(365, Number(req.query?.days) || 7));
+        const limit = Math.max(1, Math.min(1000, Number(req.query?.limit) || 200));
+        res.json({ ok: true, ...telemetry.raw({ days, limit }) });
+    });
+
+    router.get('/telemetry/stats', (req, res) => {
+        res.json({ ok: true, ...telemetry.stats() });
     });
 
     // ── 按需加载（配合「启动瘦身」补丁）──────────────────────
