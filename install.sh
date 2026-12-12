@@ -122,6 +122,8 @@ install_files() {
         cp -a "$REPO_DIR/VERSION" "$ROOT/VERSION"
         [ -f "$REPO_DIR/README.md" ] && cp -a "$REPO_DIR/README.md" "$ROOT/README.md"
         printf '%s' "$BLUR_TOKEN" > "$ROOT/.blur-token"
+        # 记录安装来源：面板上的「后端更新」靠它找到 git 仓库
+        printf '{"repoDir":"%s","version":"%s","installedAt":"%s"}\n' "$REPO_DIR" "$VERSION" "$(date -Iseconds)" > "$ROOT/.update.json"
         chmod +x "$ROOT"/services/*.py 2>/dev/null || true
     fi
     ok "文件就位"

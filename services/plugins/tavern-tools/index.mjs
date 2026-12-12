@@ -19,6 +19,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
+import { checkUpdate, applyUpdate } from './selfupdate.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -144,6 +145,14 @@ export async function init(router) {
             label: '扩展体积清理',
         };
 
+        // 后端自更新：永远可用（没有仓库时会自举）
+        capabilities.selfUpdate = {
+            available: true,
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/update/check',
+            label: '后端更新',
+        };
+
         res.json({ ok: true, name: info.id, version: VERSION, capabilities });
     });
 
@@ -256,6 +265,21 @@ export async function init(router) {
         }
         console.log(`[tavern-tools] extensions clean name=${name} actions=${actions.join(',')} dryRun=${dryRun} savedMB=${report.savedMB}`);
         res.json({ ...report, version: VERSION });
+    });
+
+    // ── 后端自更新 ──────────────────────────────────────────
+    // 只读：找仓库 + git fetch + 算落后几个提交
+    router.get('/update/check', async (_req, res) => {
+        const report = await checkUpdate(ROOT);
+        res.status(report.ok ? 200 : 503).json({ ...report, version: VERSION });
+    });
+
+    // 写操作：默认 dryRun。真更新会跑 install.sh --update --no-nginx --no-config，
+    // 然后提示「重启酒馆」——插件代码在 ST 进程里，必须重启才生效。
+    router.post('/update', async (req, res) => {
+        const dryRun = req.body?.dryRun !== false;
+        const report = await applyUpdate(ROOT, { dryRun });
+        res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
     });
 
     console.log(`[tavern-tools] ready v${VERSION}`);

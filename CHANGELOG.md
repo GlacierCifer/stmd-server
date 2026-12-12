@@ -1,5 +1,16 @@
 # 更新日志
 
+## 0.4.0 — 2026-12-12
+
+### 新增
+- 后端自更新：`GET /update/check`、`POST /update`（默认 dryRun）。
+  - 找仓库的顺序：`TT_REPO_DIR` → 安装时写入的 `/opt/tavern-tools/.update.json` → `/opt/stmd-server` 等常见位置；
+  - 找不到就**自动克隆**到 `/opt/stmd-server`（首次自举）；
+  - 更新动作 = `git pull --ff-only` + `install.sh --update --no-nginx --no-config`（不动 nginx 与酒馆配置）；
+  - 返回 `needsRestart: true`——插件代码在酒馆进程里，必须重启酒馆才生效。
+- `install.sh` 会写 `.update.json`（仓库路径 / 版本 / 安装时间），供自更新定位仓库。
+- 控制面新增 capability `selfUpdate`。
+
 ## 0.3.1 — 2026-12-12
 
 ### 修复
