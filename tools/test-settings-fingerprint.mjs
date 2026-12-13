@@ -39,6 +39,7 @@ function makeSt(version = '1.19.1') {
     fs.mkdirSync(path.join(stRoot, 'src', 'endpoints'), { recursive: true });
     fs.writeFileSync(path.join(stRoot, 'package.json'), JSON.stringify({ version }));
     fs.writeFileSync(path.join(stRoot, 'src', 'endpoints', 'settings.js'), 'export const router = 1;\n');
+    fs.writeFileSync(path.join(stRoot, 'config.yaml'), 'enableUserAccounts: false\n');
     return stRoot;
 }
 
@@ -128,6 +129,15 @@ test('酒馆版本号变了：指纹必须变', () => {
     fs.writeFileSync(path.join(stRoot, 'package.json'), JSON.stringify({ version: '1.20.1' }));
     assert.notEqual(hash(), before);
     fs.writeFileSync(path.join(stRoot, 'package.json'), JSON.stringify({ version: '1.19.1' }));
+});
+
+test('config.yaml 变了（开关也进响应）：指纹必须变', () => {
+    const file = path.join(stRoot, 'config.yaml');
+    const before = hash();
+    fs.writeFileSync(file, 'enableUserAccounts: true\n');
+    assert.notEqual(hash(), before, '改配置后旧缓存不能继续用');
+    fs.writeFileSync(file, 'enableUserAccounts: false\n');
+    assert.equal(hash(), before, '改回去应该回到原指纹');
 });
 
 test('目录缺失不算错：照常给指纹，且同一份状态稳定', () => {

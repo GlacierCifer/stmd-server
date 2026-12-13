@@ -116,3 +116,23 @@
 | `POST /rebuild` | 重建派生图 |
 
 体积累加由 `tavern-tools` 的 `/status` 负责，头像插件只报数量。
+
+## 附录：设置跨会话复用（0.8.14）
+
+### `GET /settings/hash`
+给浏览器端 Service Worker 做缓存校验：返回「当前用户的设置响应内容指纹」。
+
+```json
+{ "ok": true, "version": "0.8.14", "format": "stmd-settings-fp-1",
+  "hash": "298ef4de…", "stVersion": "1.19.1", "handler": "8b1ba7cd…", "config": "0f3a…",
+  "files": 480, "dirs": [{ "key": "themes", "count": 140 }], "at": 1797138209612 }
+```
+
+- 覆盖：`settings.json` 内容 + 各预设/主题文件内容（世界书只看文件名）+ `src/endpoints/settings.js` + `config.yaml` + 酒馆版本。
+- 按**请求用户**算（`request.user.directories`），多用户各算各的；响应体里不带服务器绝对路径。
+- **不可漏报**：漏报会让客户端拿旧设置去覆盖磁盘。改了算法或覆盖范围就把 `FORMAT` 加一，旧缓存会自动失效。
+
+### `GET /sw.js`
+下发 Service Worker 脚本，响应头必须包含 `Service-Worker-Allowed: /`（否则只能控制 `/api/plugins/tavern-tools/` 这一层，
+拦不到 `/api/settings/get`）与 `Cache-Control: no-cache`。
+需要 https（自签证书必须被浏览器信任，只点过「继续访问」的证书例外在部分 Chrome 版本上仍会拒绝注册 SW）。

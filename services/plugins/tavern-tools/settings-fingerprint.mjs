@@ -8,8 +8,8 @@
  * 设计约束（改之前先读）：
  *   1. **宁可误报变化，不可漏报**。误报 = 多下一次（只是没省到）；漏报 = 浏览器拿到旧设置，
  *      接着用旧设置去覆盖磁盘 —— 那是真丢数据。所以指纹覆盖所有会进响应的输入：
- *      用户 settings.json 的内容、各预设/主题/世界书目录里的**文件内容**（世界书只看名字），
- *      以及**酒馆处理响应的源码本身**（升级酒馆后 handle 变了，指纹必须跟着变）。
+ *      用户 settings.json 的内容、各预设/主题/世界书目录里的**文件内容**（世界书只看名字）、
+ *      酒馆处理响应的源码本身、以及 config.yaml（开关也会进响应）。
  *   2. 不写盘、不加锁、不缓存结果：每次算一次约 10–30 ms（大头是读 4.5 MB 的 settings.json）。
  *   3. 按请求用户算（`request.user.directories`），多用户各算各的；内容不同 → 指纹不同。
  *   4. 目录不存在 / 文件读不到一律跳过，不抛错：少一个目录最多是「指纹变松」，
@@ -101,6 +101,9 @@ export function fingerprint(directories, { stRoot = '', now = () => Date.now() }
     const stVersion = stRoot ? stVersionOf(stRoot) : '';
     // 酒馆处理这个响应的源码：升级酒馆后它变了，旧缓存必须作废。
     const handler = stRoot ? fileDigest(path.join(stRoot, 'src', 'endpoints', 'settings.js')) : '';
+    // config.yaml 里的开关（enable_accounts / extensions.enabled / performance.requestCompression…）
+    // 也会进响应，改配置后必须让旧缓存失效。
+    const config = stRoot ? fileDigest(path.join(stRoot, 'config.yaml')) : 'missing';
     const settingsFile = path.join(String(dirs.root || ''), 'settings.json');
     const settingsDigest = dirs.root ? fileDigest(settingsFile) : 'missing';
 
@@ -108,6 +111,7 @@ export function fingerprint(directories, { stRoot = '', now = () => Date.now() }
     hash.update(`${FORMAT}\n`);
     hash.update(`st=${stVersion}\n`);
     hash.update(`handler=${handler}\n`);
+    hash.update(`config=${config}\n`);
     hash.update(`settings=${settingsDigest}\n`);
 
     const report = [];
@@ -130,6 +134,7 @@ export function fingerprint(directories, { stRoot = '', now = () => Date.now() }
         hash: hash.digest('hex'),
         stVersion,
         handler,
+        config,
         files,
         dirs: report,
         at: now(),
