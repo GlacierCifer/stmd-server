@@ -76,7 +76,7 @@
         promise.then(function (text) { if (text != null) state.text[path] = text; });
     });
 
-    function fill(xhr, text) {
+    function fill(xhr, text, path) {
         try {
             Object.defineProperty(xhr, 'status', { value: 200, configurable: true });
             Object.defineProperty(xhr, 'statusText', { value: 'OK', configurable: true });
@@ -84,6 +84,7 @@
             Object.defineProperty(xhr, 'response', { value: text, configurable: true });
             Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });
             state.hits += 1;
+            (state.hitPaths || (state.hitPaths = [])).push(path);
             try { xhr.onreadystatechange && xhr.onreadystatechange(); } catch (e) {}
             try { xhr.onload && xhr.onload(); } catch (e) {}
             return true;
@@ -112,12 +113,12 @@
             return rawSend.apply(this, arguments);
         }
         var text = state.text[info.path];
-        if (text != null && fill(this, text)) return;
+        if (text != null && fill(this, text, info.path)) return;
         var pending = state.promises[info.path];
         if (pending && info.async) {
             var xhr = this;
             pending.then(function (value) {
-                if (value != null && fill(xhr, value)) return;
+                if (value != null && fill(xhr, value, info.path)) return;
                 rawSend.call(xhr, body);
             });
             return;
