@@ -86,23 +86,18 @@
         prefetch('POST', '/api/groups/all', '', token);
     });
     prefetch('GET', '/version', '', '');
-    var extensionDiscover = prefetch('GET', '/api/extensions/discover', '', '');
-    extensionDiscover.then(function (hit) {
+    prefetch('GET', '/api/extensions/discover', '', '');
+    var manifestBundle = prefetch('GET', '/api/plugins/tavern-tools/extensions/manifest-bundle', '', '');
+    manifestBundle.then(function (hit) {
         if (!hit) return;
         try {
-            JSON.parse(hit.text).forEach(function (item) {
-                if (item && (item.name === 'third-party/ST-Model-Display' || item.name === 'third-party/SillyTavern-AvatarDeblur')) {
-                    var manifestPromise = prefetch('GET', '/scripts/extensions/' + item.name + '/manifest.json', '', '');
-                    manifestPromise.then(function (manifestHit) {
-                        if (!manifestHit) return;
-                        try {
-                            var manifest = JSON.parse(manifestHit.text);
-                            var base = '/scripts/extensions/' + item.name + '/';
-                            if (manifest.js) addPreload(base + manifest.js, 'modulepreload', 'script');
-                            if (manifest.css) addPreload(base + manifest.css, 'preload', 'style');
-                        } catch (e) { /* ignore */ }
-                    });
-                }
+            var data = JSON.parse(hit.text);
+            ['third-party/ST-Model-Display', 'third-party/SillyTavern-AvatarDeblur'].forEach(function (name) {
+                var manifest = data.manifests && data.manifests[name];
+                if (!manifest) return;
+                var base = '/scripts/extensions/' + name + '/';
+                if (manifest.js) addPreload(base + manifest.js, 'modulepreload', 'script');
+                if (manifest.css) addPreload(base + manifest.css, 'preload', 'style');
             });
         } catch (e) { /* ignore */ }
     });
@@ -117,6 +112,25 @@
                     status: 200,
                     headers: { 'content-type': 'application/json' },
                 });
+            });
+        }
+        var manifestMatch = info.path.match(/^\/scripts\/extensions\/(.+)\/manifest\.json$/);
+        if (manifestMatch) {
+            var manifestName = manifestMatch[1];
+            return manifestBundle.then(function (hit) {
+                if (!hit) return nativeFetch(input, init);
+                try {
+                    var bundle = JSON.parse(hit.text);
+                    var manifest = bundle.manifests && bundle.manifests[manifestName];
+                    if (manifest) {
+                        state.manifestHits = (state.manifestHits || 0) + 1;
+                        return new Response(JSON.stringify(manifest), {
+                            status: 200,
+                            headers: { 'content-type': 'application/json' },
+                        });
+                    }
+                } catch (e) { /* ignore */ }
+                return nativeFetch(input, init);
             });
         }
         var key = keyOf(info);

@@ -1,3 +1,10 @@
+## 0.8.39 — 2026-12-13
+
+### 新增
+- `/extensions/manifest-bundle`：一次打包所有系统/全局/用户扩展的 `manifest.json`。
+- Early Bridge 预取这一个 bundle，并拦截酒馆对每个 `manifest.json` 的 fetch；
+  38 个独立 manifest 请求收敛成 1 个。
+
 ## 0.8.38 — 2026-12-13
 
 ### 优化
