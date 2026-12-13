@@ -6,34 +6,90 @@
  *
  * 只认 OpenAI 风格的 SSE（`data: {"choices":[{"delta":{"content":"..."}}]}`）
  * 和纯文本流；解析不出来的就只记原始字节数，不影响正常转发。
+ *
+ * **这里只存，不写聊天文件**：聊天文件的唯一写入者是浏览器（酒馆保存时整份原子重写）。
+ * 以前这里还会 append 一条到聊天 JSONL，结果是两个写者抢同一个文件，酒馆下一次保存就把它盖掉。
+ * 现在由前端取回时合并进内存、统一保存一次。
+ *
+ * 因为不再有「已经替你写进聊天记录」的兜底，捕获要活得够久：
+ * 文件保留 24 小时（`TT_GEN_TTL_MS` 可改），并且 `chat -> 最新捕获 id` 的索引要落盘，
+ * 否则服务重启后前端按聊天查不到。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 let DIR = process.env.TT_GEN_DIR || '/opt/tavern-tools/generations';
-
-/** 由插件在 init 时按真实安装目录覆盖（--root 装到别处时不再写死 /opt）。 */
-export function configure(dir) {
-    if (dir) DIR = dir;
-}
-const TTL_MS = 30 * 60 * 1000;
+let TTL_MS = Number(process.env.TT_GEN_TTL_MS || 24 * 60 * 60 * 1000);
 const MAX_ENTRIES = 50;
 
 /** @type {Map<string, {id:string,type:string,text:string,bytes:number,status:string,startedAt:number,finishedAt:number}>} */
 const captures = new Map();
 
-/** chatId -> 最新一次生成的 id（每聊天只留最新一条） */
+/** chatId -> { id, at }：每聊天只留最新一条 */
 const latestByChat = new Map();
+
+let indexLoaded = false;
 
 function ensureDir() {
     fs.mkdirSync(DIR, { recursive: true });
 }
 
+function indexPath() {
+    return path.join(DIR, 'index.json');
+}
+
+/** 索引落盘用 tmp + rename：写到一半断电也不会留半截 JSON。 */
+function saveIndex() {
+    try {
+        ensureDir();
+        const data = {};
+        for (const [chat, item] of latestByChat) data[chat] = item;
+        const tmp = `${indexPath()}.tmp`;
+        fs.writeFileSync(tmp, JSON.stringify(data));
+        fs.renameSync(tmp, indexPath());
+    } catch { /* 索引写失败不影响主流程：最坏是重启后查不到 */ }
+}
+
+function loadIndex() {
+    if (indexLoaded) return;
+    indexLoaded = true;
+    try {
+        const raw = JSON.parse(fs.readFileSync(indexPath(), 'utf8'));
+        const cutoff = Date.now() - TTL_MS;
+        for (const [chat, item] of Object.entries(raw) || {}) {
+            const id = typeof item === 'string' ? item : item?.id;
+            const at = Number(typeof item === 'object' ? item?.at : 0) || 0;
+            if (id && at > cutoff) latestByChat.set(chat, { id, at });
+        }
+    } catch { /* 没有索引就从空开始 */ }
+}
+
 function prune() {
     const cutoff = Date.now() - TTL_MS;
     for (const [id, item] of captures) {
-        if (item.finishedAt && item.finishedAt < cutoff && captures.size > 20) captures.delete(id);
+        if (item.finishedAt && item.finishedAt < cutoff) captures.delete(id);
     }
+    for (const [chat, item] of latestByChat) {
+        if (item.at && item.at < cutoff) latestByChat.delete(chat);
+    }
+    // 超过保留期的捕获文件一起清掉：目录里会越攒越多
+    try {
+        for (const file of fs.readdirSync(DIR)) {
+            if (!file.endsWith('.json') || file === 'index.json') continue;
+            const full = path.join(DIR, file);
+            try {
+                if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
+            } catch { /* 单个文件删失败不影响其它 */ }
+        }
+    } catch { /* 目录不存在就算了 */ }
+}
+
+/** 由插件在 init 时按真实安装目录覆盖（--root 装到别处时不再写死 /opt）。 */
+export function configure(dir) {
+    if (dir) DIR = dir;
+    indexLoaded = false;
+    loadIndex();
+    prune();
 }
 
 /**
@@ -50,7 +106,6 @@ export function createCapture(id, type = 'text') {
         status: 'running',
         startedAt: Date.now(),
         finishedAt: 0,
-        persisted: false,
     };
     captures.set(id, entry);
     if (captures.size > MAX_ENTRIES) {
@@ -122,7 +177,6 @@ export function createCapture(id, type = 'text') {
                     bytes: entry.bytes,
                     startedAt: entry.startedAt,
                     finishedAt: entry.finishedAt,
-                    persisted: entry.persisted === true,
                 }));
             } catch {
                 // 落盘失败也不影响内存里的结果
@@ -153,16 +207,19 @@ export function list(limit = 20) {
 /** 登记某个聊天的本次生成；旧的那条（含落盘文件）直接丢弃，只保留最新。 */
 export function setChat(id, chat) {
     if (!id || !chat) return;
+    loadIndex();
     const previous = latestByChat.get(chat);
-    latestByChat.set(chat, id);
-    if (previous && previous !== id) {
-        captures.delete(previous);
-        try { fs.unlinkSync(path.join(DIR, `${previous}.json`)); } catch { /* ignore */ }
+    latestByChat.set(chat, { id, at: Date.now() });
+    if (previous?.id && previous.id !== id) {
+        captures.delete(previous.id);
+        try { fs.unlinkSync(path.join(DIR, `${previous.id}.json`)); } catch { /* ignore */ }
     }
+    saveIndex();
 }
 
-/** 取某个聊天的最新一条捕获。 */
+/** 取某个聊天的最新一条捕获（服务重启后靠落盘索引也能查到）。 */
 export function latest(chat) {
-    const id = latestByChat.get(chat);
-    return id ? get(id) : null;
+    loadIndex();
+    const item = latestByChat.get(chat);
+    return item?.id ? get(item.id) : null;
 }

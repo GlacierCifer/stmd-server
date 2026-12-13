@@ -84,8 +84,6 @@ function dirMB(dir) {
 const VERSION = readVersion();
 const genRequests = new Map();
 const activeCaptures = new Map();
-/** 用户点了「停止」的生成 id：服务端守卫据此照旧中止上游（否则停止也会继续跑） */
-const stoppedIds = new Set();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
 const PY = process.env.TT_PYTHON || '/usr/bin/python3';
@@ -109,87 +107,14 @@ const USER_DIR = process.env.TT_USER || 'default-user';
 const BACKUP_DIR = process.env.TT_BACKUP_DIR || path.join(ST_ROOT, 'data', USER_DIR, 'backups');
 
 /**
- * [tavern-tools] 把捕获到的完整回复追加到酒馆聊天文件（JSONL），
- * 让服务端成为唯一真相；前端回来 reloadCurrentChat 就能看到。
- * 只追加、去重；写失败只告警。
- */
-function ttNewestChatFile(charName) {
-    try {
-        const chatsRoot = path.join(ST_ROOT, 'data', USER_DIR, 'chats');
-        if (!fs.existsSync(chatsRoot)) return null;
-        let best = null;
-        let bestTime = 0;
-        for (const dir of fs.readdirSync(chatsRoot)) {
-            const dirPath = path.join(chatsRoot, dir);
-            let files = [];
-            try { files = fs.readdirSync(dirPath).filter((x) => x.endsWith('.jsonl')); } catch { continue; }
-            for (const file of files) {
-                const full = path.join(dirPath, file);
-                if (!dir.includes(charName) && !file.startsWith(charName)) continue;
-                let stat;
-                try { stat = fs.statSync(full); } catch { continue; }
-                if (stat.mtimeMs > bestTime) { bestTime = stat.mtimeMs; best = full; }
-            }
-        }
-        return best;
-    } catch { return null; }
-}
-
-/**
- * 往聊天文件追加一条 assistant 消息。
+ * 聊天文件是**酒馆的**，我们只读不写。
  *
- * 注意：酒馆保存的 JSONL **最后一行不带换行符**。直接 append 会和上一条粘成一行，
- * 整行 JSON 解析失败（酒馆启动时报 "invalid or corrupted last line"），刚生成的内容等于丢了。
- * 所以按文件结尾是否有换行决定要不要补一个前缀换行。
+ * 以前这里有个 ttAppendChatMessage：客户端断开后把完整回复 append 到聊天 JSONL 里，
+ * 想着「服务端成为唯一真相」。但聊天文件的写入者是浏览器（酒馆保存时整份
+ * writeFileAtomicSync 重写），我们是第二个写者：任何一次酒馆保存都会把我们的追加整份覆盖掉，
+ * 而且两个写者抢同一个文件时还会互相踩。所以这条路整个删掉——
+ * 服务端只负责把捕获存好（gen-capture），回来由前端合并进内存再统一保存一次。
  */
-function ttAppendToFile(file, name, text) {
-    try {
-        if (!file || !text) return false;
-        const newline = String.fromCharCode(10);
-        const raw = fs.readFileSync(file, 'utf8');
-        const lines = raw.trimEnd().split(newline);
-        if (lines.length) {
-            try {
-                const last = JSON.parse(lines[lines.length - 1]);
-                if (last && String(last.mes) === String(text)) return false;
-            } catch { /* 最后一行不是合法 JSON 就跳过去重 */ }
-        }
-        const message = {
-            name: name || 'assistant',
-            is_user: false,
-            is_system: false,
-            send_date: new Date().toISOString(),
-            extra: {},
-            mes: text,
-        };
-        const prefix = raw.length && !raw.endsWith(newline) ? newline : '';
-        fs.appendFileSync(file, prefix + JSON.stringify(message) + newline);
-        console.log('[tt-gen] persisted file=' + path.basename(file) + ' len=' + String(text.length));
-        return true;
-    } catch (error) {
-        console.warn('[tt-gen] 追加失败', error?.message);
-        return false;
-    }
-}
-
-function ttAppendChatMessage({ avatar, chat, name, text }) {
-    try {
-        if (!chat || !text) return false;
-        const BACKSLASH = String.fromCharCode(92);
-        if (chat.includes('/') || chat.includes(BACKSLASH)) return false;
-        const chatsRoot = path.join(ST_ROOT, 'data', USER_DIR, 'chats');
-        if (!fs.existsSync(chatsRoot)) return false;
-        // 聊天目录用的是角色名（不是头像文件名）：按 chatId 在目录里找真实文件
-        for (const dir of fs.readdirSync(chatsRoot)) {
-            const candidate = path.join(chatsRoot, dir, chat.endsWith('.jsonl') ? chat : chat + '.jsonl');
-            if (fs.existsSync(candidate)) return ttAppendToFile(candidate, name, text);
-        }
-        return false;
-    } catch (error) {
-        console.warn('[tt-gen] 追加聊天消息失败', error?.message);
-        return false;
-    }
-}
 const KEEP_BACKUPS = Number(process.env.TT_BACKUP_KEEP || 5);
 const MIN_AGE_MS = Number(process.env.TT_BACKUP_MIN_AGE_MS || 30_000);
 
@@ -694,14 +619,12 @@ export async function init(router) {
         console.log('[tt-gen] proxy id=' + (id || '(none)') + ' target=' + target);
         const capture = id ? genCapture.createCapture(id, type === 'chat' ? 'chat' : 'text') : null;
         if (capture && id) activeCaptures.set(id, capture);
-        // 角色名用 ST 请求体里自带的 char_name；chat_id 只在部分源里有，缺了用前端索引
-        const avatar = String(req.headers['x-tt-avatar'] || '');
         // 前端把 chatId 做了 encodeURIComponent（HTTP 头放不了中文），这里还原
         const decodeSafe = (value) => {
             try { return decodeURIComponent(String(value)); } catch { return String(value); }
         };
         const chat = decodeSafe(req.body?.chat_id || req.headers['x-tt-chat'] || '');
-        const charName = String(req.body?.char_name || req.headers['x-tt-charname'] || '');
+        // 只登记「哪条捕获属于哪个聊天」，方便前端回来按聊天查（索引落盘，重启不丢）
         if (id && chat) genCapture.setChat(id, chat);
         const port = req.socket?.localPort || 8000;
         let clientGone = false;
@@ -733,13 +656,9 @@ export async function init(router) {
                 });
                 upstream.on('end', () => {
                     if (!clientGone) { try { res.end(); } catch { /* ignore */ } }
-                    if (capture) {
-                        // 客户端已经断开（切后台/被杀）：把完整回复写进聊天文件，回来重载即可
-                        if (clientGone && capture.entry.text && chat) {
-                            capture.entry.persisted = ttAppendChatMessage({ avatar, chat, name: charName, text: capture.entry.text });
-                        }
-                        capture.finish('ok');
-                    }
+                    // 客户端断开（切后台/被杀）时也照常收完：只落捕获，不碰聊天文件。
+                    // 聊天文件由浏览器在回来时合并后统一保存（单一写入者，见文件头说明）。
+                    if (capture) capture.finish('ok');
                 });
                 upstream.on('error', () => {
                     if (capture) capture.finish('error');
@@ -767,12 +686,6 @@ export async function init(router) {
     router.post('/generation/stop', (req, res) => {
         console.log('[tt-gen] stop id=' + String(req.query?.id || req.body?.id || '(none)'));
         const id = String(req.query?.id || req.body?.id || '');
-        // 先登记「这条是用户主动停的」：服务端补丁的守卫会看它决定要不要中止上游。
-        // 不登记的话，守卫分不清「切后台」和「点停止」，停止也会继续跑到结束。
-        if (id) {
-            stoppedIds.add(id);
-            if (stoppedIds.size > 50) stoppedIds.delete(stoppedIds.values().next().value);
-        }
         const upstreamReq = id ? genRequests.get(id) : null;
         let stopped = false;
         if (upstreamReq) {
@@ -877,8 +790,7 @@ export async function init(router) {
         }
     });
 
-    // [tavern-tools] 服务端被动捕获：forwardFetchResponse tee 的入口，按角色名只留最新一条
-    console.log('[tt-gen] capture hook registered');
+    // [tavern-tools] 生成捕获：只在插件代理里做（不再 tee 酒馆源码，也不写聊天文件）
     genCapture.configure(path.join(ROOT, 'generations'));
     // 版本闸门摘要：一眼看出这台机器的酒馆版本有多少补丁在已审计范围内
     if (runtimeMode()) {
@@ -888,34 +800,6 @@ export async function init(router) {
             + '：' + supported + '/' + total + ' 个补丁在已审计版本范围内'
             + (supported < total ? '（其余未审计，已跳过；审计后写入 meta.supports 即生效）' : ''));
     }
-    // 补丁里的守卫会先问这里：这条生成是不是用户主动停的（是 → 照旧 abort 上游）
-    globalThis.__ttShouldAbort = (id) => Boolean(id) && stoppedIds.has(String(id));
-    globalThis.__ttCaptureStart = (charName, genId) => {
-        try {
-            console.log('[tt-gen] capture start char=' + charName + (genId ? ' gen=' + genId : ''));
-            const id = 'srv-' + Date.now() + '-' + Math.random().toString(16).slice(2);
-            const capture = genCapture.createCapture(id, 'chat');
-            genCapture.setChat(id, charName);
-            const originalFinish = capture.finish.bind(capture);
-            capture.finish = (status) => {
-                try {
-                    // 客户端断开过才写（否则酒馆自己会保存，避免重复）；截断也保留内容。
-                    // 用户主动「停止」不写：酒馆自己会把已生成的部分留在气泡里并保存。
-                    const userStopped = Boolean(genId) && stoppedIds.has(String(genId));
-                    if (status !== 'stopped' && !userStopped && capture.entry.clientGone && capture.entry.text && capture.entry.text.length >= 12) {
-                        const file = ttNewestChatFile(charName);
-                        if (file) capture.entry.persisted = ttAppendToFile(file, charName, capture.entry.text);
-                    }
-                } catch (error) { console.warn('[tt-gen] persist 失败', error?.message); }
-                if (status !== 'ok') console.warn('[tt-gen] capture finish status=' + status + ' len=' + String(capture.entry.text?.length || 0));
-                return originalFinish(status);
-            };
-            return capture;
-        } catch {
-            return null;
-        }
-    };
-
     console.log(`[tavern-tools] ready v${VERSION}`);
 }
 
