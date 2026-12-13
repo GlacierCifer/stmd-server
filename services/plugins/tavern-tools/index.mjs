@@ -36,7 +36,14 @@ import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
 import * as safeFs from './safeFs.mjs';
 import * as materialize from './materialize.mjs';
-import { fingerprint } from './settings-fingerprint.mjs';
+// 设置指纹是「跨会话复用」用的可选件：装到一半 / 手工只换了一部分文件时，
+// 不能让这一个 import 把整个插件拖挂（否则所有功能都变成「连不上后端」）。
+let settingsFingerprint = null;
+try {
+    settingsFingerprint = await import('./settings-fingerprint.mjs');
+} catch (error) {
+    console.warn('[tavern-tools] 设置指纹模块不可用（settings-fingerprint.mjs），跨会话复用关闭：' + String(error?.message || error));
+}
 
 export const info = {
     id: 'tavern-tools',
@@ -325,7 +332,7 @@ export async function init(router) {
         // 设置跨会话复用：后端只负责「内容指纹」和下发 Service Worker 脚本，
         // 缓存与命中判定都在浏览器里（见 sw.js）。
         capabilities.settingsCache = {
-            available: fs.existsSync(path.join(HERE, 'sw.js')),
+            available: Boolean(settingsFingerprint) && fs.existsSync(path.join(HERE, 'sw.js')),
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/settings/hash',
             sw: '/api/plugins/tavern-tools/sw.js',
@@ -489,7 +496,10 @@ export async function init(router) {
             if (!directories || !directories.root) {
                 return res.status(409).json({ ok: false, version: VERSION, reason: 'no-user' });
             }
-            const report = fingerprint(directories, { stRoot: ST_ROOT });
+            if (!settingsFingerprint) {
+                return res.status(503).json({ ok: false, version: VERSION, reason: 'fingerprint-unavailable' });
+            }
+            const report = settingsFingerprint.fingerprint(directories, { stRoot: ST_ROOT });
             return res.json({ ok: true, version: VERSION, ...report });
         } catch (error) {
             return res.status(500).json({ ok: false, version: VERSION, reason: 'fingerprint-failed', message: String(error?.message || error) });

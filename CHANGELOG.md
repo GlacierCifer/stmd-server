@@ -1,3 +1,10 @@
+## 0.8.15 — 2026-12-13
+
+### 加固（可选依赖不再拖挂整个插件）
+- `settings-fingerprint.mjs` 改成可选 import：装到一半 / 只替换了部分文件时，缺这一个文件只会关掉
+  「设置跨会话复用」（`/settings/hash` 返回 503、capability 标不可用），插件其余功能照常。
+  之前的静态 import 一旦缺文件，整个插件加载失败 → 面板所有功能都显示「连不上后端」。
+- `/status` 的 `capabilities.settingsCache.available` 同时要求「指纹模块在 + sw.js 在」。
 ## 0.8.14 — 2026-12-13
 
 ### 新增（设置跨会话复用）
