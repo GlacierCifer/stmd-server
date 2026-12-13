@@ -1,0 +1,13 @@
+{
+    "id": "early-bridge",
+    "title": "启动加速：Early Bridge 预取首个请求",
+    "target": "public/index.html",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "酒馆要等 script.js 下载并解析完才发 /csrf-token、/version、设置、角色、背景请求；首屏最关键的数据在最慢的脚本后面才起步。",
+    "fix": "在 </head> 前注入一段同步 Early Bridge：先预取 csrf token，再并行预取 version / settings / characters / backgrounds，并拦截酒馆自己的 fetch 直接复用；token 也复用同一份，避免轮换。",
+    "risk": "预取失败自动退回原生 fetch；预取与酒馆请求之间内存缓存只复用一次；不改变接口、不改角色/设置文件。",
+    "supports": [
+        "1.19.0-1.19.1"
+    ],
+    "needsRestart": false
+}

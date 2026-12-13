@@ -1,0 +1,107 @@
+<!-- [tavern-tools] Early Bridge：把 csrf/version/设置/角色/背景提前到 script.js 之前 -->
+<script>
+(function () {
+    'use strict';
+    if (window.__stmdEarlyBridge) return;
+    var state = { token: null, cache: Object.create(null), hits: Object.create(null), startedAt: Date.now() };
+    window.__stmdEarlyBridge = state;
+    var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+    if (!nativeFetch) return;
+
+    function requestInfo(input, init) {
+        var raw = typeof input === 'string' ? input : (input && input.url) || '';
+        var url;
+        try { url = new URL(raw, location.href); } catch (e) { return null; }
+        var method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+        var body = init && init.body;
+        return {
+            path: url.pathname,
+            method: method,
+            body: typeof body === 'string' ? body : '',
+        };
+    }
+
+    function keyOf(info) {
+        return info.method + ' ' + info.path + ' ' + info.body;
+    }
+
+    function remember(key, promise) {
+        state.cache[key] = promise;
+        return promise;
+    }
+
+    var tokenPromise = nativeFetch('/csrf-token', { credentials: 'same-origin', cache: 'no-store' })
+        .then(function (response) { return response.ok ? response.json() : null; })
+        .then(function (data) {
+            state.token = data && data.token ? String(data.token) : '';
+            return state.token;
+        })
+        .catch(function () { state.token = ''; return ''; });
+    state.tokenPromise = tokenPromise;
+
+    function prefetch(method, path, body, token) {
+        var headers = {};
+        if (method === 'POST') {
+            headers['content-type'] = 'application/json';
+            headers['x-csrf-token'] = token;
+        }
+        var key = method + ' ' + path + ' ' + (body || '');
+        return remember(key, nativeFetch(path, {
+            method: method,
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: headers,
+            body: method === 'POST' ? body : undefined,
+        }).then(function (response) {
+            if (!response.ok) return null;
+            return response.text().then(function (text) {
+                return {
+                    text: text,
+                    status: response.status,
+                    statusText: response.statusText,
+                    contentType: response.headers.get('content-type') || 'application/json',
+                };
+            });
+        }).catch(function () { return null; }));
+    }
+
+    tokenPromise.then(function (token) {
+        if (!token) return;
+        prefetch('POST', '/api/settings/get', '{}', token);
+        prefetch('POST', '/api/characters/all', '{}', token);
+        prefetch('POST', '/api/backgrounds/all', '{}', token);
+    });
+    prefetch('GET', '/version', '', '');
+
+    window.fetch = function (input, init) {
+        var info = requestInfo(input, init);
+        if (!info) return nativeFetch(input, init);
+        if (info.path === '/csrf-token') {
+            return tokenPromise.then(function (token) {
+                if (!token) return nativeFetch(input, init);
+                return new Response(JSON.stringify({ token: token }), {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                });
+            });
+        }
+        var key = keyOf(info);
+        var pending = state.cache[key];
+        if (!pending) return nativeFetch(input, init);
+        return pending.then(function (hit) {
+            if (!hit) {
+                delete state.cache[key];
+                return nativeFetch(input, init);
+            }
+            delete state.cache[key];
+            state.hits[key] = (state.hits[key] || 0) + 1;
+            return new Response(hit.text, {
+                status: hit.status,
+                statusText: hit.statusText,
+                headers: { 'content-type': hit.contentType },
+            });
+        });
+    };
+})();
+</script>
+</head>

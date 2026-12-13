@@ -1,3 +1,9 @@
+## 0.8.30 — 2026-12-13
+
+### 新增补丁
+- `early-bridge`：在 `script.js` 之前预取 `/csrf-token`、`/version`、设置、角色、背景，
+  并拦截酒馆自己的 fetch 复用；token 也复用同一份，避免二次轮换。失败自动退回原生请求。
+
 ## 0.8.29 — 2026-12-13
 
 ### 新增补丁
@@ -460,7 +466,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
 
