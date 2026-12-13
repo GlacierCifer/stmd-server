@@ -13,7 +13,7 @@
  *   - 加对应 router.get/post；
  *   - 前端 BETA_FEATURES 里加一条，探测 `/api/plugins/tavern-tools/status` 并读 capabilities。
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
-import { checkUpdate, applyUpdate, maybeRestart } from './selfupdate.mjs';
+import { checkUpdate, applyUpdate, maybeRestart, findRepo } from './selfupdate.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 // boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
 // 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
@@ -475,6 +475,113 @@ export async function init(router) {
         }, 900);
     });
 
+    // ── 酒馆本体：检查版本 / 升级 ─────────────────────────────
+    // 为什么不直接 git pull：不少机器是按 tag 下载的（detached HEAD，而且 fetch refspec 被锁成那一个 tag），
+    // 根本没有上游可拉。升级必须显式抓取目标 ref —— 统一交给 install.sh --upgrade-tavern 做。
+    const SEMVER_RE = /^\d+\.\d+\.\d+$/;
+    let tavernTagsCache = { at: 0, tags: [] };
+    let tavernUpgradeBusy = false;
+    const upgradeStateFile = () => path.join(ROOT, 'state', 'tavern-upgrade.json');
+    const gitIn = (args, timeout = 20000) => {
+        const result = spawnSync('git', ['-C', ST_ROOT, ...args], { encoding: 'utf8', timeout });
+        return { ok: result.status === 0, out: String(result.stdout || '').trim(), err: String(result.stderr || '').trim() };
+    };
+    const tavernCurrent = () => {
+        const head = gitIn(['rev-parse', '--abbrev-ref', 'HEAD']);
+        const tag = gitIn(['describe', '--tags', '--exact-match']);
+        const commit = gitIn(['rev-parse', '--short', 'HEAD']);
+        const version = String(safeFs.readJson(path.join(ST_ROOT, 'package.json'), {})?.version || '');
+        return {
+            version,
+            branch: head.ok ? head.out : '',
+            detached: head.ok && head.out === 'HEAD',
+            tag: tag.ok ? tag.out : '',
+            commit: commit.ok ? commit.out : '',
+        };
+    };
+    /** 官方 tag 列表（10 分钟缓存；ls-remote 走网络）。 */
+    const officialTags = async () => {
+        if (Date.now() - tavernTagsCache.at < 10 * 60 * 1000 && tavernTagsCache.tags.length) return tavernTagsCache;
+        const result = gitIn(['ls-remote', '--tags', 'origin'], 60000);
+        const tags = result.out.split('\n')
+            .map((line) => (line.split('refs/tags/')[1] || '').trim())
+            .filter((tag) => SEMVER_RE.test(tag));
+        const sorted = [...new Set(tags)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+        if (sorted.length) tavernTagsCache = { at: Date.now(), tags: sorted };
+        return tavernTagsCache;
+    };
+
+    router.get('/update/tavern', async (_req, res) => {
+        const current = tavernCurrent();
+        let latest = '';
+        let tags = [];
+        let tagsError = '';
+        try {
+            const cache = await officialTags();
+            latest = cache.tags[cache.tags.length - 1] || '';
+            tags = cache.tags.slice(-6).reverse();
+        } catch (error) {
+            tagsError = String(error?.message || error);
+        }
+        res.json({
+            ok: true,
+            version: VERSION,
+            current,
+            latest,
+            tags,
+            tagsError,
+            busy: tavernUpgradeBusy,
+            lastUpgrade: safeFs.readJson(upgradeStateFile(), null),
+            log: path.join('state', 'tavern-upgrade.log'),
+        });
+    });
+
+    router.post('/update/tavern', async (req, res) => {
+        const kind = String(req.body?.kind || 'tag');
+        let ref = String(req.body?.ref || '');
+        const dryRun = req.body?.dryRun === true;
+        if (!['tag', 'branch'].includes(kind)) return res.status(400).json({ ok: false, reason: 'bad-kind' });
+        const repo = findRepo(ROOT);
+        const installSh = repo?.dir ? path.join(repo.dir, 'install.sh') : '';
+        if (!installSh || !fs.existsSync(installSh)) return res.status(409).json({ ok: false, reason: 'no-install-script' });
+        if (kind === 'tag' && (!ref || ref === 'latest')) {
+            try {
+                const cache = await officialTags();
+                ref = cache.tags[cache.tags.length - 1] || '';
+            } catch { ref = ''; }
+        }
+        if (!ref) return res.status(409).json({ ok: false, reason: 'latest-unknown' });
+        if (tavernUpgradeBusy) return res.status(409).json({ ok: false, reason: 'already-running' });
+        const current = tavernCurrent();
+        if (dryRun) return res.json({ ok: true, dryRun: true, kind, ref, current, version: VERSION });
+
+        // 先记一笔：重启之后还能知道刚才在做什么（面板可以显示）
+        try {
+            safeFs.writeFileSync(upgradeStateFile(), JSON.stringify({ startedAt: Date.now(), kind, ref, from: current }), {
+                backup: false,
+                label: 'tavern-upgrade',
+            });
+        } catch { /* 记不下来也不影响升级 */ }
+
+        tavernUpgradeBusy = true;
+        const logFile = path.join(ROOT, 'state', 'tavern-upgrade.log');
+        let out = 'ignore';
+        try { out = fs.openSync(logFile, 'a'); } catch { /* 打不开日志就丢掉输出 */ }
+        try {
+            // detached：升级脚本最后会重启酒馆（它自己不能被重启杀掉）
+            const child = spawn('bash', [installSh, '--upgrade-tavern', '--yes', kind === 'tag' ? '--tag' : '--branch', ref], {
+                cwd: repo.dir,
+                detached: true,
+                stdio: ['ignore', out, out],
+            });
+            child.on('error', (error) => console.warn('[tt-upgrade] spawn 失败', error?.message));
+            child.unref();
+        } catch (error) {
+            tavernUpgradeBusy = false;
+            return res.status(500).json({ ok: false, reason: 'spawn-failed', detail: String(error?.message || error) });
+        }
+        res.json({ ok: true, restarting: true, kind, ref, from: current, version: VERSION, log: path.join('state', 'tavern-upgrade.log') });
+    });
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────
     const runtimeMode = () => globalThis.__ttPatchesActive === true && runtimePatches !== null;
@@ -894,6 +1001,7 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
 

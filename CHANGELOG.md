@@ -1,5 +1,15 @@
 # 更新日志
 
+## 0.8.9 — 2026-12-13
+
+### 新增（酒馆本体：检查版本 / 升级到 tag 或分支）
+- `GET /update/tavern`：当前版本 / 分支 / tag / 提交 + 官方最新 tag（`git ls-remote`，10 分钟缓存）+ 上次升级记录。
+- `POST /update/tavern`：`{kind:'tag', ref:'latest'|'x.y.z'}` 或 `{kind:'branch', ref:'release'}`，
+  后台 detached 跑 `install.sh --upgrade-tavern --yes --tag/--branch <ref>`，最后自动重启酒馆；
+  响应带 `restarting:true`，面板用既有的「等酒馆回来」逻辑。
+- 为什么不是 `git pull`：这台机器是按 tag 下载的 detached HEAD，fetch refspec 只锁了那一个 tag，
+  没有上游可拉。
+- 顺带修 materialize CLI 的入口判断（软链路径调用时会静默不执行）。
 ## 0.8.7 — 2026-12-13
 
 ### 修复（物化模式下补丁列表误报「冲突」）
@@ -284,6 +294,7 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
+
 
 
 
