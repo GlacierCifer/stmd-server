@@ -1420,6 +1420,9 @@ export async function init(router) {
             + '：' + supported + '/' + total + ' 个补丁在已审计版本范围内'
             + (supported < total ? '（其余未审计，已跳过；审计后写入 meta.supports 即生效）' : ''));
     }
+    // 预热「官方 tag」缓存：面板的「酒馆本体升级」一打开就要显示官方最新版本，
+    // 而首次 ls-remote 是网络操作（弱网要几秒）。放启动后后台做，别让面板等。
+    setTimeout(() => { officialTags().catch(() => {}); }, 3000);
     console.log(`[tavern-tools] ready v${VERSION}`);
 }
 
