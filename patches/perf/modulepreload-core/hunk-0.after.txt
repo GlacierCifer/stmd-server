@@ -1,0 +1,34 @@
+<!-- [tavern-tools] 最长 import 链预载：冷启动少等几十个 RTT；不支持 modulepreload 的浏览器自动忽略 -->
+<link rel="modulepreload" href="/scripts/bulk-edit.js">
+<link rel="modulepreload" href="/scripts/BulkEditOverlay.js">
+<link rel="modulepreload" href="/scripts/RossAscends-mods.js">
+<link rel="modulepreload" href="/scripts/power-user.js">
+<link rel="modulepreload" href="/scripts/group-chats.js">
+<link rel="modulepreload" href="/scripts/utils.js">
+<link rel="modulepreload" href="/scripts/st-context.js">
+<link rel="modulepreload" href="/scripts/popup.js">
+<link rel="modulepreload" href="/scripts/secrets.js">
+<link rel="modulepreload" href="/scripts/openai.js">
+<link rel="modulepreload" href="/scripts/tool-calling.js">
+<link rel="modulepreload" href="/scripts/slash-commands/SlashCommandParser.js">
+<link rel="modulepreload" href="/scripts/slash-commands/SlashCommandAutoCompleteNameResult.js">
+<link rel="modulepreload" href="/scripts/slash-commands/SlashCommandCommandAutoCompleteOption.js">
+<link rel="modulepreload" href="/scripts/slash-commands/SlashCommand.js">
+<link rel="modulepreload" href="/scripts/slash-commands/SlashCommandArgument.js">
+<link rel="modulepreload" href="/scripts/slash-commands/SlashCommandCommonEnumsProvider.js">
+<link rel="modulepreload" href="/scripts/world-info.js">
+<link rel="modulepreload" href="/scripts/authors-note.js">
+<link rel="modulepreload" href="/scripts/macros.js">
+<link rel="modulepreload" href="/scripts/variables.js">
+<link rel="modulepreload" href="/scripts/slash-commands.js">
+<link rel="modulepreload" href="/scripts/extensions/regex/engine.js">
+<link rel="modulepreload" href="/scripts/preset-manager.js">
+<link rel="modulepreload" href="/scripts/reasoning.js">
+<link rel="modulepreload" href="/scripts/macros/macro-system.js">
+<link rel="modulepreload" href="/scripts/macros/engine/MacroEngine.js">
+<link rel="modulepreload" href="/scripts/macros/definitions/core-macros.js">
+<link rel="modulepreload" href="/scripts/macros/engine/MacroCstWalker.js">
+<link rel="modulepreload" href="/scripts/macros/engine/MacroRegistry.js">
+<link rel="modulepreload" href="/scripts/macros/engine/MacroDiagnostics.js">
+<link rel="modulepreload" href="/scripts/util/AccountStorage.js">
+</head>

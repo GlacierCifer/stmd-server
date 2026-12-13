@@ -1,3 +1,9 @@
+## 0.8.29 — 2026-12-13
+
+### 新增补丁
+- `modulepreload-core`：在 `index.html` 预载核心最长 import 链上的 32 个模块，
+  冷启动时让浏览器并行发现依赖，少等几十个 RTT；不支持 `modulepreload` 的浏览器自动忽略。
+
 ## 0.8.28 — 2026-12-13
 
 ### 回滚
@@ -454,7 +460,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
 
