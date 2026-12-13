@@ -204,7 +204,39 @@ function sendUserJson(res, subdir, rawName) {
     }
 }
 
+/** 封存标记：存在 = 后端装死（不响应、不写文件）。 */
+function parkedFile() {
+    return path.join(ROOT, 'state', 'parked.json');
+}
+
+function isParked() {
+    try { return fs.existsSync(parkedFile()); } catch { return false; }
+}
+
+/** 停/起我们自己的辅助服务（blur / 维护 / 背景压缩定时器）。失败一律忽略：不影响主站。 */
+function controlAuxServices(action) {
+    if (process.platform !== 'linux') return [];
+    const units = ['tavern-blur.service', 'tavern-maintenance.service', 'tt-bg-shrink.timer'];
+    const done = [];
+    for (const unit of units) {
+        try {
+            const outcome = spawnSync('systemctl', [action, unit], { timeout: 5000, encoding: 'utf8' });
+            done.push({ unit, ok: outcome.status === 0 });
+        } catch { /* 没有 systemd 就算了 */ }
+    }
+    return done;
+}
+
 export async function init(router) {
+    // ── 封存态：用户点了「关闭」之后，除了显式的「开机」请求，一律不响应。
+    // 前端在关闭时已经把「已安装」关掉了，所以正常情况下这里根本收不到请求；
+    // 这个闸门是防止别的客户端/浏览器再来吵醒它。
+    router.use((req, res, next) => {
+        if (!isParked()) return next();
+        if (req.method === 'POST' && req.path === '/patches/unpark') return next();
+        return res.status(404).json({ ok: false, parked: true, version: VERSION });
+    });
+
     // ── 控制面：一次探测拿到所有能力 ─────────────────────────
     router.get('/status', async (_req, res) => {
         // 60 秒内重复调用直接回缓存：面板一次要打好几个探测，弱网下重算容易撞上 3 s 超时。
@@ -270,6 +302,22 @@ export async function init(router) {
             cardCount: countFiles(charsDir, '.png'),
             displayCount: flatFiles(avatarOut).length,
             bigCount: countFiles(path.join(avatarOut, 'big')),
+        };
+
+        // 人设（用户）头像：前端做懒加载 + 缩图，这里只统计张数与体积（只 stat 目录，不读图片内容）
+        const personaDir = path.join(ST_ROOT, 'data', USER_DIR, 'avatars');
+        const personaFiles = flatFiles(personaDir).filter((item) => /\.(png|jpe?g|webp|gif)$/i.test(item.name));
+        const personaBytes = personaFiles.reduce((sum, item) => {
+            try { return sum + fs.statSync(path.join(personaDir, item.name)).size; } catch { return sum; }
+        }, 0);
+        capabilities.personaAvatar = {
+            available: fs.existsSync(personaDir),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/status',
+            label: '人设头像优化',
+            count: personaFiles.length,
+            bytes: personaBytes,
+            mb: Math.round((personaBytes / 1048576) * 10) / 10,
         };
 
         // 聊天备份清理：有备份目录就能用
@@ -845,6 +893,50 @@ export async function init(router) {
             needsReload: true, needsRestart: true, version: VERSION,
         });
     });
+    // ── 封存 / 开机 ────────────────────────────────────────
+    // 关闭 = 还原源码 + 写封存标记 + 停辅助服务 + 重启酒馆（src/** 的还原要重启才生效）。
+    // 之后后端不再做任何事：不写文件、不扫描、不响应（除了下面这一个显式的开机入口）。
+    router.post('/patches/park', (req, res) => {
+        const dryRun = req.body?.dryRun === true;
+        try {
+            const revert = materialize.revertAll(ROOT, ST_ROOT, { dryRun });
+            if (!revert.ok) {
+                return res.status(409).json({ ...revert, parked: false, version: VERSION });
+            }
+            if (!dryRun) {
+                safeFs.writeFileSync(parkedFile(), JSON.stringify({ at: Date.now(), by: 'panel' }), { backup: false, label: 'park' });
+                controlAuxServices('stop');
+            }
+            res.json({
+                ok: true, parked: !dryRun, dryRun, restored: revert.restored,
+                needsReload: true, needsRestart: true, version: VERSION,
+            });
+            if (!dryRun) {
+                // src/** 的还原要重启才生效；给响应留出时间再重启
+                setTimeout(() => { maybeRestart(true).catch(() => {}); }, 900);
+            }
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: String(error?.message || error), version: VERSION });
+        }
+    });
+
+    // 显式开机：清掉封存标记、把辅助服务起回来；body.rematerialize=true 时顺手重新物化。
+    router.post('/patches/unpark', (req, res) => {
+        try {
+            try { fs.rmSync(parkedFile(), { force: true }); } catch { /* ignore */ }
+            controlAuxServices('start');
+            const rematerialize = req.body?.rematerialize === true;
+            let report = null;
+            if (rematerialize) {
+                const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+                report = materialize.materialize(ROOT, ST_ROOT, { viaProxy });
+            }
+            res.json({ ok: true, parked: false, rematerialized: report, version: VERSION });
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: String(error?.message || error), version: VERSION });
+        }
+    });
+
     router.post('/patches/mode', (req, res) => {
         const mode = String(req.body?.mode || '');
         const dryRun = req.body?.dryRun === true;
