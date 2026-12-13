@@ -8,6 +8,7 @@
 #   bash install.sh --uninstall     # 摘掉 systemd/nginx/插件（数据保留）
 #   bash install.sh --update        # git pull 后重跑安装
 #   bash install.sh --patches status|materialized|off   # 源码物化：看状态 / 写入 / 还原
+#   bash install.sh --upgrade-tavern  # 升级酒馆：先还原物化 → 要求输入 true → git pull → 重启
 #
 # 常用覆盖：--st /path/to/SillyTavern   --user default-user   --blur-token <随机串>
 #
@@ -29,6 +30,7 @@ NO_NGINX=0
 NO_CONFIG=0
 PURGE=0
 PATCHES_MODE=""
+ASSUME_YES=0
 
 MARK_BEGIN="# >>> stmd-server >>>"
 MARK_END="# <<< stmd-server <<<"
@@ -57,6 +59,8 @@ while [ $# -gt 0 ]; do
         --blur-token) BLUR_TOKEN="${2:?--blur-token 需要值}"; shift ;;
         --root)       ROOT="${2:?--root 需要路径}"; shift ;;
         --patches)    PATCHES_MODE="${2:?--patches 需要 status/materialized/off}"; MODE=patches; shift ;;
+        --upgrade-tavern) MODE=upgrade-tavern ;;
+        --yes|-y)     ASSUME_YES=1 ;;
         -h|--help)    usage ;;
         *)            die "未知参数：$1（用 --help 看用法）" ;;
     esac
@@ -193,6 +197,15 @@ install_files() {
         # 记录安装来源：面板上的「后端更新」靠它找到 git 仓库
         printf '{"repoDir":"%s","version":"%s","installedAt":"%s"}\n' "$REPO_DIR" "$VERSION" "$(date -Iseconds)" > "$ROOT/.update.json"
         chmod +x "$ROOT"/services/*.py 2>/dev/null || true
+        # 入口命令：升级酒馆统一走它（先还原物化 + 要 true 确认），避免忘了关总开关就 git pull
+        if [ -d /usr/local/bin ]; then
+            cat > /usr/local/bin/stmd-upgrade <<WRAP
+#!/usr/bin/env bash
+# 由 stmd-server 安装：升级酒馆前先还原物化，输入 true 才真正升级。
+exec bash "$REPO_DIR/install.sh" --upgrade-tavern "\$@"
+WRAP
+            chmod +x /usr/local/bin/stmd-upgrade
+        fi
     fi
     ok "文件就位"
 }
@@ -481,6 +494,80 @@ PY
     ok "卸载完成，重启酒馆生效"
 }
 
+# ── 升级酒馆（--upgrade-tavern）──────────────────────────────
+# 为什么要包一层：物化模式改的是酒馆源码，带着这些改动直接 git pull 会冲突（或在「上游没动这几个文件」
+# 时静默继续跑未审计的补丁）。所以顺序固定：还原原版 → 要人输入 true → git pull → 依赖 → 必要时重新物化 → 重启。
+# 还原之后即使你临时决定不升级，源码也是干净的原版，不会有半截状态。
+do_upgrade_tavern() {
+    need_root
+    detect_st
+    log "升级酒馆（$ST）"
+    local tool; tool=$(patch_tool)
+
+    # 1) 先还原物化（没装过 materialize 的话跳过）
+    local count=0
+    if [ -f "$tool" ]; then
+        count=$(node "$tool" --patches status --json --root "$ROOT" --st "$ST" 2>/dev/null \
+            | grep -o '"state": *"patched"' | wc -l | tr -d ' ')
+    fi
+    if [ "${count:-0}" -gt 0 ]; then
+        log "有 $count 个文件处于物化状态，先还原成原版"
+        run_patches off || die "还原失败，先别升级（看上面输出）"
+    else
+        ok "没有物化残留，源码是原版"
+    fi
+
+    # 2) 手动确认：非交互场景必须显式 --yes
+    if [ "$ASSUME_YES" != 1 ]; then
+        printf '\n'
+        warn "接下来会：git pull → 必要时 npm install → 重启酒馆。"
+        warn "升级后这些优化保持关闭，等适配完再在面板上打开总开关。"
+        printf '确认继续请输入 true（其他任意内容取消）：'
+        local answer=""
+        read -r answer || answer=""
+        if [ "$answer" != "true" ]; then
+            warn "已取消。源码现在就是原版，没有任何半截状态；重新开启：bash install.sh --patches materialized"
+            exit 1
+        fi
+    fi
+
+    # 3) 拉代码
+    log "拉取酒馆最新代码"
+    ( cd "$ST" && git pull --ff-only ) || die "git pull 失败（不是 fast-forward？）；源码仍是原版，可以手工处理后重跑"
+    local st_version
+    st_version=$(node -e 'try{process.stdout.write(require("./package.json").version)}catch{}' 2>/dev/null || true)
+    [ -n "$st_version" ] && ok "酒馆版本：$st_version"
+
+    # 4) 依赖有变动才装（package.json / lock 变了）
+    local dep_changed
+    dep_changed=$( cd "$ST" && git diff --name-only 'HEAD@{1}' HEAD -- package.json package-lock.json 2>/dev/null || true )
+    if [ -n "$dep_changed" ]; then
+        log "依赖有变动，安装依赖（npm install）"
+        ( cd "$ST" && npm install --omit=dev ) || warn "npm install 失败，先别启动，检查网络后手工重跑"
+    fi
+
+    # 5) 新版本还在审计区间就自动重新物化；不在就保持原版等适配
+    if [ -f "$tool" ]; then
+        local dry
+        dry=$(node "$tool" --patches materialized --dry-run --root "$ROOT" --st "$ST" 2>/dev/null || true)
+        if printf '%s' "$dry" | grep -q '"ok": true'; then
+            log "新版本仍在已审计区间，自动重新物化"
+            run_patches materialized || warn "物化没成功，先保持原版"
+        else
+            warn "新版本不在已审计区间（还没适配）：这些优化保持关闭，适配完在面板打开总开关"
+        fi
+    fi
+
+    # 6) 重启
+    log "重启酒馆"
+    if [ -f /etc/supervisor/supervisord.conf ]; then
+        supervisorctl -c /etc/supervisor/supervisord.conf restart st:st_00 || warn "自动重启失败，请手工重启酒馆"
+    else
+        warn "没找到 supervisor，请手工重启酒馆"
+    fi
+    ok "升级流程走完；页面刷新一下"
+}
+
 do_update() {
     log "更新代码"
     if [ -d "$REPO_DIR/.git" ]; then
@@ -503,6 +590,9 @@ case "$MODE" in
     uninstall) do_uninstall ;;
     update)    do_update ;;
     patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
+    upgrade-tavern) do_upgrade_tavern ;;
 esac
+
+
 
 
