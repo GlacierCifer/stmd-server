@@ -1,3 +1,15 @@
+## 0.8.34 — 2026-12-13
+
+### 优化
+- `template-preload` 从预取 59 个模板收敛到启动实际命中的 11 个：
+  wandButton / wandMenu / help / hotkeys / formatting / welcome / welcomePrompt /
+  assistantNote / promptManagerHeader / promptManagerFooter / promptManagerListHeader。
+
+## 0.8.33 — 2026-12-13
+
+### 优化
+- `template-preload` 记录实际命中的模板路径，便于收敛预取列表。
+
 ## 0.8.32 — 2026-12-13
 
 ### 新增补丁
@@ -477,6 +489,5 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
