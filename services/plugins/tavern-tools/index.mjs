@@ -916,6 +916,45 @@ export async function init(router) {
     });
 
     // ── 卡顿日志（长线）：前端只上报慢事件，服务端按天 JSONL 存储，按功能排名 ──
+    // ── 用户头像缩图（省流量；前端把列表里的原图换成它，原图路径不动）────
+    // 为什么要服务端转：User Avatars 里是 512px 的 PNG 原图（单张 240–910 KB，一共 9 MB），
+    // 而列表里显示尺寸只有几十像素。转 256 宽 WebP 后单张约 25 KB。
+    const AVATAR_DIR = path.join(ST_ROOT, 'data', USER_DIR, 'User Avatars');
+    const THUMB_DIR = path.join(ROOT, 'cache', 'avatar-thumbs');
+    router.get('/avatar-thumb', (req, res) => {
+        const file = String(req.query?.file || '');
+        const width = Math.max(64, Math.min(512, Number(req.query?.w) || 256));
+        if (!file || /[\\/]/.test(file) || !/\.png$/i.test(file)) return res.status(400).json({ ok: false, reason: 'bad-file' });
+        const src = path.join(AVATAR_DIR, file);
+        if (!fs.existsSync(src)) return res.status(404).json({ ok: false, reason: 'not-found' });
+        let stat;
+        try { stat = fs.statSync(src); } catch { return res.status(404).json({ ok: false, reason: 'stat-failed' }); }
+        const base = path.basename(file, path.extname(file));
+        const outDir = path.join(THUMB_DIR, String(width));
+        // 缓存名带 mtime：同名覆盖（比如 user-default.png）会自动失效
+        const outFile = path.join(outDir, `${base}.${Math.round(stat.mtimeMs)}.webp`);
+        // 时间戳命名的原图是内容寻址，可以永久缓存；固定名（user-default）短缓存
+        const longLived = /^\d+-$/.test(base) || /^\d{10,}$/.test(base);
+        const send = () => {
+            res.setHeader('content-type', 'image/webp');
+            res.setHeader('cache-control', longLived ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
+            res.sendFile(outFile);
+        };
+        if (fs.existsSync(outFile)) return send();
+        try {
+            fs.mkdirSync(outDir, { recursive: true });
+            const result = spawnSync(PY, [path.join(ROOT, 'services', 'avatar-thumb.py'), src, outFile, String(width)], {
+                encoding: 'utf8',
+                timeout: 20000,
+            });
+            if (result.status !== 0 || !fs.existsSync(outFile)) {
+                return res.status(500).json({ ok: false, reason: 'convert-failed', detail: String(result.stderr || '').slice(0, 200) });
+            }
+            return send();
+        } catch (error) {
+            return res.status(500).json({ ok: false, reason: 'convert-error', detail: String(error?.message || error) });
+        }
+    });
     router.post('/telemetry/event', (req, res) => {
         const events = Array.isArray(req.body?.events) ? req.body.events : [];
         const result = telemetry.ingest(events);
@@ -1010,6 +1049,7 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
 

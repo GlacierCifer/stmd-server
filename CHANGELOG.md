@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.8.11 — 2026-12-13
+
+### 新增（用户头像缩图接口）
+- `GET /avatar-thumb?file=<name>&w=256`：把 `User Avatars/` 里的 PNG 转成 WebP（Pillow，保留透明），
+  结果缓存在 `cache/avatar-thumbs/<w>/`，缓存名带 mtime（同名覆盖自动失效）。
+- 时间戳命名的原图是内容寻址 → `immutable` 长缓存；固定名（`user-default.png`）短缓存。
+- 文件名只接受单段 `.png`，防目录穿越；转换失败返回 500，前端会退回原图。
 ## 0.8.10 — 2026-12-13
 
 ### 新增（升级到指定版本）
@@ -300,6 +307,7 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
+
 
 
 
