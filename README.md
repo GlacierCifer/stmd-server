@@ -20,25 +20,33 @@
 ## 安装
 
 要求：Linux + systemd + python3 + Pillow（`apt-get install -y python3-pil`）+ node 18 以上（酒馆自带）。
+**酒馆版本不限、装在哪都行**：脚本认「当前目录」是不是酒馆根（有 `server.js` 和 `data/`）。
+
+在**酒馆目录里**打开终端（这一层能看到 `server.js`），然后：
 
 ```bash
-git clone https://github.com/GlacierCifer/stmd-server.git
-cd stmd-server
-sudo bash install.sh
+sudo git clone https://github.com/GlacierCifer/stmd-server.git /opt/stmd-server
+sudo bash /opt/stmd-server/install.sh
+```
+
+已经 clone 过就跳过第一行，用 `--update` 更新。没在酒馆目录里执行时用 `--st` 指定：
+
+```bash
+sudo bash /opt/stmd-server/install.sh --st /path/to/SillyTavern
 ```
 
 装完要做一步：**重启酒馆**，让它加载服务端插件（supervisord 的话是 `supervisorctl restart st:st_00`）。
 然后到酒馆「扩展 → 小美化集 → 测试中」，对应条目会从「未检测到后端」变成「可用」。
 
-常用参数：
+常用参数（脚本在 `/opt/stmd-server/install.sh`）：
 
 ```bash
-sudo bash install.sh --check                 # 只体检，不改任何东西
-sudo bash install.sh --dry-run               # 只打印会做什么
-sudo bash install.sh --st /root/SillyTavern-1.19.1 --user default-user
-sudo bash install.sh --no-nginx              # 只装服务与插件，不动 nginx
-sudo bash install.sh --uninstall             # 摘掉服务/插件/nginx 片段（数据保留）
-sudo bash install.sh --update                # git pull 后重装
+sudo bash /opt/stmd-server/install.sh --check        # 只体检，不改任何东西
+sudo bash /opt/stmd-server/install.sh --dry-run      # 只打印会做什么
+sudo bash /opt/stmd-server/install.sh --st /path/to/SillyTavern --user default-user
+sudo bash /opt/stmd-server/install.sh --no-nginx     # 只装服务与插件，不动 nginx
+sudo bash /opt/stmd-server/install.sh --uninstall    # 摘掉服务/插件/nginx 片段（数据保留）
+sudo bash /opt/stmd-server/install.sh --update --no-nginx --no-config   # 更新程序与服务
 ```
 
 ### 可选：运行时补丁（启动加速 / 后台生成捕获）

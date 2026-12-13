@@ -94,23 +94,34 @@ need_root() {
     [ "$(id -u)" = 0 ] || die "需要 root（systemd 单元和 nginx 配置要写系统目录）"
 }
 
+# 这个目录像不像酒馆根：有 server.js、有 data/。不认版本号，1.12 / 1.19 / 以后都行。
+looks_like_st() {
+    [ -n "${1:-}" ] && [ -f "$1/server.js" ] && [ -d "$1/data" ]
+}
+
 detect_st() {
     if [ -z "$ST" ]; then
-        # 不能只看目录名：机器上常有 SillyTavern-backup / -backend-changes 这类备份目录。
-        # 判据是「同时有 server.js 和 data/」，再按版本号从新到旧挑第一个。
-        # 但 `sort -V -r` 会把 `SillyTavern-1.19.0-backup` 排在 `SillyTavern-1.19.1` 前面，
-        # 所以先把备份/副本类名字排除掉（全量 cp -a 出来的副本同样有 server.js + data/）。
-        for d in $(ls -d /root/SillyTavern-* /opt/SillyTavern-* 2>/dev/null | sort -V -r); do
-            case "$(basename "$d")" in
-                *backup*|*bak*|*copy*|*old*|*changes*) continue ;;
-            esac
-            if [ -f "$d/server.js" ] && [ -d "$d/data" ]; then
-                ST="$d"
-                break
-            fi
-        done
+        # 1) 在酒馆目录里打开终端再跑：最常见的姿势，也支持任意安装路径 / 任意版本。
+        if looks_like_st "$PWD"; then
+            ST="$PWD"
+        # 2) 仓库被 clone 在酒馆目录里（<ST>/stmd-server）：脚本的上一级就是酒馆。
+        elif looks_like_st "$(dirname "$REPO_DIR")"; then
+            ST="$(cd "$(dirname "$REPO_DIR")" && pwd)"
+        fi
+        # 3) 老位置兜底：/root/SillyTavern-* /opt/SillyTavern-*，按版本从新到旧。
+        #    （排除 backup / copy：全量 cp -a 出来的副本同样有 server.js + data/）
+        if [ -z "$ST" ]; then
+            for d in $(ls -d /root/SillyTavern-* /opt/SillyTavern-* 2>/dev/null | sort -V -r); do
+                case "$(basename "$d")" in
+                    *backup*|*bak*|*copy*|*old*|*changes*) continue ;;
+                esac
+                if looks_like_st "$d"; then ST="$d"; break; fi
+            done
+        fi
     fi
-    [ -n "$ST" ] || die "没找到酒馆目录，用 --st /path/to/SillyTavern 指定"
+    [ -n "$ST" ] || die "没找到酒馆目录：请在酒馆目录（能看到 server.js 的那层）里打开终端再运行，或用 --st /path/to/SillyTavern 指定"
+    [ -d "$ST" ] || die "酒馆目录不存在：$ST"
+    ST="$(cd "$ST" && pwd)"
     [ -f "$ST/server.js" ] || die "$ST 看起来不是酒馆目录（缺 server.js）"
     [ -d "$ST/data/$USER_DIR" ] || die "$ST/data/$USER_DIR 不存在，检查 --user"
     ok "酒馆目录：$ST（用户：$USER_DIR）"
