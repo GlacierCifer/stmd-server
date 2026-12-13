@@ -1,0 +1,129 @@
+<!-- [tavern-tools] Template preload：把同步/异步模板 XHR 提前到内存 -->
+<script>
+(function () {
+    'use strict';
+    if (window.__stmdTemplateBridge) return;
+    var paths = [
+            '/scripts/templates/admin.html',
+            '/scripts/templates/assistantNote.html',
+            '/scripts/templates/changeName.html',
+            '/scripts/templates/changePassword.html',
+            '/scripts/templates/charTagImport.html',
+            '/scripts/templates/charTagImport.i18n.html',
+            '/scripts/templates/chatLorebook.html',
+            '/scripts/templates/chatRename.html',
+            '/scripts/templates/createCheckpoint.html',
+            '/scripts/templates/customEndpointAdditionalParameters.html',
+            '/scripts/templates/dataMaidCategory.html',
+            '/scripts/templates/dataMaidDialog.html',
+            '/scripts/templates/debug.html',
+            '/scripts/templates/deleteConfirm.html',
+            '/scripts/templates/deleteTag.html',
+            '/scripts/templates/deleteUser.html',
+            '/scripts/templates/duplicateConfirm.html',
+            '/scripts/templates/emptyBlock.html',
+            '/scripts/templates/exportPreset.html',
+            '/scripts/templates/forbidMedia.html',
+            '/scripts/templates/formatting.html',
+            '/scripts/templates/globalStylesPopup.html',
+            '/scripts/templates/globalStylesPreference.html',
+            '/scripts/templates/help.html',
+            '/scripts/templates/hiddenBlock.html',
+            '/scripts/templates/hotkeys.html',
+            '/scripts/templates/importCharacters.html',
+            '/scripts/templates/installExtension.html',
+            '/scripts/templates/itemizationChat.html',
+            '/scripts/templates/itemizationText.html',
+            '/scripts/templates/masterExport.html',
+            '/scripts/templates/masterImport.html',
+            '/scripts/templates/migrateInstructPrompt.html',
+            '/scripts/templates/newChatConfirm.html',
+            '/scripts/templates/personaLorebook.html',
+            '/scripts/templates/promptManagerFooter.html',
+            '/scripts/templates/promptManagerHeader.html',
+            '/scripts/templates/promptManagerListHeader.html',
+            '/scripts/templates/proxyConnectionWarning.html',
+            '/scripts/templates/quotaError.html',
+            '/scripts/templates/resetSettings.html',
+            '/scripts/templates/samplerSelector.html',
+            '/scripts/templates/scenarioOverride.html',
+            '/scripts/templates/secretKeyManager.html',
+            '/scripts/templates/secretKeyManagerListItem.html',
+            '/scripts/templates/snapshotsView.html',
+            '/scripts/templates/tabbyDownloader.html',
+            '/scripts/templates/tagManagement.html',
+            '/scripts/templates/themeDelete.html',
+            '/scripts/templates/themeImportWarning.html',
+            '/scripts/templates/thirdPartyExtensionWarning.html',
+            '/scripts/templates/userProfile.html',
+            '/scripts/templates/userReset.html',
+            '/scripts/templates/wandButton.html',
+            '/scripts/templates/wandMenu.html',
+            '/scripts/templates/welcome.html',
+            '/scripts/templates/welcomePanel.html',
+            '/scripts/templates/welcomePrompt.html',
+            '/scripts/templates/worldInfoKeywordHeaders.html'
+    ];
+    var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+    if (!nativeFetch) return;
+    var state = { text: Object.create(null), promises: Object.create(null), hits: 0 };
+    window.__stmdTemplateBridge = state;
+    paths.forEach(function (path) {
+        var promise = nativeFetch(path, { credentials: 'same-origin', cache: 'no-store' })
+            .then(function (response) { return response.ok ? response.text() : null; })
+            .catch(function () { return null; });
+        state.promises[path] = promise;
+        promise.then(function (text) { if (text != null) state.text[path] = text; });
+    });
+
+    function fill(xhr, text) {
+        try {
+            Object.defineProperty(xhr, 'status', { value: 200, configurable: true });
+            Object.defineProperty(xhr, 'statusText', { value: 'OK', configurable: true });
+            Object.defineProperty(xhr, 'responseText', { value: text, configurable: true });
+            Object.defineProperty(xhr, 'response', { value: text, configurable: true });
+            Object.defineProperty(xhr, 'readyState', { value: 4, configurable: true });
+            state.hits += 1;
+            try { xhr.onreadystatechange && xhr.onreadystatechange(); } catch (e) {}
+            try { xhr.onload && xhr.onload(); } catch (e) {}
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    var NativeXHR = window.XMLHttpRequest;
+    if (!NativeXHR || !NativeXHR.prototype) return;
+    var rawOpen = NativeXHR.prototype.open;
+    var rawSend = NativeXHR.prototype.send;
+    NativeXHR.prototype.open = function (method, url, async) {
+        var pathname = '';
+        try { pathname = new URL(String(url), location.href).pathname; } catch (e) {}
+        this.__stmdTemplate = {
+            method: String(method || 'GET').toUpperCase(),
+            path: pathname,
+            async: async !== false,
+        };
+        return rawOpen.apply(this, arguments);
+    };
+    NativeXHR.prototype.send = function (body) {
+        var info = this.__stmdTemplate;
+        if (!info || info.method !== 'GET' || info.path.indexOf('/scripts/templates/') !== 0) {
+            return rawSend.apply(this, arguments);
+        }
+        var text = state.text[info.path];
+        if (text != null && fill(this, text)) return;
+        var pending = state.promises[info.path];
+        if (pending && info.async) {
+            var xhr = this;
+            pending.then(function (value) {
+                if (value != null && fill(xhr, value)) return;
+                rawSend.call(xhr, body);
+            });
+            return;
+        }
+        return rawSend.apply(this, arguments);
+    };
+})();
+</script>
+</head>

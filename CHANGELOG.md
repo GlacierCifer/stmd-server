@@ -1,3 +1,9 @@
+## 0.8.32 — 2026-12-13
+
+### 新增补丁
+- `template-preload`：预取 `public/scripts/templates/*.html`（59 个）并劫持模板 XHR，
+  同步/异步命中内存直接返回；未命中或失败退回原生 XHR，其他 XHR 不动。
+
 ## 0.8.31 — 2026-12-13
 
 ### 优化
@@ -471,7 +477,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
 
