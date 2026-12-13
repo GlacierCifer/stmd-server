@@ -13,6 +13,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as safeFs from './safeFs.mjs';
 import { spawn } from 'node:child_process';
 
 const JUNK_FILE_RE = /(\.bak([-.].*)?$)|(\.orig$)|(\.rej$)|(\.log$)|(^\.DS_Store$)|(^Thumbs\.db$)/i;
@@ -269,7 +270,7 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
             for (const file of files) {
                 let size = 0;
                 try { size = fs.statSync(file).size; } catch { /* ignore */ }
-                try { fs.unlinkSync(file); freed += size; } catch { /* ignore */ }
+                try { safeFs.removeFileSync(file, { label: 'junk' }); freed += size; } catch { /* ignore */ }
             }
             report('junk', true, `删除了 ${files.length} 个文件`, freed);
         }
@@ -286,3 +287,4 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
         results,
     };
 }
+

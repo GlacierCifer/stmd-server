@@ -15,6 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as safeFs from './safeFs.mjs';
 
 const PATCH_ROOTS = ['patches/ios', 'patches/perf'];
 
@@ -134,21 +135,6 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
     return out.sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id));
 }
 
-function backupTarget(ROOT, target, name) {
-    const dir = path.join(ROOT, 'backup', 'patches');
-    fs.mkdirSync(dir, { recursive: true });
-    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const dest = path.join(dir, `${stamp}-${path.basename(target)}`);
-    fs.copyFileSync(target, dest);
-    return dest;
-}
-
-function writeAtomic(target, text) {
-    const tmp = `${target}.stmd-tmp`;
-    fs.writeFileSync(tmp, text, 'utf8');
-    fs.renameSync(tmp, target);
-}
-
 function run(ROOT, ST_ROOT, id, direction, { dryRun = true } = {}) {
     const dir = findPatchDir(ROOT, id);
     if (!dir) return { ok: false, reason: 'patch-not-found', id };
@@ -185,9 +171,9 @@ function run(ROOT, ST_ROOT, id, direction, { dryRun = true } = {}) {
     }
 
     if (!dryRun && applied > 0) {
-        const backup = backupTarget(ROOT, target, meta.target);
-        writeAtomic(target, text);
-        results.push({ backup: path.relative(ROOT, backup) });
+        // 写酒馆源码：先备份（safeFs 负责）→ 原子写 → 回读校验，校验不过宁可不落盘
+        const written = safeFs.writeFileSync(target, text, { backup: true, label: `patch:${meta.id || id}` });
+        if (written.backup) results.push({ backup: path.relative(ROOT, written.backup) });
     }
     return {
         ok: true,

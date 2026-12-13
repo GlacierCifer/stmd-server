@@ -6,6 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as safeFs from './safeFs.mjs';
 
 const DIR = process.env.TT_TELEMETRY_DIR || '/opt/tavern-tools/telemetry';
 const MAX_BATCH = 300;
@@ -55,7 +56,7 @@ export function ingest(events) {
         accepted += 1;
     }
     for (const [day, rows] of buckets) {
-        fs.appendFileSync(fileFor(day), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+        safeFs.appendFileSync(fileFor(day), rows.map((r) => JSON.stringify(r)).join('\n') + '\n', { label: 'telemetry' });
     }
     return { accepted };
 }
@@ -125,3 +126,4 @@ export function stats() {
     }
     return { dir: DIR, files: files.length, bytes };
 }
+

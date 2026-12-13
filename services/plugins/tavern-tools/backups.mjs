@@ -15,6 +15,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as safeFs from './safeFs.mjs';
 
 const NAME_RE = /^chat_(.+)_(\d{8}-\d{6})\.jsonl$/;
 
@@ -115,7 +116,8 @@ export function applyPrune(toDelete, { dryRun = true } = {}) {
     if (dryRun) return { deleted, failed, dryRun };
     for (const file of toDelete) {
         try {
-            fs.unlinkSync(file.path);
+            // 这一步的目的就是腾空间：永久删（回收站只会把占用留在原地）
+            safeFs.removeFileSync(file.path, { permanent: true, label: 'prune-backups' });
             deleted.push(file.name);
         } catch (error) {
             failed.push({ name: file.name, reason: String(error?.message || error) });
@@ -123,3 +125,4 @@ export function applyPrune(toDelete, { dryRun = true } = {}) {
     }
     return { deleted, failed, dryRun };
 }
+

@@ -34,6 +34,7 @@ try {
 }
 import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
+import * as safeFs from './safeFs.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -791,6 +792,13 @@ export async function init(router) {
     });
 
     // [tavern-tools] 生成捕获：只在插件代理里做（不再 tee 酒馆源码，也不写聊天文件）
+    // 统一写入层：所有落盘走 safeFs（原子写 / 备份 / 回读校验 / 回收站）
+    safeFs.configure({ root: ROOT, dryRun: process.env.TT_DRY_RUN === '1' });
+    // 回收站只留 7 天：清旧备份、清垃圾时进这里的文件，过期自动消失
+    try {
+        const pruned = safeFs.pruneTrash();
+        if (pruned.removed) console.log('[tt-fs] 清理回收站目录 ' + pruned.removed + ' 个');
+    } catch { /* 清不动不影响启动 */ }
     genCapture.configure(path.join(ROOT, 'generations'));
     // 版本闸门摘要：一眼看出这台机器的酒馆版本有多少补丁在已审计范围内
     if (runtimeMode()) {

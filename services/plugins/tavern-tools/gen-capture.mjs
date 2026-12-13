@@ -17,6 +17,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import * as safeFs from './safeFs.mjs';
 
 let DIR = process.env.TT_GEN_DIR || '/opt/tavern-tools/generations';
 let TTL_MS = Number(process.env.TT_GEN_TTL_MS || 24 * 60 * 60 * 1000);
@@ -38,15 +39,13 @@ function indexPath() {
     return path.join(DIR, 'index.json');
 }
 
-/** 索引落盘用 tmp + rename：写到一半断电也不会留半截 JSON。 */
+/** 索引落盘：原子写 + 回读校验。它是派生数据，不备份（重建一下就有）。 */
 function saveIndex() {
     try {
         ensureDir();
         const data = {};
         for (const [chat, item] of latestByChat) data[chat] = item;
-        const tmp = `${indexPath()}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(data));
-        fs.renameSync(tmp, indexPath());
+        safeFs.writeFileSync(indexPath(), JSON.stringify(data), { backup: false, label: 'capture-index' });
     } catch { /* 索引写失败不影响主流程：最坏是重启后查不到 */ }
 }
 
@@ -78,7 +77,10 @@ function prune() {
             if (!file.endsWith('.json') || file === 'index.json') continue;
             const full = path.join(DIR, file);
             try {
-                if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
+                if (fs.statSync(full).mtimeMs < cutoff) {
+                    // 捕获是派生数据、过期就没用：直接删（进回收站只会白占空间）
+                    safeFs.removeFileSync(full, { permanent: true, label: 'capture-prune' });
+                }
             } catch { /* 单个文件删失败不影响其它 */ }
         }
     } catch { /* 目录不存在就算了 */ }
@@ -169,7 +171,8 @@ export function createCapture(id, type = 'text') {
             prune();
             try {
                 ensureDir();
-                fs.writeFileSync(path.join(DIR, `${id}.json`), JSON.stringify({
+                // 每条约 1–20 KB、写完就不再改：原子写 + 回读校验，不备份
+                safeFs.writeFileSync(path.join(DIR, `${id}.json`), JSON.stringify({
                     id: entry.id,
                     type: entry.type,
                     status: entry.status,
@@ -177,7 +180,7 @@ export function createCapture(id, type = 'text') {
                     bytes: entry.bytes,
                     startedAt: entry.startedAt,
                     finishedAt: entry.finishedAt,
-                }));
+                }), { backup: false, label: 'capture' });
             } catch {
                 // 落盘失败也不影响内存里的结果
             }
@@ -212,7 +215,7 @@ export function setChat(id, chat) {
     latestByChat.set(chat, { id, at: Date.now() });
     if (previous?.id && previous.id !== id) {
         captures.delete(previous.id);
-        try { fs.unlinkSync(path.join(DIR, `${previous.id}.json`)); } catch { /* ignore */ }
+        try { safeFs.removeFileSync(path.join(DIR, `${previous.id}.json`), { permanent: true, label: 'capture-replaced' }); } catch { /* ignore */ }
     }
     saveIndex();
 }
@@ -223,3 +226,4 @@ export function latest(chat) {
     const item = latestByChat.get(chat);
     return item?.id ? get(item.id) : null;
 }
+

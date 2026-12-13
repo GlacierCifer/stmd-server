@@ -1,5 +1,19 @@
 # 更新日志
 
+## 0.8.3 — 2026-12-13
+
+### 重构（所有落盘收进 safeFs 一层）
+- 新增 `services/plugins/tavern-tools/safeFs.mjs`：原子写（tmp + rename）+ 覆盖前备份 +
+  回读校验（sha1 对不上就宁可不落盘）+ 同文件串行队列 + dry-run + 删除进回收站（7 天自动清）。
+- 现有写点全部收进来：
+  - `gen-capture`：捕获文件、聊天索引（派生数据，不备份）、过期清理（永久删）；
+  - `telemetry`：按天 JSONL 追加（写完核对尺寸）；
+  - `patches`：写酒馆源码（备份 + 原子写 + 回读校验，删掉原来的 `writeAtomic`/`backupTarget`）；
+  - `extensions` 清垃圾：进回收站，手滑能捞；
+  - `backups` 清旧备份：永久删（目的就是腾空间）。
+- 面板启动时 `pruneTrash()` 清 7 天前的回收站内容；`TT_DRY_RUN=1` 可全局空跑。
+- 自测：`node tools/test-safe-fs.mjs`（10 项：原子写 / 跳过同内容 / 备份 / dry-run /
+  并发排队 / 回收站 / 永久删 / 追加校验 / 过期清理）。
 ## 0.8.2 — 2026-12-13
 
 ### 修复（后台生成与酒馆抢同一个聊天文件）
@@ -243,4 +257,5 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
+
 
