@@ -3,7 +3,7 @@
 (function () {
     'use strict';
     if (window.__stmdEarlyBridge) return;
-    var state = { token: null, cache: Object.create(null), hits: Object.create(null), startedAt: Date.now() };
+    var state = { token: null, cache: Object.create(null), hits: Object.create(null), keepUntil: Object.create(null), startedAt: Date.now() };
     window.__stmdEarlyBridge = state;
     var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
     if (!nativeFetch) return;
@@ -46,6 +46,7 @@
             headers['x-csrf-token'] = token;
         }
         var key = method + ' ' + path + ' ' + (body || '');
+        state.keepUntil[key] = path === '/api/backgrounds/all' ? Date.now() + 10000 : 0;
         return remember(key, nativeFetch(path, {
             method: method,
             credentials: 'same-origin',
@@ -73,7 +74,17 @@
         prefetch('POST', '/api/groups/all', '', token);
     });
     prefetch('GET', '/version', '', '');
-    prefetch('GET', '/api/extensions/discover', '', '');
+    var extensionDiscover = prefetch('GET', '/api/extensions/discover', '', '');
+    extensionDiscover.then(function (hit) {
+        if (!hit) return;
+        try {
+            JSON.parse(hit.text).forEach(function (item) {
+                if (item && (item.name === 'third-party/ST-Model-Display' || item.name === 'third-party/SillyTavern-AvatarDeblur')) {
+                    prefetch('GET', '/scripts/extensions/' + item.name + '/manifest.json', '', '');
+                }
+            });
+        } catch (e) { /* ignore */ }
+    });
 
     window.fetch = function (input, init) {
         var info = requestInfo(input, init);
@@ -95,7 +106,7 @@
                 delete state.cache[key];
                 return nativeFetch(input, init);
             }
-            delete state.cache[key];
+            if (!(state.keepUntil[key] && Date.now() < state.keepUntil[key])) delete state.cache[key];
             state.hits[key] = (state.hits[key] || 0) + 1;
             return new Response(hit.text, {
                 status: hit.status,
