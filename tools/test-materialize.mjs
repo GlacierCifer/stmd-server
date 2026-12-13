@@ -269,6 +269,11 @@ test('旧文件补丁模式留下的改动（无标记、无 journal）：不能
     const res = materialize(ROOT, ST);
     assert.equal(res.ok, false, '不能把已改过的文件当原版备份下来');
     assert.ok(res.errors.some((e) => e.reason === 'already-materialized-without-journal' && e.target === target), JSON.stringify(res.errors));
+
+    // off 也不能假装成功：这种文件同样还原不了，必须列进 unmanaged 并给出处理提示
+    const off = revertAll(ROOT, ST);
+    assert.equal(off.ok, false);
+    assert.ok((off.unmanaged || []).includes(target), JSON.stringify(off.unmanaged));
 });
 
 for (const item of queue) {

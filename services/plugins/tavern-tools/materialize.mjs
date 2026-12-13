@@ -516,7 +516,13 @@ function applyText(baseText, patchedText, list) {
  * 这种情况**必须报错**，不能让 `off` 返回 ok:true —— 那会让人以为已经干净了、接着去 git pull。
  */
 function findUnmanaged(ROOT, ST_ROOT, journal) {
-    const targets = new Set(loadPatches(ROOT).map((p) => p.target));
+    const patches = loadPatches(ROOT);
+    const byTarget = new Map();
+    for (const patch of patches) {
+        if (!byTarget.has(patch.target)) byTarget.set(patch.target, []);
+        byTarget.get(patch.target).push(patch);
+    }
+    const targets = new Set(patches.map((p) => p.target));
     for (const target of Object.keys(journal.files)) targets.add(target);
     const unmanaged = [];
     for (const target of targets) {
@@ -524,7 +530,9 @@ function findUnmanaged(ROOT, ST_ROOT, journal) {
         const full = path.join(ST_ROOT, target);
         if (!fs.existsSync(full)) continue;
         const raw = fs.readFileSync(full, 'utf8');
-        if (MARKER_RE.test(raw)) unmanaged.push(target);
+        // 带标记 = 我们改的；或者文件里已经出现某个补丁的 after（旧「文件补丁模式」留下的改动）
+        // —— 两种都还原不了，必须报出来，不能让 off 假装成功
+        if (MARKER_RE.test(raw) || looksAlreadyPatched(raw, byTarget.get(target) || [])) unmanaged.push(target);
     }
     return unmanaged;
 }
