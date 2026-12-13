@@ -5,5 +5,8 @@
     "upstream": "SillyTavern/SillyTavern 1.19.1",
     "why": "生成请求无论从哪发起，最终都会经过 util.js 的 forwardFetchResponse 把上游流 pipe 给浏览器。在这里 tee 一份，既不影响生成，也不依赖前端 fetch 包装或改 URL。",
     "fix": "在 pipe 之前给上游 body 加 data/end 监听，把字节交给插件的捕获器（globalThis.__ttCaptureStart），按角色名存最新一条；结束时落库到该角色最新的聊天文件。",
-    "risk": "运行时补丁。只增加只读监听，不改变转发；插件未加载时 globalThis.__ttCaptureStart 不存在，代码直接跳过。"
+    "risk": "运行时补丁。只增加只读监听，不改变转发；插件未加载时 globalThis.__ttCaptureStart 不存在，代码直接跳过。",
+    "supports": [
+        "1.12.14-1.19.1"
+    ]
 }

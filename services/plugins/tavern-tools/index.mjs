@@ -586,8 +586,12 @@ export async function init(router) {
                 target: patch.target,
                 restart: patch.restart || String(patch.target).startsWith('src/'),
                 enabled: runtimePatches.isEnabled(patch.id),
+                // 版本闸门：只有落在 meta.supports（已审计区间）里的补丁才会真正生效
+                supports: patch.supports || [],
+                supported: runtimePatches.isSupported(patch),
                 anchorsOk: checkAnchors(patch),
             })) : [],
+            stVersion: runtimePatches.stVersion(),
             hint: active
                 ? '开关只改内存：前端补丁刷新页面生效；服务端补丁要重启酒馆。全部关掉 = 酒馆原版。'
                 : '运行时补丁未挂载（启动命令缺少 --import），当前是文件补丁模式。',
@@ -876,6 +880,14 @@ export async function init(router) {
     // [tavern-tools] 服务端被动捕获：forwardFetchResponse tee 的入口，按角色名只留最新一条
     console.log('[tt-gen] capture hook registered');
     genCapture.configure(path.join(ROOT, 'generations'));
+    // 版本闸门摘要：一眼看出这台机器的酒馆版本有多少补丁在已审计范围内
+    if (runtimeMode()) {
+        const total = runtimePatches.patches().length;
+        const supported = runtimePatches.patches().filter((p) => runtimePatches.isSupported(p)).length;
+        console.log('[tt-patches] 酒馆 ' + (runtimePatches.stVersion() || '(未知)')
+            + '：' + supported + '/' + total + ' 个补丁在已审计版本范围内'
+            + (supported < total ? '（其余未审计，已跳过；审计后写入 meta.supports 即生效）' : ''));
+    }
     // 补丁里的守卫会先问这里：这条生成是不是用户主动停的（是 → 照旧 abort 上游）
     globalThis.__ttShouldAbort = (id) => Boolean(id) && stoppedIds.has(String(id));
     globalThis.__ttCaptureStart = (charName, genId) => {

@@ -63,24 +63,41 @@ TT_PATCH_STATE=/opt/tavern-tools/state/patches.json
 - 补丁的锚点按酒馆 **1.19.1** 写；换别的版本时锚点对不上的补丁会被跳过（fail-safe，等于没打），不会把酒馆弄坏。
 - 开关在「小美化集 → 性能优化 → 运行时补丁」里，`GET /api/plugins/tavern-tools/runtime-patches` 可以看每个补丁的 `enabled / anchorsOk`。
 
-### 补丁在各酒馆版本上的命中情况（实测）
+### 补丁的版本闸门（只打「审计过」的版本）
 
-用真实补丁引擎在官方 tag 的源码上逐版本跑「累积多轮应用」，结果如下（19 个补丁）：
+每个补丁的 `meta.json` 里有一份 **已审计版本区间** `supports`，例如：
 
-| 酒馆版本 | 命中 | 说明 |
-|---|---|---|
-| **1.19.1**（当前最新） | **19/19** | 基准版本 |
-| **1.19.0** | **19/19** | 相关源码与 1.19.1 逐字节相同 |
-| **1.18.0** | **19/19** | 全部命中 |
-| 1.17.0 | 18/19 | 缺 `gen-keepalive-openai`（断开不中止上游） |
-| 1.16.0 | 13/19 | 缺并行激活、设置去重、扩展缓存壳等 |
-| 1.15.0 | 12/19 | 同上 |
-| 1.14.0 / 1.13.5 | 10/19 | 同上，另缺预设懒加载 |
-| 1.12.14 | 9/19 | 只保住捕获 / 主题 / 快捷回复等几项 |
+```json
+"supports": ["1.16.0-1.19.1"]
+```
 
-- 对不上的补丁**只是不生效**，不会让酒馆报错（引擎会打一行 `[tt-patches] 跳过补丁 X → anchor missing`）。
-- 插件本体（控制面板、生成代理）与酒馆版本无关；前端扩展只看 `minimum_client_version`（当前 1.12.0）。
-- 升级酒馆后先看 `runtime-patches` 的 `anchorsOk`，再决定要不要补锚点。
+引擎在启动时读酒馆的 `package.json` 版本：
+
+- 落在区间内 → 正常参与（锚点再匹配一次，双保险）；
+- **不在区间内 → 一个补丁都不打**，只在日志里说一句「未审计，已跳过」。
+
+这条比「锚点碰巧对得上」安全得多：新版酒馆哪怕锚点还在，也不会被未经审计的补丁改动。
+
+酒馆升级后，重新审计只要一条命令（把各版本原版源码放在一个目录里）：
+
+```bash
+# 目录结构：<src>/<版本号>/<target 原路径>，例如 1.19.1/public/script.js
+node tools/audit-patches.mjs --src /path/to/stsrc            # 只看结果
+node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁的 meta.supports
+```
+
+当前审计结果（1.12.14 → 1.19.1 共 9 个版本，18 个补丁）：
+
+| 补丁 | 已审计区间 |
+|---|---|
+| defer-system-extensions | 1.13.5-1.19.1 |
+| st-wallpaper-mobile-menu | 1.15.0-1.19.1 |
+| openai-presets-lazy-client | 1.15.0-1.19.1 |
+| st-6250-card-replace | 1.16.0-1.19.1 |
+| defer-heavy-init / ext-js-cache-bust / parallel-activate-extensions / parallel-startup-init / settings-save-dedupe | 1.17.0-1.19.1 |
+| gen-keepalive-openai | 1.18.0-1.19.1 |
+| gen-capture-server / gen-stop-notify / openai-presets-lazy-server / quick-reply-reuse / settings-payload-cache / themes-lazy-client / themes-lazy-server / world-info-reuse | 1.12.14-1.19.1 |
+
 
 
 

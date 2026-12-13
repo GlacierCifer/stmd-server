@@ -15,6 +15,48 @@ const STATE_FILE = process.env.TT_PATCH_STATE || path.join(ROOT, 'plugins', 'tav
 const GROUPS = ['perf', 'ios'];
 const OFF = process.env.TT_PATCHES === 'off';
 
+/**
+ * 当前酒馆版本。装在别人的机器上时，补丁只允许命中「已审计」的版本区间：
+ * 新版酒馆（哪怕锚点侥幸能对上）默认一个补丁都不打，等审计过再放开。
+ * TT_ST_VERSION 可覆盖（自测 / 特殊安装方式用）。
+ */
+export function stVersion() {
+    if (process.env.TT_ST_VERSION) return String(process.env.TT_ST_VERSION).trim();
+    try {
+        return String(JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || '').trim();
+    } catch {
+        return '';
+    }
+}
+
+/** 数字点分版本比较：a >= b。 */
+function versionAtLeast(a, b) {
+    const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const d = (pa[i] || 0) - (pb[i] || 0);
+        if (d !== 0) return d > 0;
+    }
+    return true;
+}
+
+/** 版本是否落在某个区间串里："1.16.0-1.19.1" 或单版本 "1.18.0"。 */
+function inRange(version, range) {
+    const text = String(range || '').trim();
+    if (!text) return false;
+    const [from, to] = text.split('-').map((s) => s.trim());
+    if (!versionAtLeast(version, from)) return false;
+    return !to || versionAtLeast(to, version);
+}
+
+/** 这个补丁在当前酒馆版本上是否已审计通过（meta.supports 为空 = 未审计，一律不打）。 */
+export function isSupported(patch) {
+    const version = stVersion();
+    if (!version) return false;
+    const supports = Array.isArray(patch?.supports) ? patch.supports : [];
+    return supports.some((range) => inRange(version, range));
+}
+
 let patchesCache = null;
 let stateCache = null;
 
@@ -45,7 +87,14 @@ export function patches() {
                 hunks.push({ before: fs.readFileSync(before, 'utf8'), after: fs.readFileSync(after, 'utf8') });
             }
             if (!hunks.length) continue;
-            out.push({ id: meta.id || id, group, target: meta.target, restart: meta.restart === true, hunks });
+            out.push({
+                id: meta.id || id,
+                group,
+                target: meta.target,
+                restart: meta.restart === true,
+                supports: Array.isArray(meta.supports) ? meta.supports : [],
+                hunks,
+            });
         }
     }
     patchesCache = out;
@@ -115,19 +164,19 @@ function relTarget(filePath) {
     return path.relative(ROOT, filePath).split(path.sep).join('/');
 }
 
-/** 某个前端文件（public/**）应启用的补丁。 */
+/** 某个前端文件（public/**）应启用的补丁。版本未审计的补丁一律不参与。 */
 export function frontendPatchesFor(filePath) {
     if (OFF) return [];
     if (!filePath.startsWith(path.join(ROOT, 'public') + path.sep)) return [];
     const target = relTarget(filePath);
-    return patches().filter((p) => p.target === target && isEnabled(p.id));
+    return patches().filter((p) => p.target === target && isEnabled(p.id) && isSupported(p));
 }
 
-/** 某个服务端文件（src/**）应启用的补丁。 */
+/** 某个服务端文件（src/**）应启用的补丁。版本未审计的补丁一律不参与。 */
 export function serverPatchesFor(filePath) {
     if (OFF) return [];
     const target = relTarget(filePath);
-    return patches().filter((p) => p.target === target && isEnabled(p.id));
+    return patches().filter((p) => p.target === target && isEnabled(p.id) && isSupported(p));
 }
 
 /** 读文件并按补丁改写；失败返回 null 交给原逻辑。 */

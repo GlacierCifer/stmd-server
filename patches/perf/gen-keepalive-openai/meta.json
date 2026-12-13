@@ -5,5 +5,8 @@
     "upstream": "SillyTavern/SillyTavern 1.19.1",
     "why": "酒馆每个后端线路（OpenAI / Claude / Gemini / DeepSeek / Mistral / xAI / AI21 / Cohere / AI-ML / ElectronHub / Chutes / MiniMax / Azure）都会在 request.socket 关闭时 controller.abort()。切后台/关页面等于立刻掐断生成，服务端也就拿不到后半段——表现为回复只有开头、或者干脆什么都不剩。",
     "fix": "13 个 aborter 逐个加守卫：response 上挂了捕获（forwardFetchResponse tee 时设置的 __ttCapture）就不 abort，让上游自然结束再落库。没有捕获时行为完全不变（照旧中止）。",
-    "risk": "运行时补丁。hunk 的锚点带各家 API 的独有文案，ST 升级后锚点若变动该补丁整体跳过（fail-safe，等于没补）。"
+    "risk": "运行时补丁。hunk 的锚点带各家 API 的独有文案，ST 升级后锚点若变动该补丁整体跳过（fail-safe，等于没补）。",
+    "supports": [
+        "1.18.0-1.19.1"
+    ]
 }
