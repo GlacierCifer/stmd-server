@@ -339,6 +339,22 @@ export async function init(router) {
             label: '设置跨会话复用',
         };
 
+        // 生成代理（后台生成恢复）：插件路由在就能用。前端扩展靠这条能力决定「要不要挂 fetch 包装」。
+        capabilities.generation = {
+            available: true,
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/gen-proxy',
+            label: '后台生成恢复',
+        };
+
+        // 卡顿上报：插件路由在就能用。
+        capabilities.telemetry = {
+            available: true,
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/telemetry',
+            label: '卡顿上报',
+        };
+
         const body = { ok: true, name: info.id, version: VERSION, capabilities };
         statusCache = { at: Date.now(), body };
         res.json(body);
