@@ -35,6 +35,7 @@ try {
 import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
 import * as safeFs from './safeFs.mjs';
+import * as materialize from './materialize.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -550,6 +551,48 @@ export async function init(router) {
         });
     });
 
+    // ── 补丁总开关（源码物化模式）──────────────────────────
+    // 面板上的总开关：开 = 把启用中的补丁写进酒馆源码；关 = 用备份把源码还原成原版。
+    // 升级酒馆前必须先关：留着物化文件直接 git pull 会冲突。
+    router.get('/patches/mode', (req, res) => {
+        try {
+            const result = materialize.status(ROOT, ST_ROOT);
+            const summary = { patched: 0, original: 0, modified: 0, unmanaged: 0, missing: 0 };
+            for (const file of result.files) summary[file.state] = (summary[file.state] || 0) + 1;
+            res.json({
+                ok: true,
+                mode: summary.patched > 0 ? 'materialized' : 'off',
+                summary,
+                ...result,
+                version: VERSION,
+            });
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: String(error?.message || error) });
+        }
+    });
+
+    router.post('/patches/mode', (req, res) => {
+        const mode = String(req.body?.mode || '');
+        const dryRun = req.body?.dryRun === true;
+        if (!['materialized', 'off'].includes(mode)) {
+            return res.status(400).json({ ok: false, reason: 'bad-mode' });
+        }
+        try {
+            const report = mode === 'materialized'
+                ? materialize.materialize(ROOT, ST_ROOT, { dryRun })
+                : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
+            res.status(report.ok ? 200 : 409).json({
+                ...report,
+                mode,
+                // 改的是酒馆源码：前端部分刷新页面生效，服务端部分要重启酒馆
+                needsReload: true,
+                needsRestart: true,
+                version: VERSION,
+            });
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: String(error?.message || error) });
+        }
+    });
     router.post('/patches/apply', (req, res) => {
         const id = req.body?.id;
         const dryRun = req.body?.dryRun === true;
@@ -814,4 +857,5 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 

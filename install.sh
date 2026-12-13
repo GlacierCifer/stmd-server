@@ -7,6 +7,7 @@
 #   bash install.sh --dry-run       # 只打印将要做什么
 #   bash install.sh --uninstall     # 摘掉 systemd/nginx/插件（数据保留）
 #   bash install.sh --update        # git pull 后重跑安装
+#   bash install.sh --patches status|materialized|off   # 源码物化：看状态 / 写入 / 还原
 #
 # 常用覆盖：--st /path/to/SillyTavern   --user default-user   --blur-token <随机串>
 #
@@ -27,6 +28,7 @@ DRY=0
 NO_NGINX=0
 NO_CONFIG=0
 PURGE=0
+PATCHES_MODE=""
 
 MARK_BEGIN="# >>> stmd-server >>>"
 MARK_END="# <<< stmd-server <<<"
@@ -54,6 +56,7 @@ while [ $# -gt 0 ]; do
         --user)       USER_DIR="${2:?--user 需要用户名}"; shift ;;
         --blur-token) BLUR_TOKEN="${2:?--blur-token 需要值}"; shift ;;
         --root)       ROOT="${2:?--root 需要路径}"; shift ;;
+        --patches)    PATCHES_MODE="${2:?--patches 需要 status/materialized/off}"; MODE=patches; shift ;;
         -h|--help)    usage ;;
         *)            die "未知参数：$1（用 --help 看用法）" ;;
     esac
@@ -89,6 +92,46 @@ detect_st() {
     [ -f "$ST/server.js" ] || die "$ST 看起来不是酒馆目录（缺 server.js）"
     [ -d "$ST/data/$USER_DIR" ] || die "$ST/data/$USER_DIR 不存在，检查 --user"
     ok "酒馆目录：$ST（用户：$USER_DIR）"
+}
+
+# ── 源码物化（--patches）────────────────────────────────────
+# 酒馆源码被改过时，直接 git pull 升级会冲突，所以 --check 要提醒；--patches 负责真的写/还原。
+patch_tool() {
+    printf '%s/services/plugins/tavern-tools/materialize.mjs' "$ROOT"
+}
+
+run_patches() {
+    local mode="$1" tool
+    tool=$(patch_tool)
+    [ -f "$tool" ] || die "找不到物化工具 $tool（先跑一次不带 --patches 的安装）"
+    local args=(--patches "$mode" --root "$ROOT" --st "$ST")
+    [ "$DRY" = 1 ] && args+=(--dry-run)
+    log "源码物化：$mode"
+    if node "$tool" "${args[@]}"; then
+        case "$mode" in
+            materialized) ok "已写进酒馆源码（前端刷新页面生效；src/** 需要重启酒馆）" ;;
+            off)          ok "已还原成原版（刷新页面；src/** 需要重启酒馆）" ;;
+            *)            ok "状态见上" ;;
+        esac
+    else
+        warn "没完成，看上面输出（多半是版本闸门 / 文件被外部改过 / 备份缺失）"
+        return 1
+    fi
+}
+
+check_materialized() {
+    local tool; tool=$(patch_tool)
+    [ -f "$tool" ] || return 0
+    local out count
+    out=$(node "$tool" --patches status --json --root "$ROOT" --st "$ST" 2>/dev/null || true)
+    count=$(printf '%s' "$out" | grep -o '"state": *"patched"' | wc -l | tr -d ' ')
+    if [ "${count:-0}" -gt 0 ]; then
+        warn "有 ${count} 个酒馆源文件处于「已物化」状态："
+        warn "  ⚠️ 升级酒馆之前必须先关掉总开关（面板「补丁总开关」→ 关闭，或 bash install.sh --patches off）"
+        warn "  ⚠️ 升级完成后要在新版上重新适配，适配期间这些优化都用不了（多久看竺笋有没有在偷懒）"
+    else
+        ok "酒馆源码是原版（没有物化残留）"
+    fi
 }
 
 check_deps() {
@@ -375,6 +418,7 @@ EOF
 do_check() {
     detect_st
     check_deps
+    check_materialized
     ensure_token >/dev/null
     log "当前状态"
     for u in tavern-blur.service tavern-maintenance.service tt-bg-shrink.path tt-bg-shrink.timer; do
@@ -458,4 +502,7 @@ case "$MODE" in
     check)     do_check ;;
     uninstall) do_uninstall ;;
     update)    do_update ;;
+    patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
 esac
+
+
