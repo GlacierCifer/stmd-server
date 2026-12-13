@@ -1,0 +1,21 @@
+const loadSets = async () => {
+    // [tavern-tools] 复用 getSettings() 已经取回的整份负载（这里只用到 quickReplyPresets），
+    // 不再重复拉一遍整份设置；负载还没就绪时最多等 4 秒，等不到才退回一次真实请求。
+    let payload = globalThis.__stSettingsPayload;
+    if (!payload) {
+        const deadline = Date.now() + 4000;
+        while (!payload && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            payload = globalThis.__stSettingsPayload;
+        }
+    }
+    if (!payload) {
+        const response = await fetch('/api/settings/get', {
+            method: 'POST',
+            headers: getRequestHeaders(),
+            body: JSON.stringify({}),
+        });
+        if (response.ok) payload = await response.json();
+    }
+
+    if (payload) {
