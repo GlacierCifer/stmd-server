@@ -1,3 +1,14 @@
+## 0.8.26 — 2026-12-13
+
+### 优化（弱网 / 面板探测）
+- `/update/tavern` 不再等官方 tag 的 `git ls-remote`：有缓存立即返回；没缓存立即返回当前版本，
+  后台再查 tag（`tagsPending: true`），下一次重新检查即可看到列表。
+- `tavernCurrent` 的三条本地 git 查询改成异步，避免 `spawnSync` 卡住酒馆主线程。
+
+### 新增补丁
+- `lazy-character-avatars`：角色列表头像加 `loading="lazy"` / `decoding="async"`，
+  不再在首屏一次拉全部头像；滚动到列表时再按需加载。
+
 ## 0.8.25 — 2026-12-13
 
 ### 修复（后台生成恢复导致流式失效）
@@ -431,7 +442,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
 

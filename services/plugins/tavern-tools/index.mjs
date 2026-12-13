@@ -704,14 +704,13 @@ export async function init(router) {
     let tavernTagsCache = { at: 0, tags: [] };
     let tavernUpgradeBusy = false;
     const upgradeStateFile = () => path.join(ROOT, 'state', 'tavern-upgrade.json');
-    const gitIn = (args, timeout = 20000) => {
-        const result = spawnSync('git', ['-C', ST_ROOT, ...args], { encoding: 'utf8', timeout });
-        return { ok: result.status === 0, out: String(result.stdout || '').trim(), err: String(result.stderr || '').trim() };
-    };
-    const tavernCurrent = () => {
-        const head = gitIn(['rev-parse', '--abbrev-ref', 'HEAD']);
-        const tag = gitIn(['describe', '--tags', '--exact-match']);
-        const commit = gitIn(['rev-parse', '--short', 'HEAD']);
+    /** 只读本地 git 信息；异步跑，别再让 spawnSync 卡住整个酒馆进程。 */
+    const tavernCurrent = async () => {
+        const [head, tag, commit] = await Promise.all([
+            gitOut(['rev-parse', '--abbrev-ref', 'HEAD'], 5000),
+            gitOut(['describe', '--tags', '--exact-match'], 5000),
+            gitOut(['rev-parse', '--short', 'HEAD'], 5000),
+        ]);
         const version = String(safeFs.readJson(path.join(ST_ROOT, 'package.json'), {})?.version || '');
         return {
             version,
@@ -776,17 +775,24 @@ export async function init(router) {
                 ok: false, reason: '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）', version: VERSION,
             });
         }
-        const current = tavernCurrent();
+        const current = await tavernCurrent();
+        // 官方 tag 只用于「最新版/下拉列表」，不能为了它让面板等一次 ls-remote。
+        // 有缓存就先返回缓存；没缓存就立刻返回当前版本，让后台去查，下一次重新检查就有了。
+        const cached = tavernTagsCache.at ? tavernTagsCache : null;
         let latest = '';
         let tags = [];
         let tagsError = '';
-        try {
-            const cache = await officialTags();
-            latest = cache.tags[cache.tags.length - 1] || '';
-            tags = cache.tags.slice(-6).reverse();
-            tagsError = cache.error || '';
-        } catch (error) {
-            tagsError = String(error?.message || error);
+        if (cached) {
+            latest = cached.tags[cached.tags.length - 1] || '';
+            tags = cached.tags.slice(-6).reverse();
+            tagsError = cached.error || '';
+        } else {
+            tagsError = '正在后台查询官方 tag，稍后重新检查';
+            void officialTags().catch(() => {});
+        }
+        const ttl = cached?.error ? 2 * 60 * 1000 : 10 * 60 * 1000;
+        if (cached && Date.now() - cached.at >= ttl) {
+            void officialTags().catch(() => {});
         }
         res.json({
             ok: true,
@@ -795,6 +801,7 @@ export async function init(router) {
             latest,
             tags,
             tagsError,
+            tagsPending: !cached,
             busy: tavernUpgradeBusy,
             lastUpgrade: safeFs.readJson(upgradeStateFile(), null),
             log: path.join('state', 'tavern-upgrade.log'),
@@ -831,7 +838,7 @@ export async function init(router) {
             } catch { /* 查不到列表就交给脚本去试 */ }
         }
         if (tavernUpgradeBusy) return res.status(409).json({ ok: false, reason: 'already-running' });
-        const current = tavernCurrent();
+        const current = await tavernCurrent();
         if (dryRun) return res.json({ ok: true, dryRun: true, kind, ref, current, version: VERSION });
 
         // 先记一笔：重启之后还能知道刚才在做什么（面板可以显示）
@@ -1497,7 +1504,6 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
-
 
 
 
