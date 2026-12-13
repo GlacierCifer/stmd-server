@@ -551,6 +551,15 @@ export async function init(router) {
             } catch { ref = ''; }
         }
         if (!ref) return res.status(409).json({ ok: false, reason: 'latest-unknown' });
+        // tag 必须先确认存在：校验在「还原物化」之前做，拼错版本号不能把她的补丁先还原掉
+        if (kind === 'tag') {
+            try {
+                const cache = await officialTags();
+                if (cache.tags.length && !cache.tags.includes(ref)) {
+                    return res.status(409).json({ ok: false, reason: 'unknown-tag', ref, tags: cache.tags.slice(-8) });
+                }
+            } catch { /* 查不到列表就交给脚本去试 */ }
+        }
         if (tavernUpgradeBusy) return res.status(409).json({ ok: false, reason: 'already-running' });
         const current = tavernCurrent();
         if (dryRun) return res.json({ ok: true, dryRun: true, kind, ref, current, version: VERSION });
@@ -1001,6 +1010,7 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
 
