@@ -39,6 +39,18 @@
         .catch(function () { state.token = ''; return ''; });
     state.tokenPromise = tokenPromise;
 
+    function addPreload(href, rel, as) {
+        try {
+            if (document.querySelector('link[data-stmd-preload="' + href + '"]')) return;
+            var link = document.createElement('link');
+            link.rel = rel;
+            link.href = href;
+            if (as) link.as = as;
+            link.setAttribute('data-stmd-preload', href);
+            (document.head || document.documentElement).appendChild(link);
+        } catch (e) { /* ignore */ }
+    }
+
     function prefetch(method, path, body, token) {
         var headers = {};
         if (method === 'POST') {
@@ -80,7 +92,16 @@
         try {
             JSON.parse(hit.text).forEach(function (item) {
                 if (item && (item.name === 'third-party/ST-Model-Display' || item.name === 'third-party/SillyTavern-AvatarDeblur')) {
-                    prefetch('GET', '/scripts/extensions/' + item.name + '/manifest.json', '', '');
+                    var manifestPromise = prefetch('GET', '/scripts/extensions/' + item.name + '/manifest.json', '', '');
+                    manifestPromise.then(function (manifestHit) {
+                        if (!manifestHit) return;
+                        try {
+                            var manifest = JSON.parse(manifestHit.text);
+                            var base = '/scripts/extensions/' + item.name + '/';
+                            if (manifest.js) addPreload(base + manifest.js, 'modulepreload', 'script');
+                            if (manifest.css) addPreload(base + manifest.css, 'preload', 'style');
+                        } catch (e) { /* ignore */ }
+                    });
                 }
             });
         } catch (e) { /* ignore */ }

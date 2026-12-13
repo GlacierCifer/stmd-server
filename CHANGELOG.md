@@ -1,3 +1,9 @@
+## 0.8.38 — 2026-12-13
+
+### 优化
+- Early Bridge 对首屏白名单扩展（ST-Model-Display / AvatarDeblur）预取 manifest 后，
+  追加其 JS `modulepreload` 与 CSS `preload`，让扩展入口和酒馆核心并行下载。
+
 ## 0.8.37 — 2026-12-13
 
 ### 优化
