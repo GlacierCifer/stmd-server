@@ -1,5 +1,0 @@
-        from.body.on('end', function () {
-            console.info('Streaming request finished');
-            // [tavern-tools] 客户端可能已断开，写 end 不能抛
-            try { to.end(); } catch { /* ignore */ }
-        });

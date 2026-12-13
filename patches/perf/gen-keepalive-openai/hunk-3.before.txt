@@ -1,6 +1,0 @@
-        const messages = convertMistralMessages(request.body.messages, getPromptNames(request));
-        const controller = new AbortController();
-        request.socket.removeAllListeners('close');
-        request.socket.on('close', function () {
-            controller.abort();
-        });

@@ -1,6 +1,0 @@
-    const bodyParams = {};
-    const controller = new AbortController();
-    request.socket.removeAllListeners('close');
-    request.socket.on('close', function () {
-        controller.abort();
-    });

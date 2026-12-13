@@ -1,2 +1,0 @@
-    request.socket.removeAllListeners('close');
-    request.socket.on('close', () => { if (response.__ttCapture && !globalThis.__ttShouldAbort?.(request.headers['x-tt-gen-id'])) return; controller.abort(); });

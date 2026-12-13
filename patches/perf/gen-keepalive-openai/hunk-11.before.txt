@@ -1,2 +1,0 @@
-    request.socket.removeAllListeners('close');
-    request.socket.on('close', () => controller.abort());

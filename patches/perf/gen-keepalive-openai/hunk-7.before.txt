@@ -1,9 +1,0 @@
-        console.warn('AI/ML API key is missing.');
-        return response.status(400).send({ error: true });
-    }
-
-    const controller = new AbortController();
-    request.socket.removeAllListeners('close');
-    request.socket.on('close', function () {
-        controller.abort();
-    });

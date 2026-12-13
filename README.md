@@ -86,7 +86,7 @@ node tools/audit-patches.mjs --src /path/to/stsrc            # 只看结果
 node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁的 meta.supports
 ```
 
-当前审计结果（1.12.14 → 1.19.1 共 9 个版本，18 个补丁）：
+当前审计结果（1.12.14 → 1.19.1 共 9 个版本，15 个补丁）：
 
 | 补丁 | 已审计区间 |
 |---|---|
@@ -95,8 +95,10 @@ node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁�
 | openai-presets-lazy-client | 1.15.0-1.19.1 |
 | st-6250-card-replace | 1.16.0-1.19.1 |
 | defer-heavy-init / ext-js-cache-bust / parallel-activate-extensions / parallel-startup-init / settings-save-dedupe | 1.17.0-1.19.1 |
-| gen-keepalive-openai | 1.18.0-1.19.1 |
-| gen-capture-server / gen-stop-notify / openai-presets-lazy-server / quick-reply-reuse / settings-payload-cache / themes-lazy-client / themes-lazy-server / world-info-reuse | 1.12.14-1.19.1 |
+| openai-presets-lazy-server / quick-reply-reuse / settings-payload-cache / themes-lazy-client / themes-lazy-server / world-info-reuse | 1.12.14-1.19.1 |
+
+> 已删除 3 个生成相关补丁（`gen-capture-server` / `gen-keepalive-openai` / `gen-stop-notify`）：
+> 生成请求走插件代理后，捕获、断开不中止、停止通知都在插件与扩展里完成，不需要改酒馆源码。
 
 
 

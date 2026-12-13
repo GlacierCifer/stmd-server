@@ -1,4 +1,0 @@
-        from.body.on('end', function () {
-            console.info('Streaming request finished');
-            to.end();
-        });
