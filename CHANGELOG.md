@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.8.12 — 2026-12-13
+
+### 新增（运行环境检测）
+- `GET /env`：返回 `{ viaProxy }` —— 请求是否经过本项目的 nginx 反代
+  （nginx 在 `location /` 里加 `proxy_set_header X-Stmd-Proxy 1`；直连 8000 没有这个头）。
+- 面板据此把「仅反代可用」的功能置灰（扩展侧 `requiresProxy` / `requiresDirect`）。
 ## 0.8.11 — 2026-12-13
 
 ### 新增（用户头像缩图接口）

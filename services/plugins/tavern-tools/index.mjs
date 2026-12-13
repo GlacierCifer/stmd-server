@@ -452,6 +452,19 @@ export async function init(router) {
         res.json({ ...report, version: VERSION });
     });
 
+    // ── 运行环境检测：当前请求是不是经过本项目的 nginx 反代 ───────────
+    // 用途：面板里那些「只有反代才生效」的优化要能置灰，不能在直连环境假装能用。
+    // nginx 在 location / 里加了 proxy_set_header X-Stmd-Proxy 1；直连（127.0.0.1:8000）没有这个头。
+    router.get('/env', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        res.json({
+            ok: true,
+            viaProxy: String(req.headers['x-stmd-proxy'] || '') === '1',
+            server: String(req.headers['server'] || ''),
+            host: String(req.headers.host || ''),
+            version: VERSION,
+        });
+    });
     // ── 后端自更新 ──────────────────────────────────────────
     // 只读：找仓库 + git fetch + 算落后几个提交
     router.get('/update/check', async (_req, res) => {
@@ -1049,6 +1062,7 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
 
