@@ -19,13 +19,35 @@ import * as safeFs from './safeFs.mjs';
 
 const NAME_RE = /^chat_(.+)_(\d{8}-\d{6})\.jsonl$/;
 
-/** 文件里有多少条消息：jsonl 第一行是元数据，所以是行数 - 1。 */
+/**
+ * 文件里有多少条消息：jsonl 第一行是元数据，所以是行数 - 1。
+ *
+ * 分块数换行符，不把整份文件读成字符串再 split：长 RP 聊天一份几十 MB，
+ * 乘上 numberOfBackups（默认 20）就是几百 MB，而且这里是同步读，会把整个事件循环卡住
+ * （同一进程里正在转发的生成 SSE 也会跟着停）。
+ */
 export function countMessages(filePath) {
     try {
-        const text = fs.readFileSync(filePath, 'utf8');
-        if (!text) return 0;
-        const lines = text.split('\n').filter((line) => line.trim().length > 0);
-        return Math.max(0, lines.length - 1);
+        const fd = fs.openSync(filePath, 'r');
+        try {
+            const buf = Buffer.alloc(256 * 1024);
+            let newlines = 0;
+            let bytes = 0;
+            let lastByte = 0;
+            for (;;) {
+                const read = fs.readSync(fd, buf, 0, buf.length, null);
+                if (!read) break;
+                bytes += read;
+                for (let i = 0; i < read; i += 1) if (buf[i] === 10) newlines += 1;
+                lastByte = buf[read - 1];
+            }
+            if (!bytes) return 0;
+            // 最后一行没有换行符时也要算一行
+            const lines = lastByte === 10 ? newlines : newlines + 1;
+            return Math.max(0, lines - 1);
+        } finally {
+            fs.closeSync(fd);
+        }
     } catch {
         return -1;
     }

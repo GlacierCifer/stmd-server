@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { materialize, revertAll, status } from '../services/plugins/tavern-tools/materialize.mjs';
+import * as safeFs from '../services/plugins/tavern-tools/safeFs.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback) => {
@@ -236,6 +237,38 @@ test('前置补丁被关：报 requires-disabled，而不是笼统 anchor-missin
     assert.equal(res.reason, 'requires-disabled');
     assert.ok(res.blocked.some((b) => b.id === 'defer-heavy-init'), JSON.stringify(res.blocked));
     assert.equal(gitClean(), true);
+});
+
+test('dry-run 之后 safeFs 的全局 dryRun 必须复位（否则后续真实写入会静默空跑）', () => {
+    cleanMine();
+    assert.equal(safeFs.isDryRun(), false);
+    const preview = materialize(ROOT, ST, { dryRun: true });
+    assert.equal(preview.ok, true);
+    assert.equal(safeFs.isDryRun(), false, '预览用完必须复位，否则备份/清理/遥测全部变成空跑还报成功');
+    const real = materialize(ROOT, ST);
+    assert.equal(real.ok, true, JSON.stringify(real.errors));
+    assert.equal(gitClean(), false, '复位后真实物化必须真的写盘');
+});
+
+test('旧文件补丁模式留下的改动（无标记、无 journal）：不能当原版', () => {
+    cleanMine();
+    // 模拟 0.8.3 之前的「文件补丁模式」：直接改源码，不打标记、不写 journal
+    const target = 'public/scripts/world-info.js';
+    const dir = path.join(ROOT, 'patches', 'perf', 'world-info-reuse');
+    const before = fs.readFileSync(path.join(dir, 'hunk-0.before.txt'), 'utf8');
+    const after = fs.readFileSync(path.join(dir, 'hunk-0.after.txt'), 'utf8');
+    const full = path.join(ST, target);
+    const raw = fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n');
+    assert.ok(raw.includes(before), '沙盒源码应该包含这个补丁的锚点');
+    fs.writeFileSync(full, raw.replace(before, after), 'utf8');
+
+    const st = status(ROOT, ST);
+    const entry = st.files.find((f) => f.target === target);
+    assert.equal(entry.state, 'modified', '已经被改过的文件不能报「原版」');
+
+    const res = materialize(ROOT, ST);
+    assert.equal(res.ok, false, '不能把已改过的文件当原版备份下来');
+    assert.ok(res.errors.some((e) => e.reason === 'already-materialized-without-journal' && e.target === target), JSON.stringify(res.errors));
 });
 
 for (const item of queue) {

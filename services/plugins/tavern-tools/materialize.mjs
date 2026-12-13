@@ -144,6 +144,24 @@ function stripMarker(text) {
     return text.replace(MARKER_RE, '');
 }
 
+/**
+ * 文件里是不是已经有某个补丁的「改后文本」了？
+ *
+ * 专治历史遗留：0.8.3 之前的「文件补丁模式」（面板逐个 apply）直接改源码，
+ * **不打标记、也不写 journal**。这种文件如果被当成原版：
+ *   - status 会报 original（因为补丁能干净套上），--check 说「源码是原版」 → 带着改动去升级；
+ *   - 开总开关时把它当原版备份下来 —— 备份里存的是改过的内容，之后「还原」还原不回真原版。
+ * 所以只要发现任何一个 hunk 的 after 已经出现在文件里，就当成「已被改过、没有 journal」拒绝。
+ */
+function looksAlreadyPatched(text, list) {
+    const normalized = text.includes('\r\n') ? text.replace(/\r\n/g, '\n') : text;
+    return (list || []).some((patch) => (patch.hunks || []).some((hunk) => {
+        if (!hunk.after || hunk.after === hunk.before) return false;
+        const after = hunk.after.includes('\r\n') ? hunk.after.replace(/\r\n/g, '\n') : hunk.after;
+        return normalized.includes(after);
+    }));
+}
+
 /** 按原文件的行尾写回：CRLF 检出不能因为打了补丁就整篇变 LF。 */
 function withEol(text, eol) {
     if (eol !== '\r\n') return text;
@@ -194,13 +212,16 @@ function stateOf(full, entry) {
 /**
  * 当前状态。
  */
-export function status(ROOT, ST_ROOT) {
+export function status(ROOT, ST_ROOT, { viaProxy = false } = {}) {
     const stVersion = stVersionOf(ST_ROOT);
     const patches = loadPatches(ROOT);
     const isEnabled = enabledIds(ROOT);
     const journal = readJournal(ROOT);
-    const active = patches.filter((p) => isEnabled(p.id));
-    const unsupported = active.filter((p) => !supportedBy(p, stVersion)).map((p) => p.id);
+    // 和 materialize() 用同一套过滤：没审计的、只在反代下生效的补丁不参与，
+    // 否则「状态」和「实际会打什么」两套口径，升到新版后会把干净文件报成被外部改过。
+    const enabled = patches.filter((p) => isEnabled(p.id));
+    const unsupported = enabled.filter((p) => !supportedBy(p, stVersion)).map((p) => p.id);
+    const active = enabled.filter((p) => !unsupported.includes(p.id) && (p.requiresProxy !== true || viaProxy));
 
     const byTarget = new Map();
     for (const patch of active) {
@@ -223,9 +244,9 @@ export function status(ROOT, ST_ROOT) {
             item.patchedSha1 = entry.patchedSha1;
         }
         if (info.state === 'original' && !entry) {
-            // 没有备份可对照：能干净套上就说明还是原版
+            // 没有备份可对照：能干净套上、且文件里还没有任何补丁的改后文本，才算还是原版
             const tries = applyStrict(info.raw, byTarget.get(target) || []);
-            if (!tries.ok) item.state = 'modified';
+            if (!tries.ok || looksAlreadyPatched(info.raw, byTarget.get(target) || [])) item.state = 'modified';
         }
         files.push(item);
     }
@@ -360,8 +381,9 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
             }
         } else {
             baseText = fs.readFileSync(full, 'utf8');
-            if (MARKER_RE.test(baseText)) {
-                // 磁盘上是我们的版本，但没有 journal：不知道原版是什么，拒绝猜
+            // 磁盘上已经有我们的标记，或者已经有某个补丁的改后文本（旧的文件补丁模式留下的），
+            // 但 journal 里没有记录：不知道原版是什么，拒绝猜
+            if (MARKER_RE.test(baseText) || looksAlreadyPatched(baseText, list)) {
                 report.ok = false;
                 report.errors.push({ target, reason: 'already-materialized-without-journal' });
                 continue;
@@ -394,6 +416,8 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
     // ── 阶段 2：落盘 ──────────────────────────────────────
     // 这里的每一处失败都必须留下「已经改了什么」的痕迹：journal 逐文件落盘（写前先记），
     // 异常包成 ok:false 返回，绝不往上抛裸异常——抛了调用方就不知道现在是半物化状态。
+    // dryRun 是 safeFs 的进程级开关：预览请求用完必须复位，否则后续真实写入会静默空跑
+    const prevDryRun = safeFs.isDryRun();
     safeFs.configure({ root: ROOT, dryRun });
     let backupDir = journal.backupDir;
     if (!dryRun && plan.some((p) => p.kind === 'write') && !backupDir) {
@@ -403,7 +427,7 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
     }
 
     const persistJournal = () => {
-        if (dryRun) return;
+        if (dryRun) return true;
         try {
             fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
             // journal 自己也走原子写：写坏了就等于 8 个文件失去对照，直接掉进 unmanaged
@@ -411,9 +435,11 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
                 backup: true,
                 label: 'materialize-journal',
             });
+            return true;
         } catch (error) {
             report.ok = false;
             report.errors.push({ reason: 'journal-write-failed', message: String(error?.message || error) });
+            return false;
         }
     };
 
@@ -453,7 +479,12 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
                     bytes: Buffer.byteLength(step.text),
                     at: Date.now(),
                 };
-                persistJournal();
+                // 写前先记：journal 记不下来就宁可不写这个文件——
+                // 否则盘上会出现「带标记、journal 里没有」的 unmanaged 文件，工具自己都还原不了
+                if (!persistJournal()) {
+                    report.errors.push({ target: step.target, reason: 'journal-not-persisted' });
+                    break;
+                }
                 safeFs.writeFileSync(full, step.text, { backup: false, label: `materialize:${step.target}` });
             }
             report.changed.push(step.target);
@@ -463,6 +494,7 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
         report.errors.push({ reason: 'write-failed', message: String(error?.message || error) });
     } finally {
         persistJournal();
+        safeFs.configure({ root: ROOT, dryRun: prevDryRun });
     }
 
     return report;
@@ -525,6 +557,7 @@ export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
         return { ...report, ok: false, reason: 'st-version-unknown' };
     }
     const journal = readJournal(ROOT);
+    const prevDryRun = safeFs.isDryRun();
     safeFs.configure({ root: ROOT, dryRun });
     for (const [target, entry] of Object.entries(journal.files)) {
         const full = path.join(ST_ROOT, target);
@@ -568,12 +601,19 @@ export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
         report.hint = '这些文件被改过但找不到备份：手工 `git checkout -- <文件>`，或从 backup/materialized/<时间戳>/ 复制回去';
     }
     if (!dryRun && report.ok) {
-        fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
-        safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, files: {}, restoredAt: Date.now(), version: 1 }, null, 2), {
-            backup: true,
-            label: 'materialize-journal',
-        });
+        try {
+            fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
+            safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, files: {}, restoredAt: Date.now(), version: 1 }, null, 2), {
+                backup: true,
+                label: 'materialize-journal',
+            });
+        } catch (error) {
+            // 和 materialize() 的约定一致：不往上抛裸异常，把失败写进 errors
+            report.ok = false;
+            report.errors.push({ reason: 'journal-write-failed', message: String(error?.message || error) });
+        }
     }
+    safeFs.configure({ root: ROOT, dryRun: prevDryRun });
     return report;
 }
 
@@ -592,7 +632,7 @@ function cli() {
     const only = flag('only') ? flag('only').split(',').map((s) => s.trim()) : null;
 
     if (mode === 'status') {
-        const result = status(ROOT, ST_ROOT);
+        const result = status(ROOT, ST_ROOT, { viaProxy: has('via-proxy') });
         if (has('json')) {
             console.log(JSON.stringify(result, null, 2));
             return;
@@ -605,7 +645,14 @@ function cli() {
         return;
     }
     if (mode === 'materialized') {
-        console.log(JSON.stringify(materialize(ROOT, ST_ROOT, { dryRun, only }), null, 2));
+        console.log(JSON.stringify(materialize(ROOT, ST_ROOT, {
+            dryRun,
+            only,
+            // --strict：任何一个启用中的补丁不在审计区间就整次拒绝。
+            // install.sh 的升级流程靠它判断「新版本还在不在已审计区间」（非 strict 时闸门跳过也是 ok:true）
+            strict: has('strict'),
+            viaProxy: has('via-proxy'),
+        }), null, 2));
         return;
     }
     if (mode === 'off') {

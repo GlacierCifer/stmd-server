@@ -36,6 +36,7 @@ import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
 import * as safeFs from './safeFs.mjs';
 import * as materialize from './materialize.mjs';
+import { fingerprint } from './settings-fingerprint.mjs';
 
 export const info = {
     id: 'tavern-tools',
@@ -321,6 +322,16 @@ export async function init(router) {
             label: '主题按需加载',
         };
 
+        // 设置跨会话复用：后端只负责「内容指纹」和下发 Service Worker 脚本，
+        // 缓存与命中判定都在浏览器里（见 sw.js）。
+        capabilities.settingsCache = {
+            available: fs.existsSync(path.join(HERE, 'sw.js')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/settings/hash',
+            sw: '/api/plugins/tavern-tools/sw.js',
+            label: '设置跨会话复用',
+        };
+
         const body = { ok: true, name: info.id, version: VERSION, capabilities };
         statusCache = { at: Date.now(), body };
         res.json(body);
@@ -465,6 +476,46 @@ export async function init(router) {
             version: VERSION,
         });
     });
+    // ── 设置跨会话复用 ──────────────────────────────────────
+    /**
+     * 内容指纹：浏览器问「你现在的设置响应还是我上次缓存的那份吗」。
+     * 只读、不写盘；按当前请求用户算（多用户各算各的）。
+     * 宁可误报变化（多下一次）也不漏报（漏报 = 客户端拿旧设置覆盖磁盘）。
+     */
+    router.get('/settings/hash', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        try {
+            const directories = req.user?.directories;
+            if (!directories || !directories.root) {
+                return res.status(409).json({ ok: false, version: VERSION, reason: 'no-user' });
+            }
+            const report = fingerprint(directories, { stRoot: ST_ROOT });
+            return res.json({ ok: true, version: VERSION, ...report });
+        } catch (error) {
+            return res.status(500).json({ ok: false, version: VERSION, reason: 'fingerprint-failed', message: String(error?.message || error) });
+        }
+    });
+
+    /**
+     * 下发 Service Worker。必须带 `Service-Worker-Allowed: /`：
+     * 脚本在 /api/plugins/... 下面，默认只能控制同一层目录；带上这个头才能控制整站，
+     * 从而在酒馆发 settings/get 之前接手。
+     */
+    router.get('/sw.js', (_req, res) => {
+        try {
+            const text = fs.readFileSync(path.join(HERE, 'sw.js'), 'utf8');
+            res.set({
+                'Content-Type': 'text/javascript; charset=utf-8',
+                'Cache-Control': 'no-cache, no-store, must-revalidate',
+                'Service-Worker-Allowed': '/',
+                'X-Content-Type-Options': 'nosniff',
+            });
+            return res.send(text);
+        } catch (error) {
+            return res.status(404).json({ ok: false, version: VERSION, reason: 'sw-missing', message: String(error?.message || error) });
+        }
+    });
+
     // ── 后端自更新 ──────────────────────────────────────────
     // 只读：找仓库 + git fetch + 算落后几个提交
     router.get('/update/check', async (_req, res) => {
@@ -587,6 +638,7 @@ export async function init(router) {
 
         tavernUpgradeBusy = true;
         const logFile = path.join(ROOT, 'state', 'tavern-upgrade.log');
+        const upgradeBase = { startedAt: Date.now(), kind, ref, from: current };
         let out = 'ignore';
         try { out = fs.openSync(logFile, 'a'); } catch { /* 打不开日志就丢掉输出 */ }
         try {
@@ -596,10 +648,29 @@ export async function init(router) {
                 detached: true,
                 stdio: ['ignore', out, out],
             });
-            child.on('error', (error) => console.warn('[tt-upgrade] spawn 失败', error?.message));
+            // 子进程已经继承了这份 fd，父进程不关就是每次升级泄漏一个句柄
+            if (typeof out === 'number') {
+                try { fs.closeSync(out); } catch { /* ignore */ }
+            }
+            child.on('error', (error) => {
+                console.warn('[tt-upgrade] spawn 失败', error?.message);
+                tavernUpgradeBusy = false;
+            });
+            // 脚本失败时酒馆不会重启，这个进程还活着：必须复位，否则面板永远显示「上一次升级还在跑」
+            child.on('exit', (code, signal) => {
+                tavernUpgradeBusy = false;
+                try {
+                    safeFs.writeFileSync(upgradeStateFile(), JSON.stringify({
+                        ...upgradeBase, finishedAt: Date.now(), code, signal, ok: code === 0,
+                    }), { backup: false, label: 'tavern-upgrade-done' });
+                } catch { /* 记不下来也不影响升级 */ }
+            });
             child.unref();
         } catch (error) {
             tavernUpgradeBusy = false;
+            if (typeof out === 'number') {
+                try { fs.closeSync(out); } catch { /* ignore */ }
+            }
             return res.status(500).json({ ok: false, reason: 'spawn-failed', detail: String(error?.message || error) });
         }
         res.json({ ok: true, restarting: true, kind, ref, from: current, version: VERSION, log: path.join('state', 'tavern-upgrade.log') });
@@ -611,9 +682,10 @@ export async function init(router) {
      * 是否处于「源码物化」模式：磁盘上的酒馆源码就是我们的版本（有一份 journal 记着备份）。
      * 这时逐个补丁的开关不能直接改文件——会绕开 journal；只能改开关后「全量重放」。
      */
-    const materializedState = () => {
+    const materializedState = (req) => {
         try {
-            const state = materialize.status(ROOT, ST_ROOT);
+            const viaProxy = String(req?.headers?.['x-stmd-proxy'] || '') === '1';
+            const state = materialize.status(ROOT, ST_ROOT, { viaProxy });
             return { status: state, active: state.files.some((file) => file.state !== 'original') };
         } catch {
             return { status: null, active: false };
@@ -659,7 +731,7 @@ export async function init(router) {
                 supported: runtimePatches.isSupported(patch),
                 anchorsOk: checkAnchors(patch),
             })) : [],
-            stVersion: runtimePatches.stVersion(),
+            stVersion: runtimePatches?.stVersion?.() || '',
             hint: active
                 ? '开关只改内存：前端补丁刷新页面生效；服务端补丁要重启酒馆。全部关掉 = 酒馆原版。'
                 : '运行时补丁未挂载（启动命令缺少 --import），当前是文件补丁模式。',
@@ -678,7 +750,7 @@ export async function init(router) {
     router.get('/patches', (req, res) => {
         const group = typeof req.query?.group === 'string' ? req.query.group : undefined;
         const runtime = runtimeMode();
-        const mat = materializedState();
+        const mat = materializedState(req);
         const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => {
             if (runtime) return { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true };
             // 物化模式下「当前状态」只有一个真相：开关文件。逐 hunk 猜状态会误报
@@ -703,7 +775,8 @@ export async function init(router) {
     // 升级酒馆前必须先关：留着物化文件直接 git pull 会冲突。
     router.get('/patches/mode', (req, res) => {
         try {
-            const result = materialize.status(ROOT, ST_ROOT);
+            const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+            const result = materialize.status(ROOT, ST_ROOT, { viaProxy });
             const summary = { patched: 0, original: 0, modified: 0, unmanaged: 0, missing: 0 };
             for (const file of result.files) summary[file.state] = (summary[file.state] || 0) + 1;
             res.json({
@@ -770,7 +843,7 @@ export async function init(router) {
             if (!dryRun) runtimePatches.setEnabled(id, true);
             return res.json({ ok: true, id, direction: 'apply', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
         }
-        const mat = materializedState();
+        const mat = materializedState(req);
         if (mat.active) {
             if (!dryRun) materialize.setEnabled(ROOT, id, true);
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
@@ -792,7 +865,7 @@ export async function init(router) {
             if (!dryRun) runtimePatches.setEnabled(id, false);
             return res.json({ ok: true, id, direction: 'revert', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
         }
-        const mat = materializedState();
+        const mat = materializedState(req);
         if (mat.active) {
             // 关掉一个补丁 = 还原原版 → 按当前开关全量重放（同一文件上的其它补丁不能丢）
             if (!dryRun) materialize.setEnabled(ROOT, id, false);
@@ -848,7 +921,11 @@ export async function init(router) {
         if (!(isBackendTarget || isTestTarget)) {
             return res.status(400).json({ ok: false, reason: 'bad-target' });
         }
-        const id = String(req.headers['x-tt-gen-id'] || '');
+        const id = String(req.headers['x-tt-gen-id'] || '').trim();
+        // id 会变成捕获文件名：不合法就拒绝，别让 `../..` 这种值走进 fs
+        if (id && !genCapture.isValidId(id)) {
+            return res.status(400).json({ ok: false, reason: 'bad-gen-id', version: VERSION });
+        }
         const type = String(req.headers['x-tt-capture-type'] || 'text');
         console.log('[tt-gen] proxy id=' + (id || '(none)') + ' target=' + target);
         const capture = id ? genCapture.createCapture(id, type === 'chat' ? 'chat' : 'text') : null;
@@ -866,8 +943,14 @@ export async function init(router) {
         const headers = { ...req.headers };
         delete headers.host;
         delete headers['content-length'];
+        // body-parser 已经把请求体解压成对象了，这些头再转发过去，酒馆会照着它们去解明文 JSON → 400
+        delete headers['content-encoding'];
+        delete headers['transfer-encoding'];
+        delete headers.connection;
+        delete headers.expect;
         headers['accept-encoding'] = 'identity';
         const body = req.method === 'GET' || req.method === 'HEAD' ? null : Buffer.from(JSON.stringify(req.body ?? {}));
+        if (body) headers['content-length'] = String(Buffer.byteLength(body));
 
         const forward = (secure) => {
             const url = new URL(`${secure ? 'https' : 'http'}://127.0.0.1:${port}${target}`);
@@ -893,22 +976,33 @@ export async function init(router) {
                     // 客户端断开（切后台/被杀）时也照常收完：只落捕获，不碰聊天文件。
                     // 聊天文件由浏览器在回来时合并后统一保存（单一写入者，见文件头说明）。
                     if (capture) capture.finish('ok');
+                    activeCaptures.delete(id);
                 });
                 upstream.on('error', () => {
                     if (capture) capture.finish('error');
+                    activeCaptures.delete(id);
                     res.end();
                 });
             });
             if (id) genRequests.set(id, upstreamReq);
             upstreamReq.on('close', () => { if (id && genRequests.get(id) === upstreamReq) genRequests.delete(id); });
+            // timeout 只 emit 'timeout'，不监听的话 socket 会一直挂着：上游半开（无 FIN/RST）时
+            // 请求、SSE 响应、捕获对象全部永远不结束，前端看门狗还会以为「一直在生成」。
+            upstreamReq.setTimeout(300000, () => {
+                upstreamReq.timedOut = true;
+                if (capture) { try { capture.finish('error'); } catch { /* ignore */ } }
+                activeCaptures.delete(id);
+                upstreamReq.destroy(new Error('upstream-timeout'));
+            });
             upstreamReq.on('error', (error) => {
-                if (secure) {
-                    // 酒馆没开 ssl 时回退 http
+                // https 连不上时退回 http（酒馆可能没开 ssl）；但超时不能重试——重放会重复生成
+                if (secure && !upstreamReq.timedOut) {
                     forward(false);
                     return;
                 }
                 if (capture) capture.finish('error');
-                if (!res.headersSent) res.status(502).json({ ok: false, reason: String(error?.message || error) });
+                activeCaptures.delete(id);
+                if (!res.headersSent) res.status(504).json({ ok: false, reason: String(error?.message || error) });
                 else res.end();
             });
             if (body) upstreamReq.write(body);

@@ -43,6 +43,13 @@ ok()   { printf '\033[32m OK \033[0m %s\n' "$*"; }
 warn() { printf '\033[33m  ! \033[0m %s\n' "$*"; }
 die()  { printf '\033[31mERR \033[0m %s\n' "$*" >&2; exit 1; }
 
+# 数 status --json 里某个 state 出现了几次。
+# 必须自己吞掉「零命中」的退出码：`set -o pipefail` 下 grep 没匹配会返回 1，
+# 直接写 `x=$(... | grep -o ... | wc -l)` 会让整个脚本在「源码是原版」这种最常见的情况下静默退出。
+count_state() {
+    printf '%s' "${1:-}" | grep -o "\"state\": *\"$2\"" | wc -l | tr -d ' ' || true
+}
+
 usage() {
     sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 0
@@ -132,13 +139,19 @@ run_patches() {
 check_materialized() {
     local tool; tool=$(patch_tool)
     [ -f "$tool" ] || return 0
-    local out count
+    local out patched unmanaged modified dirty
     out=$(node "$tool" --patches status --json --root "$ROOT" --st "$ST" 2>/dev/null || true)
-    count=$(printf '%s' "$out" | grep -o '"state": *"patched"' | wc -l | tr -d ' ')
-    if [ "${count:-0}" -gt 0 ]; then
-        warn "有 ${count} 个酒馆源文件处于「已物化」状态："
+    patched=$(count_state "$out" patched)
+    unmanaged=$(count_state "$out" unmanaged)
+    modified=$(count_state "$out" modified)
+    dirty=$((patched + unmanaged + modified))
+    if [ "$dirty" -gt 0 ]; then
+        warn "有 $dirty 个酒馆源文件不是原版（已物化 $patched · 找不到备份 $unmanaged · 被外部改过 $modified）："
         warn "  ⚠️ 升级酒馆之前必须先关掉总开关（面板「补丁总开关」→ 关闭，或 bash install.sh --patches off）"
         warn "  ⚠️ 升级完成后要在新版上重新适配，适配期间这些优化都用不了（多久看竺笋有没有在偷懒）"
+        if [ "$unmanaged" -gt 0 ]; then
+            warn "  ⚠️ 有 $unmanaged 个文件被改过但找不到备份：--patches off 会拒绝动它们，要先手工 git checkout"
+        fi
     else
         ok "酒馆源码是原版（没有物化残留）"
     fi
@@ -168,7 +181,7 @@ ensure_token() {
     # 重装时如果这里随机生成新的，App 里的常量（/tt-blur-<token>/）就对不上了。
     if [ -f "$NGINX_SITE" ]; then
         local existing
-        existing=$(grep -oE '/tt-blur-[A-Za-z0-9]+/' "$NGINX_SITE" | head -1 | sed -e 's#/tt-blur-##' -e 's#/##')
+        existing=$(grep -oE '/tt-blur-[A-Za-z0-9]+/' "$NGINX_SITE" | head -1 | sed -e 's#/tt-blur-##' -e 's#/##' || true)
         if [ -n "$existing" ]; then
             BLUR_TOKEN="$existing"
             ok "blur 前缀（沿用 nginx 里的）：$BLUR_TOKEN"
@@ -518,14 +531,18 @@ tavern_state() {
 }
 
 tavern_latest_tag() {
-    ( cd "$ST" && timeout 60 git ls-remote --tags origin 2>/dev/null ) \
+    ( cd "$ST" && timeout 60 git ls-remote --tags origin 2>/dev/null || true ) \
         | sed -n 's#.*refs/tags/##p' \
         | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
-        | sort -V | tail -1
+        | sort -V | tail -1 || true
 }
 
 do_upgrade_tavern() {
     need_root
+    if [ "$DRY" = 1 ]; then
+        warn "升级酒馆不支持 --dry-run（会真的 fetch / checkout / npm install / 重启）；已退出，什么都没动"
+        exit 0
+    fi
     detect_st
     log "升级酒馆（$ST）"
     local tool; tool=$(patch_tool)
@@ -536,15 +553,20 @@ do_upgrade_tavern() {
     commit=${state%%|*}; version=${state##*|}
     ok "当前：版本 $version · 分支 $branch${tag:+ · tag $tag} · 提交 $commit"
 
-    # 1) 先还原物化
-    local count=0
+    # 1) 先还原物化。判据不能只数 patched：unmanaged / modified 同样会让 checkout 撞上本地改动，
+    #    而且「找不到备份」恰恰只有 `off` 会报错拦住升级——数成 0 就等于把这一层保护跳过去了。
+    local out patched unmanaged modified dirty
+    out=""
     if [ -f "$tool" ]; then
-        count=$(node "$tool" --patches status --json --root "$ROOT" --st "$ST" 2>/dev/null \
-            | grep -o '"state": *"patched"' | wc -l | tr -d ' ')
+        out=$(node "$tool" --patches status --json --root "$ROOT" --st "$ST" 2>/dev/null || true)
     fi
-    if [ "${count:-0}" -gt 0 ]; then
-        log "有 $count 个文件处于物化状态，先还原成原版"
-        run_patches off || die "还原失败，先别升级（看上面输出）"
+    patched=$(count_state "$out" patched)
+    unmanaged=$(count_state "$out" unmanaged)
+    modified=$(count_state "$out" modified)
+    dirty=$((patched + unmanaged + modified))
+    if [ "$dirty" -gt 0 ]; then
+        log "有 $dirty 个文件不是原版（已物化 $patched · 找不到备份 $unmanaged · 被外部改过 $modified），先还原"
+        run_patches off || die "还原失败，先别升级（看上面输出；找不到备份的文件要手工 git checkout）"
     else
         ok "没有物化残留，源码是原版"
     fi
@@ -605,9 +627,11 @@ do_upgrade_tavern() {
     fi
 
     # 6) 新版本还在审计区间就自动重新物化
+    #    这里必须用 --strict：非 strict 时「所有补丁都被版本闸门挡住」也会返回 ok:true，
+    #    拿 ok 当判据等于恒真，会一直打印「仍在已审计区间」。
     if [ -f "$tool" ]; then
         local dry
-        dry=$(node "$tool" --patches materialized --dry-run --root "$ROOT" --st "$ST" 2>/dev/null || true)
+        dry=$(node "$tool" --patches materialized --dry-run --strict --root "$ROOT" --st "$ST" 2>/dev/null || true)
         if printf '%s' "$dry" | grep -q '"ok": true'; then
             log "新版本仍在已审计区间，自动重新物化"
             run_patches materialized || warn "物化没成功，先保持原版"

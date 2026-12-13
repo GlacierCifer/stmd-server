@@ -1,3 +1,27 @@
+## 0.8.14 — 2026-12-13
+
+### 新增（设置跨会话复用）
+- `GET /settings/hash`：按当前用户算「设置响应会不会变」的内容指纹（settings.json 内容 + 各预设/主题文件内容 + 酒馆处理响应的源码 + 版本号），给浏览器的 Service Worker 做缓存校验。按内容算、不看 mtime——实测酒馆启动时 quick-reply 扩展会原样重写预设文件，按 mtime 算会让缓存永远命中不了。
+- `GET /sw.js`：下发 Service Worker（带 `Service-Worker-Allowed: /`，才能控制整站并拦到第一次 settings/get）。
+- `/status` 增加 `capabilities.settingsCache`。
+
+### 修复（审计发现）
+- **gen-capture 的 id 直接拼文件名**：`?id=../../..` 可读任意 .json、可覆盖、可被永久删。现在 id 只放行 `[A-Za-z0-9_-]{1,64}`，且读写删都做「路径必须在 generations/ 内」的二次校验。
+- **/gen-proxy 的 timeout 是摆设**：`http.request` 的 timeout 只 emit 事件，不监听就永不销毁；上游半开时请求/SSE/捕获对象永久挂着。现在超时会销毁并结束捕获；`activeCaptures` 在结束/出错/超时后都会清掉（以前只在点停止时清，长会话里内存只涨不降）。
+- **/gen-proxy 转发已解压 body 却保留 `content-encoding`**：带 gzip 的请求会被酒馆当 gzip 再解一次 → 400；现在清掉逐跳头并显式给 content-length。
+- **自更新 dryRun 仍然执行 git pull**：点「预览」会真的改工作区。现在 dryRun 在 pull 之前就返回。
+- **酒馆升级失败后 busy 永不复位**（面板永远显示「上一次升级还在跑」）+ 每次升级泄漏一个 fd：现在监听子进程 exit 复位并写结果，父进程关闭自己那份 fd。
+- **install.sh 在 `set -o pipefail` 下会被「grep 零命中」打死**：源码是原版时 `--check` 和 `--upgrade-tavern` 直接静默退出（这是升级最常见的状态）。统一走 `count_state` 兜底。
+- **install.sh 只数 `patched` 判断是否还原**：`unmanaged`/`modified` 会被当成「原版」直接去 fetch/checkout。现在三种状态都算「不是原版」并先跑 `off`（unmanaged 时 `off` 会拒绝，正好拦住升级）。
+- **升级第 6 步拿 `ok:true` 当版本闸门判据**：非 strict 时闸门跳过也返回 ok:true，判据恒真。现在用 `--patches materialized --dry-run --strict`（CLI 新增 `--strict` / `--via-proxy`）。
+- **safeFs 的 dryRun 是进程级开关**：一次预览会把它永久打开，之后的真实写入（清备份、遥测、捕获）全部静默空跑。现在 materialize/revertAll 用完复位。
+- **journal 写失败还继续写目标文件**：会造出工具自己还原不了的 unmanaged 文件。现在 journal 记不下来就不写该文件。
+- **旧「文件补丁模式」留下的改动被当成原版**（无标记、无 journal）：status 报 original、物化会把它备份成「原版」，还原后仍带着标记。现在用「文件里是否已出现某补丁的 after 文本」识别，报 modified 并拒绝物化。
+- **status 的口径与 materialize 不一致**（没过滤版本闸门 / requiresProxy）：升到新版会把干净文件报成被外部改过。
+- **扩展清理把删除失败吞掉还报成功**；**备份消息数整文件读进内存再 split**（几十 MB × 20 份，同步阻塞事件循环，同一进程的生成 SSE 会跟着停）——都改成如实报错 / 分块数换行。
+- **/runtime-patches 在引擎缺失时 500**（降级路径没实现）：`runtimePatches?.stVersion?.()`。
+- **维护 API 的 `scope` 未校验**：`../User Avatars/x.png` 能越出角色卡目录去改别的 PNG；现在只允许纯文件名。
+- 新增自测 `tools/test-settings-fingerprint.mjs`（13 项）；`test-materialize.mjs` 增加 2 项（dry-run 复位、旧补丁文件识别）→ 17 项。
 # 更新日志
 
 ## 0.8.13 — 2026-12-13

@@ -235,11 +235,24 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
             report('nodeModules', true, `会删除 ${dirs.length} 个依赖/缓存目录（如 ${path.relative(target.path, dirs[0])}）`);
         } else {
             let freed = 0;
+            let removed = 0;
+            const failed = [];
             for (const dir of dirs) {
                 const size = breakdown(dir).total;
-                try { fs.rmSync(dir, { recursive: true, force: true }); freed += size; } catch { /* ignore */ }
+                try {
+                    fs.rmSync(dir, { recursive: true, force: true });
+                    freed += size;
+                    removed += 1;
+                } catch (error) {
+                    // 以前这里 catch 掉还照样报成功：用户以为清完了，实际一个没删
+                    failed.push({ path: path.relative(target.path, dir), reason: String(error?.message || error) });
+                }
             }
-            report('nodeModules', true, `删除了 ${dirs.length} 个目录`, freed);
+            report('nodeModules', failed.length === 0,
+                failed.length
+                    ? `删除 ${dirs.length} 个目录：成功 ${removed}、失败 ${failed.length}（权限不足或被占用）`
+                    : `删除了 ${dirs.length} 个目录`,
+                freed);
         }
     }
 
@@ -267,12 +280,20 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
             report('junk', true, `会删除 ${files.length} 个文件（如 ${path.relative(target.path, files[0])}）`);
         } else {
             let freed = 0;
+            let removed = 0;
+            let failed = 0;
             for (const file of files) {
                 let size = 0;
                 try { size = fs.statSync(file).size; } catch { /* ignore */ }
-                try { safeFs.removeFileSync(file, { label: 'junk' }); freed += size; } catch { /* ignore */ }
+                try {
+                    safeFs.removeFileSync(file, { label: 'junk' });
+                    freed += size;
+                    removed += 1;
+                } catch { failed += 1; }
             }
-            report('junk', true, `删除了 ${files.length} 个文件`, freed);
+            report('junk', failed === 0,
+                failed ? `删除 ${files.length} 个文件：成功 ${removed}、失败 ${failed}` : `删除了 ${files.length} 个文件`,
+                freed);
         }
     }
 

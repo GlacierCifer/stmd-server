@@ -107,6 +107,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {'error': 'keep must be chara or ccv3'})
             return
         scope = payload.get('scope', 'all')
+        # scope 会被拼成 `--name <值>` 再 join 到角色卡目录：只允许纯文件名，
+        # 否则 `../User Avatars/x.png` 这类值能越出 characters/ 去改别的 PNG
+        if scope != 'all':
+            scope = str(scope)
+            if not scope or scope != os.path.basename(scope) or scope.startswith('.'):
+                self._send(400, {'error': 'scope 只能是 all 或单个角色卡文件名'})
+                return
         script = dedupe_script()
         if not script:
             self._send(500, {'error': '找不到 dedupe-cards.py（tools/ 或 /opt/tavern-tools 里都没有）'})

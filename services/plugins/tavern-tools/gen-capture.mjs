@@ -23,6 +23,24 @@ let DIR = process.env.TT_GEN_DIR || '/opt/tavern-tools/generations';
 let TTL_MS = Number(process.env.TT_GEN_TTL_MS || 24 * 60 * 60 * 1000);
 const MAX_ENTRIES = 50;
 
+/**
+ * 捕获 id 的白名单：它直接拼进文件名（`${id}.json`），而 id 来自请求头 / query。
+ * 不校验的话 `../../../../root/.../secrets` 能读、能写、还能被永久删——这是真实可利用的路径穿越。
+ * 前端用的是 crypto.randomUUID()（含 `-`），所以只放行字母数字、下划线和短横线。
+ */
+const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function isValidId(id) {
+    return ID_RE.test(String(id || ''));
+}
+
+/** id → 捕获文件路径；不合法或越界一律返回 ''（调用方按「没有文件」处理）。 */
+function fileOf(id) {
+    if (!isValidId(id)) return '';
+    const full = path.join(DIR, `${id}.json`);
+    return full.startsWith(DIR + path.sep) ? full : '';
+}
+
 /** @type {Map<string, {id:string,type:string,text:string,bytes:number,status:string,startedAt:number,finishedAt:number}>} */
 const captures = new Map();
 
@@ -100,6 +118,7 @@ export function configure(dir) {
  * @param {'chat'|'text'} type SSE 解析类型
  */
 export function createCapture(id, type = 'text') {
+    if (!isValidId(id)) return null;
     const entry = {
         id,
         type,
@@ -170,9 +189,11 @@ export function createCapture(id, type = 'text') {
             entry.finishedAt = Date.now();
             prune();
             try {
+                const file = fileOf(id);
+                if (!file) return;
                 ensureDir();
                 // 每条约 1–20 KB、写完就不再改：原子写 + 回读校验，不备份
-                safeFs.writeFileSync(path.join(DIR, `${id}.json`), JSON.stringify({
+                safeFs.writeFileSync(file, JSON.stringify({
                     id: entry.id,
                     type: entry.type,
                     status: entry.status,
@@ -192,8 +213,8 @@ export function get(id) {
     const entry = captures.get(id);
     if (!entry) {
         try {
-            const file = path.join(DIR, `${id}.json`);
-            if (fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
+            const file = fileOf(id);
+            if (file && fs.existsSync(file)) return JSON.parse(fs.readFileSync(file, 'utf8'));
         } catch { /* ignore */ }
         return null;
     }
@@ -209,13 +230,16 @@ export function list(limit = 20) {
 
 /** 登记某个聊天的本次生成；旧的那条（含落盘文件）直接丢弃，只保留最新。 */
 export function setChat(id, chat) {
-    if (!id || !chat) return;
+    if (!id || !chat || !isValidId(id)) return;
     loadIndex();
     const previous = latestByChat.get(chat);
     latestByChat.set(chat, { id, at: Date.now() });
     if (previous?.id && previous.id !== id) {
         captures.delete(previous.id);
-        try { safeFs.removeFileSync(path.join(DIR, `${previous.id}.json`), { permanent: true, label: 'capture-replaced' }); } catch { /* ignore */ }
+        const previousFile = fileOf(previous.id);
+        if (previousFile) {
+            try { safeFs.removeFileSync(previousFile, { permanent: true, label: 'capture-replaced' }); } catch { /* ignore */ }
+        }
     }
     saveIndex();
 }

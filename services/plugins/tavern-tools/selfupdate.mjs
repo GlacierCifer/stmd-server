@@ -149,14 +149,22 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
         }
 
         const before = readJson(path.join(ROOT, '.update.json'))?.version || repoVersion(ROOT) || null;
+        // 预览必须在 git pull **之前**返回：pull 会真的改工作区（「点预览把安装目录改了」）。
+        // 想知道落后几个提交，面板会先调 /update/check（只 fetch，不动工作区）。
+        if (dryRun) {
+            return {
+                ok: true,
+                dryRun,
+                steps: [
+                    { action: 'pull', detail: `会 git pull --ff-only（${repo.dir}）` },
+                    { action: 'install', detail: '会跑 install.sh --update --no-nginx --no-config' },
+                ],
+            };
+        }
         const pull = await run('git', ['pull', '--ff-only', '--quiet'], repo.dir, TIMEOUT_MS);
         steps.push({ action: 'pull', ok: pull.code === 0, detail: pull.code === 0 ? 'git pull 完成' : pull.out.slice(-800) });
         if (pull.code !== 0) {
             return { ok: false, reason: 'pull-failed', steps, hint: '仓库有本地改动或分叉，需要手动处理' };
-        }
-
-        if (dryRun) {
-            return { ok: true, dryRun, steps: [...steps, { action: 'install', detail: '会跑 install.sh --update --no-nginx --no-config' }] };
         }
 
         // 只更新程序与服务：不动 nginx、不动酒馆配置
