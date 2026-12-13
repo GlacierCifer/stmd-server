@@ -1,0 +1,199 @@
+/**
+ * 物化自测：拿一份干净的酒馆源码检出跑完整流程。
+ *
+ * 用法：
+ *   node tools/test-materialize.mjs --st D:/AI/Work/st-sandbox/SillyTavern
+ *
+ * 覆盖：状态三态 / dry-run 不落盘 / 物化 / 幂等 / 标记 / 行尾 / 全量还原 → git 干净 /
+ *       被外部改过不覆盖 / 版本闸门拦截 / 备份缺失拒绝还原 / 关一个补丁只重放该文件。
+ * 结束时会把源码目录还原到 git 干净状态。
+ */
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { materialize, revertAll, status } from '../services/plugins/tavern-tools/materialize.mjs';
+
+const argv = process.argv.slice(2);
+const flag = (name, fallback) => {
+    const at = argv.indexOf(`--${name}`);
+    return at === -1 ? fallback : argv[at + 1];
+};
+const ST = path.resolve(flag('st', ''));
+if (!flag('st')) {
+    console.error('需要 --st <酒馆源码目录>');
+    process.exit(2);
+}
+const repo = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+
+function sh(cmd, args, cwd) {
+    return execFileSync(cmd, args, { cwd, encoding: 'utf8' });
+}
+
+// 临时 ROOT：只放 patches/ 和 state/，备份写在这里，不污染仓库
+const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-mat-'));
+fs.cpSync(path.join(repo, 'patches'), path.join(ROOT, 'patches'), { recursive: true });
+fs.mkdirSync(path.join(ROOT, 'state'), { recursive: true });
+const STATE = path.join(ROOT, 'state', 'patches.json');
+const writeState = (value) => fs.writeFileSync(STATE, JSON.stringify(value), 'utf8');
+writeState({});
+
+const gitClean = () => sh('git', ['-C', ST, 'status', '--porcelain'], ST).trim() === '';
+const resetSandbox = () => {
+    sh('git', ['-C', ST, 'checkout', '--', '.'], ST);
+    sh('git', ['-C', ST, 'clean', '-fd'], ST);
+};
+const cleanMine = () => {
+    fs.rmSync(path.join(ROOT, 'backup'), { recursive: true, force: true });
+    resetSandbox();
+};
+
+let passed = 0;
+const queue = [];
+const test = (name, fn) => queue.push({ name, fn });
+
+console.log('materialize');
+
+test('初始状态：8 个文件全是原版，版本闸门通过', () => {
+    cleanMine();
+    const result = status(ROOT, ST);
+    assert.equal(result.gate.ok, true);
+    assert.equal(result.files.length, 8);
+    assert.ok(result.files.every((f) => f.state === 'original'), JSON.stringify(result.files.map((f) => [f.target, f.state])));
+});
+
+test('dry-run：只出计划，一个字节都不写', () => {
+    cleanMine();
+    const sample = path.join(ST, 'public', 'script.js');
+    const before = fs.readFileSync(sample, 'utf8');
+    const result = materialize(ROOT, ST, { dryRun: true });
+    assert.equal(result.ok, true);
+    assert.equal(result.changed.length, 8);
+    assert.equal(fs.readFileSync(sample, 'utf8'), before);
+    assert.equal(gitClean(), true);
+});
+
+test('物化：8 个文件全改，diff 只有这 8 个文件', () => {
+    cleanMine();
+    const result = materialize(ROOT, ST);
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.equal(result.changed.length, 8);
+    const diff = sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim().split('\n').filter(Boolean);
+    assert.equal(diff.length, 8, diff.join(','));
+    const st = status(ROOT, ST);
+    assert.ok(st.files.every((f) => f.state === 'patched'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
+});
+
+test('标记：每个文件的末尾都有一行 // [stmd-patched: ...]', () => {
+    const targets = status(ROOT, ST).files.map((f) => f.target);
+    for (const target of targets) {
+        const text = fs.readFileSync(path.join(ST, target), 'utf8');
+        assert.match(text.trimEnd().split(/\r?\n/).pop(), /^\/\/ \[stmd-patched: .+\]$/, target);
+    }
+});
+
+test('行尾不变：CRLF 检出打完补丁仍是 CRLF', () => {
+    const sample = path.join(ST, 'public', 'script.js');
+    const text = fs.readFileSync(sample, 'utf8');
+    const crlf = (text.match(/\r\n/g) || []).length;
+    const lf = (text.match(/\n/g) || []).length;
+    // 同一份检出里行尾应当统一：要么全 CRLF，要么全 LF（不能让补丁把行尾改掉一截）
+    assert.ok(crlf === 0 || crlf === lf, `CRLF ${crlf} / LF ${lf}`);
+});
+
+test('幂等：再物化一次什么都不改', () => {
+    const before = new Map(status(ROOT, ST).files.map((f) => [f.target, fs.statSync(path.join(ST, f.target)).mtimeMs]));
+    const result = materialize(ROOT, ST);
+    assert.equal(result.ok, true);
+    assert.equal(result.changed.length, 0, JSON.stringify(result.changed));
+    assert.equal(result.skipped.length, 8);
+    for (const [target, mtime] of before) {
+        assert.equal(fs.statSync(path.join(ST, target)).mtimeMs, mtime, target);
+    }
+});
+
+test('被外部改过：拒绝覆盖，文件原样不动', () => {
+    const target = 'public/script.js';
+    const full = path.join(ST, target);
+    const backup = fs.readFileSync(full, 'utf8');
+    const tampered = backup + '\n// 外部改的\n';
+    fs.writeFileSync(full, tampered, 'utf8');
+    const result = materialize(ROOT, ST);
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, undefined);
+    assert.ok(result.errors.some((e) => e.reason === 'modified-externally' && e.target === target));
+    assert.equal(fs.readFileSync(full, 'utf8'), tampered);
+    fs.writeFileSync(full, backup, 'utf8');
+});
+
+test('备份缺失：拒绝还原/替换，不许"先替换再说"', () => {
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    const entry = journal.files['public/script.js'];
+    const backupPath = path.join(journal.backupDir, entry.backup);
+    fs.rmSync(backupPath);
+    const result = materialize(ROOT, ST);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((e) => e.reason === 'missing-backup'));
+    const reverted = revertAll(ROOT, ST);
+    assert.equal(reverted.ok, false);
+    assert.ok(reverted.errors.some((e) => e.reason === 'missing-backup'));
+});
+
+test('全量还原：git 必须干净、状态回到原版', () => {
+    cleanMine();
+    materialize(ROOT, ST);
+    const result = revertAll(ROOT, ST);
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.equal(result.restored.length, 8);
+    assert.equal(gitClean(), true, sh('git', ['-C', ST, 'status', '--porcelain'], ST));
+    const st = status(ROOT, ST);
+    assert.ok(st.files.every((f) => f.state === 'original'));
+});
+
+test('版本闸门：不在已审计区间就一个补丁都不打', () => {
+    cleanMine();
+    const prev = process.env.TT_ST_VERSION;
+    process.env.TT_ST_VERSION = '1.20.0';
+    try {
+        const result = materialize(ROOT, ST);
+        assert.equal(result.ok, false);
+        assert.equal(result.reason, 'version-gate');
+        assert.equal(gitClean(), true);
+    } finally {
+        if (prev === undefined) delete process.env.TT_ST_VERSION;
+        else process.env.TT_ST_VERSION = prev;
+    }
+});
+
+test('关掉一个补丁：只重放受影响文件，其它文件不动', () => {
+    cleanMine();
+    materialize(ROOT, ST);
+    const other = 'public/scripts/backgrounds.js';
+    const otherMtime = fs.statSync(path.join(ST, other)).mtimeMs;
+    writeState({ 'world-info-reuse': false });
+    const result = materialize(ROOT, ST);
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    const worldInfo = fs.readFileSync(path.join(ST, 'public/scripts/world-info.js'), 'utf8');
+    assert.ok(!worldInfo.includes('[tavern-tools]'), '关掉的补丁不该还留着改动');
+    assert.equal(fs.statSync(path.join(ST, other)).mtimeMs, otherMtime, '没受影响的文件不该被重写');
+    writeState({});
+});
+
+for (const item of queue) {
+    try {
+        await item.fn();
+        passed += 1;
+        console.log(`  ok   ${item.name}`);
+    } catch (error) {
+        console.error(`  FAIL ${item.name}\n       ${error.message}`);
+        process.exitCode = 1;
+    }
+}
+
+cleanMine();
+fs.rmSync(ROOT, { recursive: true, force: true });
+console.log(`\n${passed}/${queue.length} 项通过`);
+

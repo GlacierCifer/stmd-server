@@ -1,5 +1,19 @@
 # 更新日志
 
+## 0.8.4 — 2026-12-13
+
+### 新增（源码物化核心）
+- `services/plugins/tavern-tools/materialize.mjs`：把补丁从「运行时内存」改成「直接改磁盘源码」。
+  - `materialize()` 两阶段：先算完整计划（版本闸门 / 锚点 / 是否被外部改过），全部通过才写盘；
+    备份原版 → 按当前开关重放 → 原子写。同一文件多补丁全量重放，不做逐文件回滚。
+  - `revertAll()`：备份**复制**回原位并校验 sha1；被外部改过的文件拒绝覆盖。
+  - `status()`：每文件三态（原版 / 已物化 / 被外部改过）+ 版本闸门 + 用了哪些补丁。
+  - 复用引擎的 `applyPatch`/`inRange`；新增严格模式：锚点缺失就整次拒绝，不静默跳过。
+  - 文件末尾加一行 `// [stmd-patched: ids]` 标记（不带时间戳，保证幂等）。
+  - 行尾按原文件写回：CRLF 检出不会因为打补丁变成整篇 LF。
+  - CLI：`--patches status|materialized|off`，支持 `--dry-run` / `--only` / `--json`。
+- 自测 `tools/test-materialize.mjs`：在干净 1.19.1 检出上 11 项全过。
+  （实测：8 个文件 294 增 63 删；幂等；还原后 git 干净；外部改动与备份缺失都拒绝。）
 ## 0.8.3 — 2026-12-13
 
 ### 重构（所有落盘收进 safeFs 一层）
@@ -257,5 +271,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
+
 
 

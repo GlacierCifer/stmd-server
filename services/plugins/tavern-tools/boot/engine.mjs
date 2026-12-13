@@ -41,7 +41,7 @@ function versionAtLeast(a, b) {
 }
 
 /** 版本是否落在某个区间串里："1.16.0-1.19.1" 或单版本 "1.18.0"。 */
-function inRange(version, range) {
+export function inRange(version, range) {
     const text = String(range || '').trim();
     if (!text) return false;
     const [from, to] = text.split('-').map((s) => s.trim());
