@@ -549,10 +549,14 @@ export async function init(router) {
     router.get('/patches', (req, res) => {
         const group = typeof req.query?.group === 'string' ? req.query.group : undefined;
         const runtime = runtimeMode();
-        const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => runtime
-            ? { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true }
-            : patch);
         const mat = materializedState();
+        const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => {
+            if (runtime) return { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true };
+            // 物化模式下「当前状态」只有一个真相：开关文件。逐 hunk 猜状态会误报
+            // （比如说 defer-heavy-init 改写过的块，会让 parallel-startup-init 被算成「冲突」）。
+            if (mat.active) return { ...patch, status: materialize.isEnabled(ROOT, patch.id) ? 'applied' : 'pending' };
+            return patch;
+        });
         res.json({
             ok: true,
             version: VERSION,
@@ -890,6 +894,7 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
 

@@ -491,6 +491,15 @@ function findUnmanaged(ROOT, ST_ROOT, journal) {
     return unmanaged;
 }
 
+/** 读补丁开关状态（缺省视为开，与运行时引擎一致）。 */
+export function readState(ROOT) {
+    return readJson(path.join(ROOT, 'state', 'patches.json'), {}) || {};
+}
+
+export function isEnabled(ROOT, id) {
+    return readState(ROOT)[id] !== false;
+}
+
 /** 开/关某个补丁（只改 <ROOT>/state/patches.json，不动磁盘上的酒馆源码）。 */
 export function setEnabled(ROOT, id, on) {
     if (!id) return { ok: false, reason: 'no-id' };
@@ -603,6 +612,8 @@ function cli() {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
     cli();
 }
+
+
 
 
 

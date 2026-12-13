@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.8.7 — 2026-12-13
+
+### 修复（物化模式下补丁列表误报「冲突」）
+- 物化模式的「当前状态」只有一个真相：开关文件 `<root>/state/patches.json`。
+  之前沿用「逐 hunk 猜」的算法，defer-heavy-init 改写过的块会让 parallel-startup-init 被算成
+  「冲突（酒馆版本变了）」，看着像坏了其实好好的。
+- 新增 `materialize.readState/isEnabled`；`/patches` 在物化模式下按开关给 applied/pending。
 ## 0.8.6 — 2026-12-13
 
 ### 修复（物化模式下逐个补丁的开关会绕开 journal）
@@ -277,6 +284,7 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
+
 
 
 
