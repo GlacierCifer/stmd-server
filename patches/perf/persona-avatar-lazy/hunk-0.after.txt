@@ -1,0 +1,5 @@
+    const avatarUrl = getThumbnailUrl('persona', avatarId, isFirefox());
+    // [tavern-tools] 人设列表头像懒加载：这个列表默认不可见（在设置面板里），
+    // 但 img 一设 src 浏览器就开始下载 —— 16 张 512px PNG 共约 9 MB，首屏一个像素都看不到。
+    // loading=lazy 之后只有真的打开人设列表才下；再配合扩展的 256px 缩图，单张约 25 KB。
+    template.find('img').attr('src', avatarUrl).attr('loading', 'lazy').attr('decoding', 'async');

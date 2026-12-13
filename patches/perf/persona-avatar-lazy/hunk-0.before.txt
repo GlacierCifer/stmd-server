@@ -1,0 +1,2 @@
+    const avatarUrl = getThumbnailUrl('persona', avatarId, isFirefox());
+    template.find('img').attr('src', avatarUrl);

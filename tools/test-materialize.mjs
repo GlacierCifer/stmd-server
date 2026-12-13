@@ -60,7 +60,7 @@ test('初始状态：8 个文件全是原版，版本闸门通过', () => {
     cleanMine();
     const result = status(ROOT, ST);
     assert.equal(result.gate.ok, true);
-    assert.equal(result.files.length, 8);
+    assert.equal(result.files.length, 9);
     assert.ok(result.files.every((f) => f.state === 'original'), JSON.stringify(result.files.map((f) => [f.target, f.state])));
 });
 
@@ -70,7 +70,7 @@ test('dry-run：只出计划，一个字节都不写', () => {
     const before = fs.readFileSync(sample, 'utf8');
     const result = materialize(ROOT, ST, { dryRun: true });
     assert.equal(result.ok, true);
-    assert.equal(result.changed.length, 8);
+    assert.equal(result.changed.length, 9);
     assert.equal(fs.readFileSync(sample, 'utf8'), before);
     assert.equal(gitClean(), true);
 });
@@ -79,9 +79,9 @@ test('物化：8 个文件全改，diff 只有这 8 个文件', () => {
     cleanMine();
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.changed.length, 8);
+    assert.equal(result.changed.length, 9);
     const diff = sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim().split('\n').filter(Boolean);
-    assert.equal(diff.length, 8, diff.join(','));
+    assert.equal(diff.length, 9, diff.join(','));
     const st = status(ROOT, ST);
     assert.ok(st.files.every((f) => f.state === 'patched'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
 });
@@ -108,7 +108,7 @@ test('幂等：再物化一次什么都不改', () => {
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true);
     assert.equal(result.changed.length, 0, JSON.stringify(result.changed));
-    assert.equal(result.skipped.length, 8);
+    assert.equal(result.skipped.length, 9);
     for (const [target, mtime] of before) {
         assert.equal(fs.statSync(path.join(ST, target)).mtimeMs, mtime, target);
     }
@@ -147,7 +147,7 @@ test('全量还原：git 必须干净、状态回到原版', () => {
     materialize(ROOT, ST);
     const result = revertAll(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.restored.length, 8);
+    assert.equal(result.restored.length, 9);
     assert.equal(gitClean(), true, sh('git', ['-C', ST, 'status', '--porcelain'], ST));
     const st = status(ROOT, ST);
     assert.ok(st.files.every((f) => f.state === 'original'));
