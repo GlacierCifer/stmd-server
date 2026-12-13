@@ -8,7 +8,8 @@
 #   bash install.sh --uninstall     # 摘掉 systemd/nginx/插件（数据保留）
 #   bash install.sh --update        # git pull 后重跑安装
 #   bash install.sh --patches status|materialized|off   # 源码物化：看状态 / 写入 / 还原
-#   bash install.sh --upgrade-tavern  # 升级酒馆：先还原物化 → 要求输入 true → git pull → 重启
+#   bash install.sh --upgrade-tavern [--tag 1.19.2 | --branch release|staging] [--no-restart]
+#       升级酒馆：先还原物化 → 要求输入 true → 检出目标版本 → 必要时重装依赖 → 重新物化 → 重启
 #
 # 常用覆盖：--st /path/to/SillyTavern   --user default-user   --blur-token <随机串>
 #
@@ -31,6 +32,8 @@ NO_CONFIG=0
 PURGE=0
 PATCHES_MODE=""
 ASSUME_YES=0
+TAVERN_TARGET=""
+NO_RESTART=0
 
 MARK_BEGIN="# >>> stmd-server >>>"
 MARK_END="# <<< stmd-server <<<"
@@ -60,6 +63,9 @@ while [ $# -gt 0 ]; do
         --root)       ROOT="${2:?--root 需要路径}"; shift ;;
         --patches)    PATCHES_MODE="${2:?--patches 需要 status/materialized/off}"; MODE=patches; shift ;;
         --upgrade-tavern) MODE=upgrade-tavern ;;
+        --tag)        TAVERN_TARGET="tag:$2"; shift ;;
+        --branch)     TAVERN_TARGET="branch:$2"; shift ;;
+        --no-restart) NO_RESTART=1 ;;
         --yes|-y)     ASSUME_YES=1 ;;
         -h|--help)    usage ;;
         *)            die "未知参数：$1（用 --help 看用法）" ;;
@@ -495,16 +501,42 @@ PY
 }
 
 # ── 升级酒馆（--upgrade-tavern）──────────────────────────────
-# 为什么要包一层：物化模式改的是酒馆源码，带着这些改动直接 git pull 会冲突（或在「上游没动这几个文件」
-# 时静默继续跑未审计的补丁）。所以顺序固定：还原原版 → 要人输入 true → git pull → 依赖 → 必要时重新物化 → 重启。
-# 还原之后即使你临时决定不升级，源码也是干净的原版，不会有半截状态。
+# 为什么需要一整段：这台机器上的酒馆不是「在某条分支上」的克隆，而是
+#   detached HEAD @ 某个 tag + 只抓那一个 tag 的 fetch refspec（安装脚本当初就是按 tag 下载的），
+# 所以 `git pull` 根本没有上游可用。升级必须显式：先还原物化 → 要人确认 → 按目标抓取/检出 → 重新物化。
+#
+# 目标（默认「最新正式 tag」）：
+#   --tag 1.19.2      指定版本 tag（检出后仍是 detached HEAD，和现在形态一致）
+#   --branch release  跟随官方分支（release 稳定线 / staging 开发线），会挂到本地同名分支
+tavern_state() {
+    local branch tag commit
+    branch=$( cd "$ST" && git rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?' )
+    tag=$( cd "$ST" && git describe --tags --exact-match 2>/dev/null || echo '' )
+    commit=$( cd "$ST" && git rev-parse --short HEAD 2>/dev/null || echo '?' )
+    local version; version=$( node -e 'try{process.stdout.write(require(process.argv[1]).version)}catch{}' "$ST/package.json" 2>/dev/null || echo '?' )
+    printf '%s|%s|%s|%s' "$branch" "$tag" "$commit" "$version"
+}
+
+tavern_latest_tag() {
+    ( cd "$ST" && timeout 60 git ls-remote --tags origin 2>/dev/null ) \
+        | sed -n 's#.*refs/tags/##p' \
+        | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' \
+        | sort -V | tail -1
+}
+
 do_upgrade_tavern() {
     need_root
     detect_st
     log "升级酒馆（$ST）"
     local tool; tool=$(patch_tool)
+    local state branch tag commit version
+    state=$(tavern_state)
+    branch=${state%%|*}; state=${state#*|}
+    tag=${state%%|*}; state=${state#*|}
+    commit=${state%%|*}; version=${state##*|}
+    ok "当前：版本 $version · 分支 $branch${tag:+ · tag $tag} · 提交 $commit"
 
-    # 1) 先还原物化（没装过 materialize 的话跳过）
+    # 1) 先还原物化
     local count=0
     if [ -f "$tool" ]; then
         count=$(node "$tool" --patches status --json --root "$ROOT" --st "$ST" 2>/dev/null \
@@ -517,10 +549,26 @@ do_upgrade_tavern() {
         ok "没有物化残留，源码是原版"
     fi
 
-    # 2) 手动确认：非交互场景必须显式 --yes
+    # 2) 确定目标
+    local target_kind target_ref
+    if [ -n "$TAVERN_TARGET" ]; then
+        target_kind=${TAVERN_TARGET%%:*}
+        target_ref=${TAVERN_TARGET#*:}
+    else
+        target_kind=tag
+        target_ref=$(tavern_latest_tag)
+        [ -n "$target_ref" ] || die "查不到官方最新 tag（网络不通？），可以显式指定 --tag 或 --branch"
+    fi
+    case "$target_kind" in
+        tag)    log "目标：tag $target_ref（detached HEAD，和当前形态一致）" ;;
+        branch) log "目标：分支 $target_ref（会挂到本地同名分支）" ;;
+        *)      die "未知目标：$target_kind（用 --tag / --branch）" ;;
+    esac
+
+    # 3) 确认
     if [ "$ASSUME_YES" != 1 ]; then
         printf '\n'
-        warn "接下来会：git pull → 必要时 npm install → 重启酒馆。"
+        warn "接下来会：检出 $target_kind $target_ref → 必要时 npm install → 重新物化 → 重启酒馆。"
         warn "升级后这些优化保持关闭，等适配完再在面板上打开总开关。"
         printf '确认继续请输入 true（其他任意内容取消）：'
         local answer=""
@@ -531,14 +579,24 @@ do_upgrade_tavern() {
         fi
     fi
 
-    # 3) 拉代码
-    log "拉取酒馆最新代码"
-    ( cd "$ST" && git pull --ff-only ) || die "git pull 失败（不是 fast-forward？）；源码仍是原版，可以手工处理后重跑"
-    local st_version
-    st_version=$(node -e 'try{process.stdout.write(require("./package.json").version)}catch{}' 2>/dev/null || true)
-    [ -n "$st_version" ] && ok "酒馆版本：$st_version"
+    # 4) 抓取 + 检出（浅克隆：只抓需要的那一个 ref）
+    log "抓取 $target_kind $target_ref"
+    if [ "$target_kind" = tag ]; then
+        ( cd "$ST" && git fetch --depth 1 origin "+refs/tags/$target_ref:refs/tags/$target_ref" ) \
+            || die "抓取 tag 失败（网络？）；源码仍是原版，可以重跑"
+        ( cd "$ST" && git checkout --detach "refs/tags/$target_ref" ) \
+            || die "检出版本失败：多半是本地有改动会和目标版本冲突——先 git stash 或备份改动再试；源码仍是原版"
+    else
+        ( cd "$ST" && git fetch --depth 1 origin "+refs/heads/$target_ref:refs/remotes/origin/$target_ref" ) \
+            || die "抓取分支失败（网络？）；源码仍是原版，可以重跑"
+        ( cd "$ST" && git checkout -B "$target_ref" "refs/remotes/origin/$target_ref" ) \
+            || die "检出分支失败：多半是本地有改动会和目标版本冲突——先 git stash 或备份改动再试；源码仍是原版"
+    fi
+    local new_version
+    new_version=$( node -e 'try{process.stdout.write(require(process.argv[1]).version)}catch{}' "$ST/package.json" 2>/dev/null || true )
+    ok "酒馆版本：$new_version"
 
-    # 4) 依赖有变动才装（package.json / lock 变了）
+    # 5) 依赖变了才装
     local dep_changed
     dep_changed=$( cd "$ST" && git diff --name-only 'HEAD@{1}' HEAD -- package.json package-lock.json 2>/dev/null || true )
     if [ -n "$dep_changed" ]; then
@@ -546,7 +604,7 @@ do_upgrade_tavern() {
         ( cd "$ST" && npm install --omit=dev ) || warn "npm install 失败，先别启动，检查网络后手工重跑"
     fi
 
-    # 5) 新版本还在审计区间就自动重新物化；不在就保持原版等适配
+    # 6) 新版本还在审计区间就自动重新物化
     if [ -f "$tool" ]; then
         local dry
         dry=$(node "$tool" --patches materialized --dry-run --root "$ROOT" --st "$ST" 2>/dev/null || true)
@@ -558,9 +616,11 @@ do_upgrade_tavern() {
         fi
     fi
 
-    # 6) 重启
-    log "重启酒馆"
-    if [ -f /etc/supervisor/supervisord.conf ]; then
+    # 7) 重启
+    if [ "$NO_RESTART" = 1 ]; then
+        warn "按 --no-restart 跳过重启"
+    elif [ -f /etc/supervisor/supervisord.conf ]; then
+        log "重启酒馆"
         supervisorctl -c /etc/supervisor/supervisord.conf restart st:st_00 || warn "自动重启失败，请手工重启酒馆"
     else
         warn "没找到 supervisor，请手工重启酒馆"
@@ -592,6 +652,7 @@ case "$MODE" in
     patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
     upgrade-tavern) do_upgrade_tavern ;;
 esac
+
 
 
 

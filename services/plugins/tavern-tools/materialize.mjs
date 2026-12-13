@@ -609,9 +609,22 @@ function cli() {
     console.log(JSON.stringify({ ok: false, reason: 'unknown-mode', mode }, null, 2));
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+// 入口判断要比 realpath：从软链路径调用时（比如排练用的 ROOT 是指向安装目录的软链），
+// import.meta.url 是真实路径，而 argv[1] 是软链路径，直接比会「静默什么都不做」。
+const isMain = (() => {
+    try {
+        if (!process.argv[1]) return false;
+        const real = fs.realpathSync(fileURLToPath(import.meta.url));
+        const invoked = fs.realpathSync(path.resolve(process.argv[1]));
+        return real === invoked;
+    } catch {
+        return process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+    }
+})();
+if (isMain) {
     cli();
 }
+
 
 
 
