@@ -19,8 +19,11 @@
 
 ## 安装
 
+**酒馆版本不限、装在哪都行**：安装器认「当前目录」是不是酒馆根（有 `server.js` 和 `data/`），不看文件夹名。
+
+### Linux 服务器（有 systemd）——完整模式
+
 要求：Linux + systemd + python3 + Pillow（`apt-get install -y python3-pil`）+ node 18 以上（酒馆自带）。
-**酒馆版本不限、装在哪都行**：脚本认「当前目录」是不是酒馆根（有 `server.js` 和 `data/`）。
 
 在**酒馆目录里**打开终端（这一层能看到 `server.js`），然后：
 
@@ -35,8 +38,26 @@ sudo bash /opt/stmd-server/install.sh
 sudo bash /opt/stmd-server/install.sh --st /path/to/SillyTavern
 ```
 
+完整模式带：systemd 单元、开机自启、背景压缩的 path/timer、可选的 nginx 片段。
+
+### Windows / macOS / 安卓 Termux / 没有 systemd 的 Linux——手动模式
+
+同样在**酒馆目录里**打开终端（Windows 用 PowerShell），然后：
+
+```bash
+git clone https://github.com/GlacierCifer/stmd-server.git
+node stmd-server/install.mjs
+```
+
+不需要 root、systemd、nginx。`install.mjs` 会把程序装到 `~/.tavern-tools`，写酒馆插件桩，
+并在那里生成 `services.sh`（Linux/macOS/Termux）或 `services.ps1` / `services.cmd`（Windows），
+用来手动起停「维护 API / 预模糊」。
+
+手动模式没有：开机自启、定时压缩、nginx 缓存片段。背景压缩可在面板点「立即压缩一轮」，
+或运行 `services.sh shrink`。Python + Pillow 是可选的：没有的话头像缩图、背景压缩、预模糊、去重会不可用，其它功能正常。
+
 装完要做一步：**重启酒馆**，让它加载服务端插件（supervisord 的话是 `supervisorctl restart st:st_00`）。
-然后到酒馆「扩展 → 小美化集 → 测试中」，对应条目会从「未检测到后端」变成「可用」。
+然后到酒馆「扩展 → 小美化集 → 测试中」，勾选「这台机器装了后端扩展」。
 
 常用参数（脚本在 `/opt/stmd-server/install.sh`）：
 
@@ -158,9 +179,12 @@ docs/             接口契约与设计说明
 
 ## 已知限制
 
-- 只支持 systemd 的 Linux（BSD/macOS/Alpine 需要自己起服务）
+- **Linux + systemd**：完整支持（开机自启、定时压缩、可选的 nginx 片段）。
+- **Windows / macOS / 安卓 Termux / 无 systemd 的 Linux**：走 `node install.mjs` 手动模式；插件与手动起停的辅助服务可用，
+  但没有开机自启、定时压缩、nginx 片段。运行时补丁需要自己改酒馆启动参数（见上文）。
 - 酒馆插件机制要求 `enableServerPlugins: true`（默认就是）
 - 头像优化是独立插件（`tavern-avatar`），本仓库只负责探测它、报告它，不代装
+- 与「鸡尾酒（Cocktail）」「柏宝库」等同样做后端优化 / 请求改写的插件可能冲突，建议只启用一套；TT酒馆等独立应用暂未做兼容
 
 ## 角色卡里的 V2 / V3 是什么
 

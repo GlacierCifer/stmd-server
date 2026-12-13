@@ -96,7 +96,9 @@ const genRequests = new Map();
 const activeCaptures = new Map();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
-const PY = process.env.TT_PYTHON || '/usr/bin/python3';
+// 跨平台：Windows 上通常叫 python，Linux/Termux 上是 python3。
+// install.mjs 会把自己的探测结果写进插件桩的 TT_PYTHON，这里的兜底只负责常见情况。
+const PY = process.env.TT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 const SHRINK = process.env.TT_SHRINK || path.join(ROOT, 'services', 'bg-shrink.py');
 /** 预模糊服务（Python），原路径 /blur/*；这里把它变成插件路由，直连 8000 的人也能用。 */
 const BLUR_BASE = process.env.TT_BLUR_BASE || 'http://127.0.0.1:8932/blur';
@@ -356,9 +358,13 @@ export async function init(router) {
             label: '扩展体积清理',
         };
 
-        // 后端自更新：永远可用（没有仓库时会自举）
+        // 后端自更新：依赖 install.sh + 服务管理器。手动模式（Windows / Termux / 无 systemd）
+        // 里没有 systemd，更新要用户自己 git pull 后重跑安装器，所以标为不可用。
         capabilities.selfUpdate = {
-            available: true,
+            available: process.platform === 'linux' && fs.existsSync('/etc/systemd/system'),
+            reason: process.platform === 'linux' && fs.existsSync('/etc/systemd/system')
+                ? undefined
+                : '手动安装模式：请 git pull 后重新运行安装器',
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/update/check',
             label: '后端更新',
@@ -1412,6 +1418,9 @@ export async function init(router) {
         if (pruned.removed) console.log('[tt-fs] 清理回收站目录 ' + pruned.removed + ' 个');
     } catch { /* 清不动不影响启动 */ }
     genCapture.configure(path.join(ROOT, 'generations'));
+    // 遥测/捕获都默认写 /opt，手动模式（Windows/Termux）下 ROOT 在别处：
+    // 显式指到 ROOT 下，避免往一个不存在或没权限的目录写
+    telemetry.configure(path.join(ROOT, 'telemetry'));
     // 版本闸门摘要：一眼看出这台机器的酒馆版本有多少补丁在已审计范围内
     if (runtimeMode()) {
         const total = runtimePatches.patches().length;

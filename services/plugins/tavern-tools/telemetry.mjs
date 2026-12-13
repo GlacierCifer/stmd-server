@@ -8,8 +8,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as safeFs from './safeFs.mjs';
 
-const DIR = process.env.TT_TELEMETRY_DIR || '/opt/tavern-tools/telemetry';
+let DIR = process.env.TT_TELEMETRY_DIR || '/opt/tavern-tools/telemetry';
 const MAX_BATCH = 300;
+
+/** 由插件在 init 时按真实安装目录覆盖（手动安装 / Windows 不在 /opt）。 */
+export function configure(dir) {
+    if (dir) DIR = dir;
+}
 
 function ensureDir() {
     fs.mkdirSync(DIR, { recursive: true });

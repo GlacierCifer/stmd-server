@@ -19,7 +19,8 @@ import struct
 import sys
 import tempfile
 
-CHARS_DIR = 'data/default-user/characters'
+# 默认目录与酒馆一致；手动安装 / 多用户时用 TT_USER 覆盖
+CHARS_DIR = os.path.join('data', os.environ.get('TT_USER', 'default-user'), 'characters')
 TEXT_CHUNKS = ('tEXt',)
 
 

@@ -7,21 +7,25 @@ same basic auth as SillyTavern.
 import json
 import os
 import subprocess
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-BASE = os.environ.get('TT_ST', '/root/SillyTavern-1.19.1')
-AUTO_FLAG = '/root/.tavern-dedupe-auto'
-CHARS = os.path.join(BASE, 'data/default-user/characters')
+BASE = os.environ.get('TT_ST', os.getcwd())
+USER = os.environ.get('TT_USER', 'default-user')
+AUTO_FLAG = os.environ.get('TT_AUTO_FLAG', os.path.join(os.path.expanduser('~'), '.tavern-dedupe-auto'))
+CHARS = os.path.join(BASE, 'data', USER, 'characters')
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def dedupe_script():
-    """脚本优先级：显式指定 → 我们安装的副本 → 酒馆 tools/ 下的旧副本。
+    """脚本优先级：显式指定 → 与本文件同级的副本 → 旧安装位置 → 酒馆 tools/ 下的旧副本。
 
     以前优先用 `<酒馆>/tools/dedupe-cards.py`，但那是历史遗留（早先手工拷过去的一份），
     升级后它不会跟着变，导致新功能（--classify）用不上。
     """
     candidates = [
         os.environ.get('TT_DEDUPE'),
+        os.path.join(HERE, 'helpers', 'dedupe-cards.py'),
         '/opt/tavern-tools/services/helpers/dedupe-cards.py',
         os.path.join(BASE, 'tools', 'dedupe-cards.py'),
     ]
@@ -48,7 +52,12 @@ def stats():
     cards = 0
     ccv3 = 0
     total = 0
-    for name in os.listdir(CHARS):
+    try:
+        names = os.listdir(CHARS)
+    except OSError:
+        # 还没建角色目录 / 手动安装路径不同：返回 0 而不是让 /status 500
+        return {'cards': 0, 'withCcv3': 0, 'totalMB': 0.0, 'auto': os.path.exists(AUTO_FLAG)}
+    for name in names:
         if not name.lower().endswith('.png'):
             continue
         path = os.path.join(CHARS, name)
@@ -119,9 +128,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(500, {'error': '找不到 dedupe-cards.py（tools/ 或 /opt/tavern-tools 里都没有）'})
             return
         if payload.get('compare'):
-            args = ['python3', script, '--classify']
+            args = [sys.executable, script, '--classify']
         else:
-            args = ['python3', script, '--keep', keep]
+            args = [sys.executable, script, '--keep', keep]
             args += ['--all'] if scope == 'all' else ['--name', str(scope)]
             if payload.get('dryRun') or payload.get('dry'):
                 args.append('--dry-run')

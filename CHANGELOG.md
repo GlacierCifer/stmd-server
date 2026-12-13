@@ -1,3 +1,16 @@
+## 0.8.23 — 2026-12-13
+
+### 新增（Windows / macOS / 安卓 Termux / 无 systemd 的手动模式）
+- 新增 `install.mjs`：不需要 root / systemd / nginx，复制程序到 `~/.tavern-tools`、写酒馆插件桩，
+  并生成 `services.sh`（Linux/macOS/Termux）或 `services.ps1` + `services.cmd`（Windows）手动起停维护 API 与预模糊。
+  背景压缩没有定时器，面板可触发或用 `services.sh shrink`。
+- 插件桩改为带 `pathToFileURL` 的跨平台 import，并自动写入 `TT_ST` / `TT_PYTHON`：酒馆换目录启动、Windows 路径都能找到后端。
+- 插件侧跨平台：Python 命令按平台探测（`TT_PYTHON` 优先）、遥测目录跟 ROOT 走、手动模式下「后端更新」标为不可用并说明原因。
+
+### 修复（跨平台路径）
+- `maintenance-api.py` 不再写死 `/root` 与 `python3`：`TT_ST` / `TT_USER` / `TT_AUTO_FLAG` 可配，子进程用当前解释器，字符目录缺失时 `/status` 返回 0 而不是 500。
+- `dedupe-cards.py` 的角色目录跟随 `TT_USER`。
+
 ## 0.8.22 — 2026-12-13
 
 ### 改进（新用户安装不再挑版本 / 挑路径）
