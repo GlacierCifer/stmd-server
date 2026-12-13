@@ -1,3 +1,10 @@
+## 0.8.24 — 2026-12-13
+
+### 修复（手动模式下不再有“点不动的入口”）
+- `/status` 增加 `tavernUpdate` 与 `control` 能力；Windows / macOS / Termux / 无 systemd 时明确报不可用并给原因。
+- 手动模式下 `GET/POST /update/check`、`/update`、`/update/tavern` 返回 409 + 说明：面板探测后会显示「不可用」，不再出现可点但必失败的按钮。
+- `/patches/park` 在手动模式下返回 `restartSupported:false` 并提示手动重启；辅助服务的 stop/start 只在有 systemd 时执行。
+
 ## 0.8.23 — 2026-12-13
 
 ### 新增（Windows / macOS / 安卓 Termux / 无 systemd 的手动模式）

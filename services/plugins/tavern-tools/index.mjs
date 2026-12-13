@@ -96,6 +96,11 @@ const genRequests = new Map();
 const activeCaptures = new Map();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
+/**
+ * 手动安装模式（Windows / macOS / Termux / 无 systemd）：插件功能都在，但「自动重启 / 自更新 / 酒馆升级」
+ * 这三件需要 install.sh + 服务管理器，做不到。统一在这里判定，接口和面板据此置灰。
+ */
+const CAN_MANAGE_SERVICES = process.platform === 'linux' && fs.existsSync('/etc/systemd/system');
 // 跨平台：Windows 上通常叫 python，Linux/Termux 上是 python3。
 // install.mjs 会把自己的探测结果写进插件桩的 TT_PYTHON，这里的兜底只负责常见情况。
 const PY = process.env.TT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -358,16 +363,31 @@ export async function init(router) {
             label: '扩展体积清理',
         };
 
-        // 后端自更新：依赖 install.sh + 服务管理器。手动模式（Windows / Termux / 无 systemd）
-        // 里没有 systemd，更新要用户自己 git pull 后重跑安装器，所以标为不可用。
+        // 后端自更新 / 酒馆本体升级 / 封存重启：都依赖 install.sh + 服务管理器。
+        // 手动模式（Windows / Termux / 无 systemd）里这三件事要用户自己做，明确标为不可用。
+        const manualReason = '手动安装模式：请 git pull 后重新运行安装器；重启酒馆请手动操作';
         capabilities.selfUpdate = {
-            available: process.platform === 'linux' && fs.existsSync('/etc/systemd/system'),
-            reason: process.platform === 'linux' && fs.existsSync('/etc/systemd/system')
-                ? undefined
-                : '手动安装模式：请 git pull 后重新运行安装器',
+            available: CAN_MANAGE_SERVICES,
+            reason: CAN_MANAGE_SERVICES ? undefined : manualReason,
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/update/check',
             label: '后端更新',
+        };
+        capabilities.tavernUpdate = {
+            available: CAN_MANAGE_SERVICES,
+            reason: CAN_MANAGE_SERVICES ? undefined : manualReason,
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/update/tavern',
+            label: '酒馆本体升级',
+        };
+        capabilities.control = {
+            available: CAN_MANAGE_SERVICES,
+            reason: CAN_MANAGE_SERVICES ? undefined : manualReason,
+            restart: CAN_MANAGE_SERVICES,
+            selfUpdate: CAN_MANAGE_SERVICES,
+            tavernUpgrade: CAN_MANAGE_SERVICES,
+            version: VERSION,
+            label: '服务控制',
         };
 
         // iOS 专属修复：补丁目录存在就能用
@@ -643,6 +663,12 @@ export async function init(router) {
         }
     };
     router.get('/update/check', async (_req, res) => {
+        if (!CAN_MANAGE_SERVICES) {
+            return res.status(409).json({
+                ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
+                hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
+            });
+        }
         const report = await checkUpdateCached();
         res.status(report.ok ? 200 : 503).json({ ...report, version: VERSION });
     });
@@ -650,6 +676,12 @@ export async function init(router) {
     // 写操作：默认 dryRun。真更新会跑 install.sh --update --no-nginx --no-config；
     // restart:true 时更新完会**先把响应发出去**再重启酒馆（否则请求会被自己杀掉）。
     router.post('/update', async (req, res) => {
+        if (!CAN_MANAGE_SERVICES) {
+            return res.status(409).json({
+                ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
+                hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
+            });
+        }
         const dryRun = req.body?.dryRun !== false;
         const wantRestart = req.body?.restart === true;
         const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun });
@@ -739,6 +771,11 @@ export async function init(router) {
     };
 
     router.get('/update/tavern', async (_req, res) => {
+        if (!CAN_MANAGE_SERVICES) {
+            return res.status(409).json({
+                ok: false, reason: '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）', version: VERSION,
+            });
+        }
         const current = tavernCurrent();
         let latest = '';
         let tags = [];
@@ -765,6 +802,11 @@ export async function init(router) {
     });
 
     router.post('/update/tavern', async (req, res) => {
+        if (!CAN_MANAGE_SERVICES) {
+            return res.status(409).json({
+                ok: false, reason: '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）', version: VERSION,
+            });
+        }
         const kind = String(req.body?.kind || 'tag');
         let ref = String(req.body?.ref || '');
         const dryRun = req.body?.dryRun === true;
@@ -988,13 +1030,16 @@ export async function init(router) {
             }
             if (!dryRun) {
                 safeFs.writeFileSync(parkedFile(), JSON.stringify({ at: Date.now(), by: 'panel' }), { backup: false, label: 'park' });
-                controlAuxServices('stop');
+                if (CAN_MANAGE_SERVICES) controlAuxServices('stop');
             }
             res.json({
                 ok: true, parked: !dryRun, dryRun, restored: revert.restored,
-                needsReload: true, needsRestart: true, version: VERSION,
+                needsReload: true, needsRestart: true,
+                restartSupported: CAN_MANAGE_SERVICES,
+                hint: CAN_MANAGE_SERVICES ? undefined : '源码已还原；手动模式不会自动重启，请手动重启酒馆',
+                version: VERSION,
             });
-            if (!dryRun) {
+            if (!dryRun && CAN_MANAGE_SERVICES) {
                 // src/** 的还原要重启才生效；给响应留出时间再重启
                 setTimeout(() => { maybeRestart(true).catch(() => {}); }, 900);
             }
@@ -1007,7 +1052,7 @@ export async function init(router) {
     router.post('/patches/unpark', (req, res) => {
         try {
             try { fs.rmSync(parkedFile(), { force: true }); } catch { /* ignore */ }
-            controlAuxServices('start');
+            if (CAN_MANAGE_SERVICES) controlAuxServices('start');
             const rematerialize = req.body?.rematerialize === true;
             let report = null;
             if (rematerialize) {
