@@ -30,11 +30,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
-import { applyPatch, inRange } from './boot/engine.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as safeFs from './safeFs.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * 引擎文件在两个位置之一：仓库里是 services/plugins/tavern-tools/boot/（本地工具用），
+ * 服务器上只有 <安装根>/boot/。这里按存在性挑一个，别写死相对层级。
+ */
+const enginePath = [path.join(HERE, 'boot', 'engine.mjs'), path.resolve(HERE, '..', '..', '..', 'boot', 'engine.mjs')]
+    .find((candidate) => fs.existsSync(candidate));
+if (!enginePath) throw new Error('找不到补丁引擎 boot/engine.mjs');
+const { applyPatch, inRange } = await import(pathToFileURL(enginePath).href);
 const GROUPS = ['perf', 'ios'];
 const MARKER_PREFIX = '// [stmd-patched: ';
 const MARKER_RE = /\r?\n?\/\/ \[stmd-patched: [^\]]*\]\r?\n?$/;
@@ -495,4 +503,5 @@ function cli() {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
     cli();
 }
+
 
