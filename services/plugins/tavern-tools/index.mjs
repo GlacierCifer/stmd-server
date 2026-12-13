@@ -617,9 +617,27 @@ export async function init(router) {
     });
 
     // ── 后端自更新 ──────────────────────────────────────────
-    // 只读：找仓库 + git fetch + 算落后几个提交
+    // 只读：找仓库 + git fetch + 算落后几个提交。
+    // git fetch 是网络操作，面板每次探测都会打这里：30 秒内复用结果 + 同时只飞一个。
+    let updateCheckCache = { at: 0, report: null };
+    let updateCheckInflight = null;
+    const checkUpdateCached = async () => {
+        if (updateCheckCache.report && Date.now() - updateCheckCache.at < 30_000) return updateCheckCache.report;
+        if (updateCheckInflight) return updateCheckInflight;
+        const pending = (async () => {
+            const report = await checkUpdate(ROOT);
+            updateCheckCache = { at: Date.now(), report };
+            return report;
+        })();
+        updateCheckInflight = pending;
+        try {
+            return await pending;
+        } finally {
+            if (updateCheckInflight === pending) updateCheckInflight = null;
+        }
+    };
     router.get('/update/check', async (_req, res) => {
-        const report = await checkUpdate(ROOT);
+        const report = await checkUpdateCached();
         res.status(report.ok ? 200 : 503).json({ ...report, version: VERSION });
     });
 
@@ -629,6 +647,8 @@ export async function init(router) {
         const dryRun = req.body?.dryRun !== false;
         const wantRestart = req.body?.restart === true;
         const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun });
+        // 真的动了文件：让下一次「检查更新」重新 fetch，而不是拿 30 秒内的旧结论
+        if (!dryRun) updateCheckCache = { at: 0, report: null };
         if (!report.ok || dryRun || !wantRestart) {
             return res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
         }
