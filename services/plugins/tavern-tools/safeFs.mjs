@@ -91,13 +91,16 @@ function writeNow(file, buf, { backup = true, label = '' } = {}) {
     }
     const tmp = path.join(path.dirname(file), `.${path.basename(file)}.safe-${process.pid}-${(tmpSeq += 1)}`);
     fs.writeFileSync(tmp, buf);
-    // 回读校验：写完的字节必须等于想写的字节，否则宁可不落盘
-    const got = sha1(fs.readFileSync(tmp));
-    if (got !== digest) {
+    try {
+        // 回读校验：写完的字节必须等于想写的字节，否则宁可不落盘
+        const got = sha1(fs.readFileSync(tmp));
+        if (got !== digest) throw new Error(`回读校验失败（${got} != ${digest}）：${file}`);
+        fs.renameSync(tmp, file);
+    } catch (error) {
+        // 失败（磁盘满 / 只读 / 被占用）绝不能把临时文件留在源码树里
         try { fs.unlinkSync(tmp); } catch { /* ignore */ }
-        throw new Error(`回读校验失败（${got} != ${digest}）：${file}`);
+        throw error;
     }
-    fs.renameSync(tmp, file);
     return { file, bytes: buf.length, sha1: digest, backup: backupFile, label };
 }
 

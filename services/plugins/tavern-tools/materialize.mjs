@@ -91,6 +91,7 @@ function loadPatches(ROOT) {
                 group,
                 target: String(meta.target),
                 supports: Array.isArray(meta.supports) ? meta.supports : [],
+                requires: Array.isArray(meta.requires) ? meta.requires : [],
                 hunks,
             });
         }
@@ -169,13 +170,20 @@ function backupFileOf(journal, entry) {
     return path.join(journal.backupDir, entry.backup);
 }
 
-/** 文件当前的三态。 */
+/**
+ * 文件当前的状态。
+ *
+ * `unmanaged` 是个必须单独报出来的状态：磁盘上带着我们的标记，但 journal 没了
+ * （journal 被删、备份目录被清、或上次落盘中途挂了）。这时既不能说它是原版
+ * （它明明被改过），也不能自动拿备份覆盖（我们不知道原版是什么），只能报警让人处理。
+ */
 function stateOf(full, entry) {
     if (!fs.existsSync(full)) return { state: 'missing' };
     const raw = fs.readFileSync(full, 'utf8');
     const stripped = stripMarker(raw);
+    const marked = sha1(raw) !== sha1(stripped);
     if (!entry) {
-        return { state: 'original', raw, stripped, unbacked: true };
+        return { state: marked ? 'unmanaged' : 'original', raw, stripped, marked };
     }
     if (sha1(stripped) === entry.originalSha1) return { state: 'original', raw, stripped };
     if (sha1(raw) === entry.patchedSha1) return { state: 'patched', raw, stripped };
@@ -198,7 +206,7 @@ export function status(ROOT, ST_ROOT) {
         if (!byTarget.has(patch.target)) byTarget.set(patch.target, []);
         byTarget.get(patch.target).push(patch);
     }
-    const targets = new Set([...Object.keys(journal.files), ...byTarget.keys()]);
+    const targets = new Set([...Object.keys(journal.files), ...patches.map((p) => p.target)]);
 
     const files = [];
     for (const target of [...targets].sort()) {
@@ -223,7 +231,12 @@ export function status(ROOT, ST_ROOT) {
 
     return {
         stVersion,
-        gate: { ok: unsupported.length === 0, unsupported },
+        gate: {
+            ok: unsupported.length === 0,
+            unsupported,
+            // 依赖没开（前置补丁被关）——物化会整次拒绝
+            blocked: active.filter((p) => p.requires.some((id) => !active.some((other) => other.id === id))).map((p) => p.id),
+        },
         journalBackup: journal.backupDir || '',
         files,
     };
@@ -249,6 +262,18 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null } = {})
     if (unsupported.length) {
         // 版本闸门：不在已审计区间 → 一个补丁都不打
         return { ...report, ok: false, reason: 'version-gate', unsupported: unsupported.map((p) => p.id) };
+    }
+    // 补丁之间有依赖（比如 defer-heavy-init 的锚点是 parallel-startup-init 改出来的）：
+    // 前置被关掉时套不上，报「依赖没开」比笼统的 anchor-missing 有用
+    const activeIds = new Set(active.map((p) => p.id));
+    const blocked = active.filter((p) => p.requires.some((id) => !activeIds.has(id)));
+    if (blocked.length) {
+        return {
+            ...report,
+            ok: false,
+            reason: 'requires-disabled',
+            blocked: blocked.map((p) => ({ id: p.id, requires: p.requires })),
+        };
     }
 
     const byTarget = new Map();
@@ -353,8 +378,16 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null } = {})
     }
 
     if (!report.ok) return { ...report, plan: plan.map((p) => `${p.kind}:${p.target}`) };
+    if (!plan.length) {
+        // 没有补丁也没有 journal：多半是 --root 指错了
+        if (!active.length && !Object.keys(journal.files).length) {
+            return { ...report, ok: false, reason: 'no-patches-found' };
+        }
+    }
 
     // ── 阶段 2：落盘 ──────────────────────────────────────
+    // 这里的每一处失败都必须留下「已经改了什么」的痕迹：journal 逐文件落盘（写前先记），
+    // 异常包成 ok:false 返回，绝不往上抛裸异常——抛了调用方就不知道现在是半物化状态。
     safeFs.configure({ root: ROOT, dryRun });
     let backupDir = journal.backupDir;
     if (!dryRun && plan.some((p) => p.kind === 'write') && !backupDir) {
@@ -363,48 +396,69 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null } = {})
         journal.createdAt = Date.now();
     }
 
-    for (const step of plan) {
-        if (step.kind === 'skip') {
-            report.skipped.push(step.target);
-            if (step.entry && step.why === 'already-original') delete journal.files[step.target];
-            continue;
+    const persistJournal = () => {
+        if (dryRun) return;
+        try {
+            fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
+            // journal 自己也走原子写：写坏了就等于 8 个文件失去对照，直接掉进 unmanaged
+            safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, stVersion, version: 1 }, null, 2), {
+                backup: true,
+                label: 'materialize-journal',
+            });
+        } catch (error) {
+            report.ok = false;
+            report.errors.push({ reason: 'journal-write-failed', message: String(error?.message || error) });
         }
-        const full = path.join(ST_ROOT, step.target);
-        if (step.kind === 'revert') {
-            if (!dryRun) safeFs.writeFileSync(full, step.text, { backup: false, label: `materialize-revert:${step.target}` });
-            delete journal.files[step.target];
-            report.restored.push(step.target);
-            continue;
-        }
-        if (!dryRun) {
-            const backupRel = `${sha1(step.baseText).slice(0, 8)}/${step.target}`;
-            const backupFile = path.join(backupDir, backupRel);
-            if (!fs.existsSync(backupFile)) {
-                fs.mkdirSync(path.dirname(backupFile), { recursive: true });
-                fs.writeFileSync(backupFile, step.baseText, 'utf8');
-                if (sha1(fs.readFileSync(backupFile, 'utf8')) !== sha1(step.baseText)) {
-                    report.ok = false;
-                    report.errors.push({ target: step.target, reason: 'backup-verify-failed' });
-                    continue;
-                }
+    };
+
+    try {
+        for (const step of plan) {
+            if (step.kind === 'skip') {
+                report.skipped.push(step.target);
+                if (step.entry && step.why === 'already-original') delete journal.files[step.target];
+                continue;
             }
-            journal.files[step.target] = {
-                originalSha1: sha1(step.baseText),
-                patchedSha1: sha1(step.text),
-                patches: step.list.map((p) => p.id),
-                backup: backupRel,
-                bytes: Buffer.byteLength(step.text),
-                at: Date.now(),
-            };
-            safeFs.writeFileSync(full, step.text, { backup: false, label: `materialize:${step.target}` });
+            const full = path.join(ST_ROOT, step.target);
+            if (step.kind === 'revert') {
+                if (!dryRun) safeFs.writeFileSync(full, step.text, { backup: false, label: `materialize-revert:${step.target}` });
+                delete journal.files[step.target];
+                if (!dryRun) persistJournal();
+                report.restored.push(step.target);
+                continue;
+            }
+            if (!dryRun) {
+                const backupRel = `${sha1(step.baseText).slice(0, 8)}/${step.target}`;
+                const backupFile = path.join(backupDir, backupRel);
+                if (!fs.existsSync(backupFile)) {
+                    fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+                    fs.writeFileSync(backupFile, step.baseText, 'utf8');
+                    if (sha1(fs.readFileSync(backupFile, 'utf8')) !== sha1(step.baseText)) {
+                        report.ok = false;
+                        report.errors.push({ target: step.target, reason: 'backup-verify-failed' });
+                        continue;
+                    }
+                }
+                // 写前先记：万一写目标文件时挂了，journal 里已经有这条，重跑能自愈
+                journal.files[step.target] = {
+                    originalSha1: sha1(step.baseText),
+                    patchedSha1: sha1(step.text),
+                    patches: step.list.map((p) => p.id),
+                    backup: backupRel,
+                    bytes: Buffer.byteLength(step.text),
+                    at: Date.now(),
+                };
+                persistJournal();
+                safeFs.writeFileSync(full, step.text, { backup: false, label: `materialize:${step.target}` });
+            }
+            report.changed.push(step.target);
         }
-        report.changed.push(step.target);
+    } catch (error) {
+        report.ok = false;
+        report.errors.push({ reason: 'write-failed', message: String(error?.message || error) });
+    } finally {
+        persistJournal();
     }
 
-    if (!dryRun) {
-        fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
-        fs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, stVersion, version: 1 }, null, 2), 'utf8');
-    }
     return report;
 }
 
@@ -417,9 +471,33 @@ function applyText(baseText, patchedText, list) {
     return withEol(withMarker(patchedText, list.map((p) => p.id)), eol);
 }
 
+/**
+ * 是否有「磁盘上带着我们的标记、但 journal 里没有」的文件。
+ *
+ * journal 被删/被清之后，这些文件没法自动还原（我们不知道原版是什么）。
+ * 这种情况**必须报错**，不能让 `off` 返回 ok:true —— 那会让人以为已经干净了、接着去 git pull。
+ */
+function findUnmanaged(ROOT, ST_ROOT, journal) {
+    const targets = new Set(loadPatches(ROOT).map((p) => p.target));
+    for (const target of Object.keys(journal.files)) targets.add(target);
+    const unmanaged = [];
+    for (const target of targets) {
+        if (journal.files[target]) continue;
+        const full = path.join(ST_ROOT, target);
+        if (!fs.existsSync(full)) continue;
+        const raw = fs.readFileSync(full, 'utf8');
+        if (MARKER_RE.test(raw)) unmanaged.push(target);
+    }
+    return unmanaged;
+}
+
 /** 全量还原：备份复制回原位 + 校验 sha1。 */
 export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
     const report = { ok: true, dryRun, restored: [], skipped: [], errors: [] };
+    if (!stVersionOf(ST_ROOT)) {
+        // 路径指错了就别往里写
+        return { ...report, ok: false, reason: 'st-version-unknown' };
+    }
     const journal = readJournal(ROOT);
     safeFs.configure({ root: ROOT, dryRun });
     for (const [target, entry] of Object.entries(journal.files)) {
@@ -455,9 +533,20 @@ export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
         if (!dryRun) safeFs.writeFileSync(full, backupText, { backup: false, label: `materialize-revert:${target}` });
         report.restored.push(target);
     }
+    // journal 之外还带着标记的文件：还原不了，必须说出来
+    const unmanaged = findUnmanaged(ROOT, ST_ROOT, journal);
+    if (unmanaged.length) {
+        report.ok = false;
+        report.unmanaged = unmanaged;
+        report.errors.push({ reason: 'unmanaged-files', targets: unmanaged });
+        report.hint = '这些文件被改过但找不到备份：手工 `git checkout -- <文件>`，或从 backup/materialized/<时间戳>/ 复制回去';
+    }
     if (!dryRun && report.ok) {
         fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
-        fs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, files: {}, restoredAt: Date.now(), version: 1 }, null, 2), 'utf8');
+        safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, files: {}, restoredAt: Date.now(), version: 1 }, null, 2), {
+            backup: true,
+            label: 'materialize-journal',
+        });
     }
     return report;
 }
@@ -503,5 +592,6 @@ function cli() {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
     cli();
 }
+
 
 

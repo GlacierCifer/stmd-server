@@ -182,6 +182,57 @@ test('关掉一个补丁：只重放受影响文件，其它文件不动', () =>
     writeState({});
 });
 
+test('journal 丢失：status 报 unmanaged，off 必须失败（不能假成功）', () => {
+    cleanMine();
+    materialize(ROOT, ST);
+    fs.rmSync(path.join(ROOT, 'backup', 'materialized', 'journal.json'));
+    const st = status(ROOT, ST);
+    assert.ok(st.files.every((f) => f.state === 'unmanaged'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
+    const off = revertAll(ROOT, ST);
+    assert.equal(off.ok, false, '没有 journal 还报成功 = 骗人');
+    assert.ok(off.errors.some((e) => e.reason === 'unmanaged-files'));
+    assert.equal(gitClean(), false, '文件确实还改着，不该被假装成还原了');
+});
+
+test('落盘中途失败：不留临时文件、journal 留下已完成条目、重跑能自愈', () => {
+    cleanMine();
+    const full = path.join(ST, 'public/scripts/openai.js');
+    fs.chmodSync(full, 0o444); // 只读：模拟磁盘满/被占用
+    const failed = materialize(ROOT, ST);
+    fs.chmodSync(full, 0o666);
+    assert.equal(failed.ok, false, '写不进去必须报失败');
+    assert.ok(failed.changed.length > 0, '失败前写成功的文件要如实报出来');
+    assert.ok(fs.existsSync(path.join(ROOT, 'backup', 'materialized', 'journal.json')), '失败也要留下 journal');
+    const leftovers = fs.readdirSync(path.join(ST, 'public/scripts')).filter((n) => n.includes('.safe-'));
+    assert.deepEqual(leftovers, [], '不许把临时文件留在源码树里');
+    const again = materialize(ROOT, ST);
+    assert.equal(again.ok, true, JSON.stringify(again.errors));
+    assert.equal(status(ROOT, ST).files.every((f) => f.state === 'patched'), true);
+    const rev = revertAll(ROOT, ST);
+    assert.equal(rev.ok, true, JSON.stringify(rev.errors));
+    assert.equal(gitClean(), true);
+});
+
+test('--root 指错（里面没有 patches）：拒绝，而不是 ok:true 假成功', () => {
+    const emptyRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-empty-'));
+    fs.mkdirSync(path.join(emptyRoot, 'state'), { recursive: true });
+    const res = materialize(emptyRoot, ST);
+    fs.rmSync(emptyRoot, { recursive: true, force: true });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'no-patches-found');
+});
+
+test('前置补丁被关：报 requires-disabled，而不是笼统 anchor-missing', () => {
+    cleanMine();
+    writeState({ 'parallel-startup-init': false });
+    const res = materialize(ROOT, ST);
+    writeState({});
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'requires-disabled');
+    assert.ok(res.blocked.some((b) => b.id === 'defer-heavy-init'), JSON.stringify(res.blocked));
+    assert.equal(gitClean(), true);
+});
+
 for (const item of queue) {
     try {
         await item.fn();
@@ -196,4 +247,5 @@ for (const item of queue) {
 cleanMine();
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(`\n${passed}/${queue.length} 项通过`);
+
 
