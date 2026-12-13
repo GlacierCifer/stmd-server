@@ -1,0 +1,13 @@
+{
+    "id": "static-cache-revalidate",
+    "title": "启动加速：静态资源复用（stale-while-revalidate）",
+    "target": "src/server-main.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "酒馆静态资源全是 max-age=0：每次启动 200+ 个文件都要重新验证，ES module 最深 24 层，弱网下就是 24 个往返。",
+    "fix": "给 public 静态资源加 `Cache-Control: public, max-age=0, stale-while-revalidate=86400`：浏览器先用旧副本秒开，后台再验证；HTML / JSON / user.css 不缓存，升级后第一次仍能拿到新版本。",
+    "risk": "旧 WebKit 不支持 SWR 时退回今天的行为；升级后最多一次加载旧静态文件，下一轮验证更新。",
+    "supports": [
+        "1.19.0-1.19.1"
+    ],
+    "needsRestart": true
+}

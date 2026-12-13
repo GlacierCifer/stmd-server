@@ -1,3 +1,10 @@
+## 0.8.27 — 2026-12-13
+
+### 新增补丁
+- `static-cache-revalidate`：给 `public` 静态资源加
+  `Cache-Control: public, max-age=0, stale-while-revalidate=86400`，浏览器先用旧副本秒开、
+  后台验证；HTML / JSON / `user.css` 不缓存。这是启动阶段 200+ 个资源 / 24 层 import 的主要解药。
+
 ## 0.8.26 — 2026-12-13
 
 ### 优化（弱网 / 面板探测）
@@ -442,7 +449,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
 
