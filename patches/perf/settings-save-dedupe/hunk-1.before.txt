@@ -1,1 +1,0 @@
-        const result = await fetch('/api/settings/save', saveSettingsRequest);

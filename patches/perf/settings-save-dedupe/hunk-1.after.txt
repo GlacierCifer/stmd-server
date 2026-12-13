@@ -1,6 +1,0 @@
-        // [tavern-tools] 保存去重：内容与上次成功保存完全一致就不发（酒馆是整包约 4.5 MB 上传）
-        if (saveSettingsRequest.body === stmdLastSavedBody) {
-            settings = payload;
-            return;
-        }
-        const result = await fetch('/api/settings/save', saveSettingsRequest);
