@@ -5,3 +5,8 @@
 *.mjs       text eol=lf
 *.in        text eol=lf
 VERSION     text eol=lf
+
+# 补丁 hunk 是按字节匹配的：Windows 检出时不能被 autocrlf 改成 CRLF，
+# 否则引擎（只归一化磁盘源码、不归一化补丁块）会静默失配 → 所有补丁都不生效
+patches/**/*.txt  text eol=lf
+patches/**/*.json text eol=lf
