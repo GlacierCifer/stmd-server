@@ -1157,7 +1157,9 @@ export async function init(router) {
 
     router.get('/gen-test', (req, res) => {
         res.setHeader('content-type', 'text/event-stream; charset=utf-8');
-        res.setHeader('cache-control', 'no-cache');
+        res.setHeader('cache-control', 'no-cache, no-transform');
+        res.setHeader('x-accel-buffering', 'no');
+        try { res.flushHeaders(); } catch { /* ignore */ }
         let i = 0;
         const timer = setInterval(() => {
             i += 1;
@@ -1216,12 +1218,24 @@ export async function init(router) {
             const client = secure ? https : http;
             const upstreamReq = client.request(url, init, (upstream) => {
                 res.status(upstream.statusCode || 502);
-                res.setHeader('content-type', upstream.headers['content-type'] || 'text/plain; charset=utf-8');
-                res.setHeader('cache-control', 'no-cache');
+                const contentType = upstream.headers['content-type'] || 'text/plain; charset=utf-8';
+                const streaming = /text\/event-stream/i.test(contentType);
+                res.setHeader('content-type', contentType);
+                // 酒馆全局开了 compression()。只要响应有 content-type，压缩中间件就会把 SSE
+                // 缓冲到结束才吐（表现就是“流式失效、最后一次性大放送”）。no-transform 让它跳过。
+                res.setHeader('cache-control', streaming ? 'no-cache, no-transform' : 'no-cache');
+                if (streaming) {
+                    res.setHeader('x-accel-buffering', 'no');
+                    try { res.flushHeaders(); } catch { /* ignore */ }
+                }
                 upstream.on('data', (chunk) => {
                     if (capture) capture.push(chunk);
                     if (!clientGone) {
-                        try { res.write(chunk); } catch { /* 客户端已断开 */ }
+                        try {
+                            res.write(chunk);
+                            // 双保险：万一还有别的压缩层，flush 立刻把这段推出去
+                            res.flush?.();
+                        } catch { /* 客户端已断开 */ }
                     }
                 });
                 upstream.on('end', () => {

@@ -1,3 +1,11 @@
+## 0.8.25 — 2026-12-13
+
+### 修复（后台生成恢复导致流式失效）
+- `/gen-proxy` 显式给 SSE 设了 `content-type` 后，酒馆全局的 `compression()` 会把整条流缓冲到结束才吐，
+  表现就是“没有逐字输出、最后一次性大放送”。流式响应现在带 `Cache-Control: no-transform` +
+  `X-Accel-Buffering: no`，提前 `flushHeaders()`，并在每次写入后 `flush()`；非流式响应不受影响。
+- `gen-test` 同样标记 no-transform，避免自测时复现成假象。
+
 ## 0.8.24 — 2026-12-13
 
 ### 修复（手动模式下不再有“点不动的入口”）
