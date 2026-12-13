@@ -70,8 +70,10 @@
         prefetch('POST', '/api/settings/get', '{}', token);
         prefetch('POST', '/api/characters/all', '{}', token);
         prefetch('POST', '/api/backgrounds/all', '{}', token);
+        prefetch('POST', '/api/groups/all', '', token);
     });
     prefetch('GET', '/version', '', '');
+    prefetch('GET', '/api/extensions/discover', '', '');
 
     window.fetch = function (input, init) {
         var info = requestInfo(input, init);

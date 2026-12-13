@@ -1,3 +1,8 @@
+## 0.8.31 — 2026-12-13
+
+### 优化
+- Early Bridge 追加预取 `/api/groups/all` 与 `/api/extensions/discover`，继续把启动期的串行请求提前。
+
 ## 0.8.30 — 2026-12-13
 
 ### 新增补丁
@@ -466,7 +471,6 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
 
 
