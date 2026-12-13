@@ -491,6 +491,17 @@ function findUnmanaged(ROOT, ST_ROOT, journal) {
     return unmanaged;
 }
 
+/** 开/关某个补丁（只改 <ROOT>/state/patches.json，不动磁盘上的酒馆源码）。 */
+export function setEnabled(ROOT, id, on) {
+    if (!id) return { ok: false, reason: 'no-id' };
+    const file = path.join(ROOT, 'state', 'patches.json');
+    const state = readJson(file, {}) || {};
+    state[id] = Boolean(on);
+    safeFs.configure({ root: ROOT });
+    safeFs.writeFileSync(file, JSON.stringify(state, null, 2), { backup: true, label: 'patches-state' });
+    return { ok: true, id, enabled: Boolean(on) };
+}
+
 /** 全量还原：备份复制回原位 + 校验 sha1。 */
 export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
     const report = { ok: true, dryRun, restored: [], skipped: [], errors: [] };
@@ -592,6 +603,7 @@ function cli() {
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
     cli();
 }
+
 
 
 

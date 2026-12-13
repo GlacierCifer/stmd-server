@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.8.6 — 2026-12-13
+
+### 修复（物化模式下逐个补丁的开关会绕开 journal）
+- `/patches/apply`、`/patches/revert` 在物化模式下改成「改开关（state/patches.json）→ 全量重放」，
+  不再直接改文件；这样关掉一个补丁不会把同文件其它补丁的改动一起弄丢，也不会让 journal 与磁盘对不上。
+- `/patches` 响应新增 `materialized` 标记；`materialize.setEnabled()` 负责原子写开关文件。
 ## 0.8.4 — 2026-12-13
 
 ### 新增（源码物化核心）
@@ -271,6 +277,7 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
+
 
 
 

@@ -478,6 +478,18 @@ export async function init(router) {
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────
     const runtimeMode = () => globalThis.__ttPatchesActive === true && runtimePatches !== null;
+    /**
+     * 是否处于「源码物化」模式：磁盘上的酒馆源码就是我们的版本（有一份 journal 记着备份）。
+     * 这时逐个补丁的开关不能直接改文件——会绕开 journal；只能改开关后「全量重放」。
+     */
+    const materializedState = () => {
+        try {
+            const state = materialize.status(ROOT, ST_ROOT);
+            return { status: state, active: state.files.some((file) => file.state !== 'original') };
+        } catch {
+            return { status: null, active: false };
+        }
+    };
     const isServerTarget = (id) => {
         if (!runtimePatches) return false;
         const patch = runtimePatches.patches().find((p) => p.id === id);
@@ -540,10 +552,12 @@ export async function init(router) {
         const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => runtime
             ? { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true }
             : patch);
+        const mat = materializedState();
         res.json({
             ok: true,
             version: VERSION,
             runtime,
+            materialized: mat.active,
             patches,
             hint: runtime
                 ? '运行时补丁：开关只改内存，不落盘。前端补丁刷新页面生效，服务端补丁要重启酒馆；关掉再刷新/重启即回到原版。'
@@ -601,6 +615,15 @@ export async function init(router) {
             if (!dryRun) runtimePatches.setEnabled(id, true);
             return res.json({ ok: true, id, direction: 'apply', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
         }
+        const mat = materializedState();
+        if (mat.active) {
+            if (!dryRun) materialize.setEnabled(ROOT, id, true);
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun });
+            return res.status(report.ok ? 200 : 409).json({
+                ...report, id, direction: 'apply', materialized: true, dryRun,
+                needsReload: true, needsRestart: true, version: VERSION,
+            });
+        }
         const report = applyPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
     });
@@ -612,6 +635,16 @@ export async function init(router) {
         if (runtimeMode()) {
             if (!dryRun) runtimePatches.setEnabled(id, false);
             return res.json({ ok: true, id, direction: 'revert', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
+        }
+        const mat = materializedState();
+        if (mat.active) {
+            // 关掉一个补丁 = 还原原版 → 按当前开关全量重放（同一文件上的其它补丁不能丢）
+            if (!dryRun) materialize.setEnabled(ROOT, id, false);
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun });
+            return res.status(report.ok ? 200 : 409).json({
+                ...report, id, direction: 'revert', materialized: true, dryRun,
+                needsReload: true, needsRestart: true, version: VERSION,
+            });
         }
         const report = revertPatch(ROOT, ST_ROOT, id, { dryRun });
         res.status(report.ok ? 200 : 409).json({ ...report, version: VERSION });
@@ -857,5 +890,6 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
