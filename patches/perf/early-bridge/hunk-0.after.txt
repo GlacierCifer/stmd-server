@@ -73,7 +73,17 @@
         prefetch('POST', '/api/groups/all', '', token);
     });
     prefetch('GET', '/version', '', '');
-    prefetch('GET', '/api/extensions/discover', '', '');
+    var extensionDiscover = prefetch('GET', '/api/extensions/discover', '', '');
+    extensionDiscover.then(function (hit) {
+        if (!hit) return;
+        try {
+            JSON.parse(hit.text).forEach(function (item) {
+                if (item && item.name) {
+                    prefetch('GET', '/scripts/extensions/' + item.name + '/manifest.json', '', '');
+                }
+            });
+        } catch (e) { /* ignore */ }
+    });
 
     window.fetch = function (input, init) {
         var info = requestInfo(input, init);

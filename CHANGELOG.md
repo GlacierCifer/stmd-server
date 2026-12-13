@@ -1,3 +1,9 @@
+## 0.8.35 — 2026-12-13
+
+### 优化
+- Early Bridge 在拿到 `/api/extensions/discover` 后并行预取每个扩展的 `manifest.json`；
+  酒馆加载扩展清单时直接命中内存，不再逐个等网络。
+
 ## 0.8.34 — 2026-12-13
 
 ### 优化
@@ -489,5 +495,4 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
 
