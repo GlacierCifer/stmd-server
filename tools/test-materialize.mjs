@@ -153,14 +153,19 @@ test('全量还原：git 必须干净、状态回到原版', () => {
     assert.ok(st.files.every((f) => f.state === 'original'));
 });
 
-test('版本闸门：不在已审计区间就一个补丁都不打', () => {
+test('版本闸门：没审计的补丁一个都不打（默认只跳过，strict 才整次拒绝）', () => {
     cleanMine();
     const prev = process.env.TT_ST_VERSION;
     process.env.TT_ST_VERSION = '1.20.0';
     try {
         const result = materialize(ROOT, ST);
-        assert.equal(result.ok, false);
-        assert.equal(result.reason, 'version-gate');
+        assert.equal(result.ok, true);
+        assert.equal(result.changed.length, 0, '一个新版本不能盲目打补丁');
+        assert.ok(result.skippedUnsupported.length >= 14, JSON.stringify(result.skippedUnsupported));
+        assert.equal(gitClean(), true);
+        const strict = materialize(ROOT, ST, { strict: true });
+        assert.equal(strict.ok, false);
+        assert.equal(strict.reason, 'version-gate');
         assert.equal(gitClean(), true);
     } finally {
         if (prev === undefined) delete process.env.TT_ST_VERSION;

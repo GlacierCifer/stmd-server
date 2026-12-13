@@ -92,6 +92,7 @@ function loadPatches(ROOT) {
                 target: String(meta.target),
                 supports: Array.isArray(meta.supports) ? meta.supports : [],
                 requires: Array.isArray(meta.requires) ? meta.requires : [],
+                requiresProxy: meta.requiresProxy === true,
                 hunks,
             });
         }
@@ -250,19 +251,24 @@ function stamp() {
  * 全量物化：还原不该存在的 → 按当前开关重放 → 写盘。
  * 两阶段：先算完整计划（任何冲突都不写），再统一落盘。
  */
-export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null } = {}) {
-    const report = { ok: true, dryRun, changed: [], restored: [], skipped: [], errors: [] };
+export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict = false, viaProxy = false } = {}) {
+    const report = { ok: true, dryRun, changed: [], restored: [], skipped: [], errors: [], skippedUnsupported: [], skippedProxy: [] };
     const stVersion = stVersionOf(ST_ROOT);
     if (!stVersion) return { ...report, ok: false, reason: 'st-version-unknown' };
 
     const patches = loadPatches(ROOT);
     const isEnabled = enabledIds(ROOT);
-    const active = patches.filter((p) => isEnabled(p.id));
-    const unsupported = active.filter((p) => !supportedBy(p, stVersion));
-    if (unsupported.length) {
-        // 版本闸门：不在已审计区间 → 一个补丁都不打
+    const enabled = patches.filter((p) => isEnabled(p.id));
+    const unsupported = enabled.filter((p) => !supportedBy(p, stVersion));
+    const proxyOnly = enabled.filter((p) => p.requiresProxy === true);
+    // 版本闸门：没审计过的补丁一个都不打。strict 时整次拒绝；默认只跳过它们并把「跳过了哪些」报出来，
+    // 这样刚装好的机器在新版酒馆上不会盲目全打，也不会因为一个没审计的补丁就整块失效。
+    if (unsupported.length && strict) {
         return { ...report, ok: false, reason: 'version-gate', unsupported: unsupported.map((p) => p.id) };
     }
+    report.skippedUnsupported = unsupported.map((p) => p.id);
+    report.skippedProxy = proxyOnly.filter((p) => viaProxy !== true).map((p) => p.id);
+    const active = enabled.filter((p) => !unsupported.includes(p) && (p.requiresProxy !== true || viaProxy === true));
     // 补丁之间有依赖（比如 defer-heavy-init 的锚点是 parallel-startup-init 改出来的）：
     // 前置被关掉时套不上，报「依赖没开」比笼统的 anchor-missing 有用
     const activeIds = new Set(active.map((p) => p.id));
@@ -380,7 +386,7 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null } = {})
     if (!report.ok) return { ...report, plan: plan.map((p) => `${p.kind}:${p.target}`) };
     if (!plan.length) {
         // 没有补丁也没有 journal：多半是 --root 指错了
-        if (!active.length && !Object.keys(journal.files).length) {
+        if (!patches.length && !Object.keys(journal.files).length) {
             return { ...report, ok: false, reason: 'no-patches-found' };
         }
     }
@@ -624,6 +630,8 @@ const isMain = (() => {
 if (isMain) {
     cli();
 }
+
+
 
 
 

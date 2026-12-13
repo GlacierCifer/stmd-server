@@ -96,7 +96,7 @@ node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁�
 | st-6250-card-replace | 1.16.0-1.19.1 |
 | defer-heavy-init / ext-js-cache-bust / parallel-activate-extensions / parallel-startup-init | 1.17.0-1.19.1 |
 | openai-presets-lazy-server / quick-reply-reuse / settings-payload-cache / themes-lazy-client / themes-lazy-server / world-info-reuse | 1.12.14-1.19.1 |
-| persona-avatar-lazy | 1.19.1 |
+| persona-avatar-lazy | 1.19.1-1.19.1 |
 
 > 已删除 4 个补丁，都不再需要改酒馆源码：
 > - 生成相关 3 个（`gen-capture-server` / `gen-keepalive-openai` / `gen-stop-notify`）：

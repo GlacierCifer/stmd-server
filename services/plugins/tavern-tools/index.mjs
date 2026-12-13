@@ -718,6 +718,27 @@ export async function init(router) {
         }
     });
 
+    // ── 分组总开关（启动加速补丁 / iOS 修复各一个）──────────
+    // 面板上那一组只需要一个「总开/总关」，逐个补丁的细项收进折叠里。
+    router.post('/patches/group', (req, res) => {
+        const group = String(req.body?.group || '');
+        const enabled = req.body?.enabled !== false;
+        const dryRun = req.body?.dryRun === true;
+        if (!['perf', 'ios'].includes(group)) return res.status(400).json({ ok: false, reason: 'bad-group' });
+        const list = listPatches(ROOT, ST_ROOT, { group });
+        if (!list.length) return res.status(409).json({ ok: false, reason: 'no-patches' });
+        if (!dryRun) {
+            for (const patch of list) materialize.setEnabled(ROOT, patch.id, enabled);
+        }
+        const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+        const report = enabled
+            ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy })
+            : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
+        res.status(report.ok ? 200 : 409).json({
+            ...report, group, enabled, materialized: true, dryRun,
+            needsReload: true, needsRestart: true, version: VERSION,
+        });
+    });
     router.post('/patches/mode', (req, res) => {
         const mode = String(req.body?.mode || '');
         const dryRun = req.body?.dryRun === true;
@@ -725,8 +746,9 @@ export async function init(router) {
             return res.status(400).json({ ok: false, reason: 'bad-mode' });
         }
         try {
+            const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
             const report = mode === 'materialized'
-                ? materialize.materialize(ROOT, ST_ROOT, { dryRun })
+                ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy })
                 : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
             res.status(report.ok ? 200 : 409).json({
                 ...report,
@@ -751,7 +773,8 @@ export async function init(router) {
         const mat = materializedState();
         if (mat.active) {
             if (!dryRun) materialize.setEnabled(ROOT, id, true);
-            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun });
+            const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy });
             return res.status(report.ok ? 200 : 409).json({
                 ...report, id, direction: 'apply', materialized: true, dryRun,
                 needsReload: true, needsRestart: true, version: VERSION,
@@ -773,7 +796,8 @@ export async function init(router) {
         if (mat.active) {
             // 关掉一个补丁 = 还原原版 → 按当前开关全量重放（同一文件上的其它补丁不能丢）
             if (!dryRun) materialize.setEnabled(ROOT, id, false);
-            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun });
+            const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy });
             return res.status(report.ok ? 200 : 409).json({
                 ...report, id, direction: 'revert', materialized: true, dryRun,
                 needsReload: true, needsRestart: true, version: VERSION,
@@ -1062,6 +1086,7 @@ export async function init(router) {
 export function exit() {
     running = false;
 }
+
 
 
 
