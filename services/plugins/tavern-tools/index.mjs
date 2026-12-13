@@ -1234,6 +1234,21 @@ export async function init(router) {
     // 而列表里显示尺寸只有几十像素。转 256 宽 WebP 后单张约 25 KB。
     const AVATAR_DIR = path.join(ST_ROOT, 'data', USER_DIR, 'User Avatars');
     const THUMB_DIR = path.join(ROOT, 'cache', 'avatar-thumbs');
+    // 缩图缓存按文件时间 30 天清一次：头像换了之后旧 mtime 的缩图不会再被访问，
+    // 不清会一直占盘（每张 7–25 KB × 人数 × 宽度档）。删掉也只是下次按需重转。
+    try {
+        const cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
+        for (const entry of fs.readdirSync(THUMB_DIR, { withFileTypes: true })) {
+            if (!entry.isDirectory()) continue;
+            const dir = path.join(THUMB_DIR, entry.name);
+            for (const name of fs.readdirSync(dir)) {
+                const full = path.join(dir, name);
+                try {
+                    if (fs.statSync(full).mtimeMs < cutoff) fs.unlinkSync(full);
+                } catch { /* 单个删不掉不影响启动 */ }
+            }
+        }
+    } catch { /* 还没有缓存目录 */ }
     const thumbInflight = new Map();
     let thumbSeq = 0;
     router.get('/avatar-thumb', async (req, res) => {

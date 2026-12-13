@@ -17,6 +17,7 @@ GET /blur/_health                                    体检：缓存条目 / 体
 import hashlib
 import json
 import os
+import re
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +31,9 @@ MAX_MB = int(os.environ.get("TT_BLUR_MAX_MB", "160"))
 MAX_FILES = int(os.environ.get("TT_BLUR_MAX_FILES", "120"))
 MAX_RADIUS, MAX_WIDTH, MAX_HEIGHT = 200.0, 3000, 6000
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".jfif"}
+# 缓存目录不是 blur 独占：bg-shrink 的锁文件（cache/bg-shrink.lock）也在这。
+# 淘汰只认自己生成的 16 位 hex 文件名，否则会把别人的文件按 atime 删掉。
+CACHE_RE = re.compile(r"^[0-9a-f]{16}\.jpg$")
 
 os.makedirs(CACHE_DIR, exist_ok=True)
 BG_REAL = os.path.realpath(BG_DIR)
@@ -38,6 +42,8 @@ BG_REAL = os.path.realpath(BG_DIR)
 def prune():
     entries = []
     for name in os.listdir(CACHE_DIR):
+        if not CACHE_RE.match(name):
+            continue
         p = os.path.join(CACHE_DIR, name)
         try:
             st = os.stat(p)
@@ -138,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
 
         # ---- 体检 ----
         if name == "_health":
-            files = os.listdir(CACHE_DIR)
+            files = [f for f in os.listdir(CACHE_DIR) if CACHE_RE.match(f)]
             total = sum(os.path.getsize(os.path.join(CACHE_DIR, f)) for f in files)
             return self.json({"ok": True, "entries": len(files), "bytes": total,
                               "bg_dir": BG_DIR, "cache_dir": CACHE_DIR})
