@@ -173,6 +173,23 @@ function runScript(args) {
     });
 }
 
+/**
+ * 异步跑一个命令（不阻塞事件循环）。凡是可能在请求路径里跑几百毫秒以上的子进程都走这里：
+ * spawnSync 会把酒馆主线程卡住，同一进程里的生成 SSE 会跟着停。
+ */
+function runCommand(cmd, args, timeoutMs) {
+    return new Promise((resolve) => {
+        let out = '';
+        let err = '';
+        const child = spawn(cmd, args);
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, timeoutMs);
+        child.stdout.on('data', (chunk) => { out += chunk; });
+        child.stderr.on('data', (chunk) => { err += chunk; });
+        child.on('error', (error) => { clearTimeout(timer); resolve({ code: -1, out, err: String(error.message) }); });
+        child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
+    });
+}
+
 /** 同源探一下本机某个端口上的服务（供 capabilities 用，超时很短）。 */
 async function probeLocal(url, timeoutMs = 1500) {
     try {
@@ -305,7 +322,9 @@ export async function init(router) {
         };
 
         // 人设（用户）头像：前端做懒加载 + 缩图，这里只统计张数与体积（只 stat 目录，不读图片内容）
-        const personaDir = path.join(ST_ROOT, 'data', USER_DIR, 'avatars');
+        // 目录名必须与酒馆一致：ST 1.19.1 的 directories.avatars = 'User Avatars'
+        // （见 src/constants.js）。写成 'avatars' 会恒报 0 张，前端「真实统计」永远不出现。
+        const personaDir = path.join(ST_ROOT, 'data', USER_DIR, 'User Avatars');
         const personaFiles = flatFiles(personaDir).filter((item) => /\.(png|jpe?g|webp|gif)$/i.test(item.name));
         const personaBytes = personaFiles.reduce((sum, item) => {
             try { return sum + fs.statSync(path.join(personaDir, item.name)).size; } catch { return sum; }
@@ -644,16 +663,53 @@ export async function init(router) {
             commit: commit.ok ? commit.out : '',
         };
     };
-    /** 官方 tag 列表（10 分钟缓存；ls-remote 走网络）。 */
+    /**
+     * 异步跑一条 git 命令。网络类命令（ls-remote / fetch）必须走这里：
+     * spawnSync 会把酒馆主线程整个卡住（这个进程还要转发生成 SSE），
+     * 弱网时 `git ls-remote` 能挂到超时，界面表现就是"整站卡死"。
+     */
+    const gitOut = (args, timeout = 15000) => new Promise((resolve) => {
+        let out = '';
+        let err = '';
+        const child = spawn('git', ['-C', ST_ROOT, ...args]);
+        const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, timeout);
+        child.stdout.on('data', (chunk) => { out += chunk; });
+        child.stderr.on('data', (chunk) => { err += chunk; });
+        child.on('error', (error) => { clearTimeout(timer); resolve({ ok: false, out, err: String(error.message) }); });
+        child.on('close', (code) => { clearTimeout(timer); resolve({ ok: code === 0, out, err }); });
+    });
+    let tavernTagsInflight = null;
+    /**
+     * 官方 tag 列表：成功缓存 10 分钟；失败缓存 2 分钟（否则每次开面板都重撞网络）。
+     * 同一时刻只允许一个 ls-remote 在飞，避免面板连点/多标签各开一个 git 进程。
+     */
     const officialTags = async () => {
-        if (Date.now() - tavernTagsCache.at < 10 * 60 * 1000 && tavernTagsCache.tags.length) return tavernTagsCache;
-        const result = gitIn(['ls-remote', '--tags', 'origin'], 60000);
-        const tags = result.out.split('\n')
-            .map((line) => (line.split('refs/tags/')[1] || '').trim())
-            .filter((tag) => SEMVER_RE.test(tag));
-        const sorted = [...new Set(tags)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
-        if (sorted.length) tavernTagsCache = { at: Date.now(), tags: sorted };
-        return tavernTagsCache;
+        const ttl = tavernTagsCache.error ? 2 * 60 * 1000 : 10 * 60 * 1000;
+        if (tavernTagsCache.at && Date.now() - tavernTagsCache.at < ttl) return tavernTagsCache;
+        if (tavernTagsInflight) return tavernTagsInflight;
+        const pending = (async () => {
+            const result = await gitOut(['ls-remote', '--tags', 'origin'], 15000);
+            const tags = String(result.out || '').split('\n')
+                .map((line) => (line.split('refs/tags/')[1] || '').trim())
+                .filter((tag) => SEMVER_RE.test(tag));
+            const sorted = [...new Set(tags)].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+            tavernTagsCache = sorted.length
+                ? { at: Date.now(), tags: sorted }
+                : {
+                    at: Date.now(),
+                    tags: [],
+                    error: result.ok
+                        ? '远端没有可用的版本 tag'
+                        : (result.err || 'git ls-remote 失败').trim().slice(-300),
+                };
+            return tavernTagsCache;
+        })();
+        tavernTagsInflight = pending;
+        try {
+            return await pending;
+        } finally {
+            if (tavernTagsInflight === pending) tavernTagsInflight = null;
+        }
     };
 
     router.get('/update/tavern', async (_req, res) => {
@@ -665,6 +721,7 @@ export async function init(router) {
             const cache = await officialTags();
             latest = cache.tags[cache.tags.length - 1] || '';
             tags = cache.tags.slice(-6).reverse();
+            tagsError = cache.error || '';
         } catch (error) {
             tagsError = String(error?.message || error);
         }
@@ -1177,39 +1234,68 @@ export async function init(router) {
     // 而列表里显示尺寸只有几十像素。转 256 宽 WebP 后单张约 25 KB。
     const AVATAR_DIR = path.join(ST_ROOT, 'data', USER_DIR, 'User Avatars');
     const THUMB_DIR = path.join(ROOT, 'cache', 'avatar-thumbs');
-    router.get('/avatar-thumb', (req, res) => {
+    const thumbInflight = new Map();
+    let thumbSeq = 0;
+    router.get('/avatar-thumb', async (req, res) => {
         const file = String(req.query?.file || '');
         const width = Math.max(64, Math.min(512, Number(req.query?.w) || 256));
         if (!file || /[\\/]/.test(file) || !/\.png$/i.test(file)) return res.status(400).json({ ok: false, reason: 'bad-file' });
         const src = path.join(AVATAR_DIR, file);
-        if (!fs.existsSync(src)) return res.status(404).json({ ok: false, reason: 'not-found' });
-        let stat;
-        try { stat = fs.statSync(src); } catch { return res.status(404).json({ ok: false, reason: 'stat-failed' }); }
         const base = path.basename(file, path.extname(file));
         const outDir = path.join(THUMB_DIR, String(width));
-        // 缓存名带 mtime：同名覆盖（比如 user-default.png）会自动失效
-        const outFile = path.join(outDir, `${base}.${Math.round(stat.mtimeMs)}.webp`);
         // 时间戳命名的原图是内容寻址，可以永久缓存；固定名（user-default）短缓存
         const longLived = /^\d+-$/.test(base) || /^\d{10,}$/.test(base);
-        const send = () => {
+        const send = (outFile) => {
             res.setHeader('content-type', 'image/webp');
             res.setHeader('cache-control', longLived ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
             res.sendFile(outFile);
         };
-        if (fs.existsSync(outFile)) return send();
-        try {
-            fs.mkdirSync(outDir, { recursive: true });
-            const result = spawnSync(PY, [path.join(ROOT, 'services', 'avatar-thumb.py'), src, outFile, String(width)], {
-                encoding: 'utf8',
-                timeout: 20000,
-            });
-            if (result.status !== 0 || !fs.existsSync(outFile)) {
-                return res.status(500).json({ ok: false, reason: 'convert-failed', detail: String(result.stderr || '').slice(0, 200) });
+        const cached = () => {
+            try {
+                const stat = fs.statSync(src);
+                // 缓存名带 mtime：同名覆盖（比如 user-default.png）会自动失效
+                const outFile = path.join(outDir, `${base}.${Math.round(stat.mtimeMs)}.webp`);
+                // 0 字节 = 上次转换被中断留下的坏文件，重转
+                if (fs.existsSync(outFile) && fs.statSync(outFile).size > 0) return outFile;
+                return { outFile, missing: true };
+            } catch {
+                return null;
             }
-            return send();
-        } catch (error) {
-            return res.status(500).json({ ok: false, reason: 'convert-error', detail: String(error?.message || error) });
+        };
+        const hit = cached();
+        if (typeof hit === 'string') return send(hit);
+        if (!hit) return res.status(404).json({ ok: false, reason: 'not-found' });
+
+        const convert = async () => {
+            fs.mkdirSync(outDir, { recursive: true });
+            const tmp = path.join(outDir, `.${base}.${process.pid}.${(thumbSeq += 1)}.tmp`);
+            try {
+                // 异步转图：一张 512px PNG 用 Pillow 要几百毫秒，spawnSync 会卡住整个酒馆
+                const result = await runCommand(PY, [path.join(ROOT, 'services', 'avatar-thumb.py'), src, tmp, String(width)], 20000);
+                if (result.code !== 0 || !fs.existsSync(tmp) || fs.statSync(tmp).size === 0) {
+                    throw new Error(result.err || 'convert-failed');
+                }
+                // 先写临时文件再改名：超时/并发不会在缓存路径上留下截断的 WebP
+                fs.renameSync(tmp, hit.outFile);
+            } finally {
+                try { fs.unlinkSync(tmp); } catch { /* 已被 rename 或没生成 */ }
+            }
+        };
+
+        // 同一个缩图并发请求只跑一次 Python
+        let job = thumbInflight.get(hit.outFile);
+        if (!job) {
+            job = convert();
+            thumbInflight.set(hit.outFile, job);
         }
+        try {
+            await job;
+        } catch (error) {
+            return res.status(500).json({ ok: false, reason: 'convert-failed', detail: String(error?.message || error).slice(0, 200) });
+        } finally {
+            if (thumbInflight.get(hit.outFile) === job) thumbInflight.delete(hit.outFile);
+        }
+        return send(hit.outFile);
     });
     router.post('/telemetry/event', (req, res) => {
         const events = Array.isArray(req.body?.events) ? req.body.events : [];

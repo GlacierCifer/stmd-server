@@ -1,3 +1,22 @@
+## 0.8.19 — 2026-12-13
+
+### 修复
+- **背景压缩会把原图备份覆盖掉（数据不可逆）**：一张图压完仍超限时，下一轮会把压缩产物当成"原图"写进备份，真原件永久丢失；而且每轮都以 q85 重新编码，画质一代代掉。现在备份永不覆盖比它大的文件；压完不缩小 2% 就丢弃结果、保留原图；试过又压不动的文件记进 `state/bg-shrink-skip.json`（按大小+时间戳），不再反复重试。
+- **手动跑 `install.sh` 必挂在 config 校验**：校验用的是 devDependency `js-yaml`，酒馆 1.19.1 的 `node_modules` 里只有 `yaml`（`npm install --omit=dev` 后 js-yaml 不存在）。结果改完 config 就 `die`，`render_systemd` / `apply_nginx` 全不执行，留下一半安装。现在优先用 `yaml`，两个都没有就只警告不退出。
+- **人设头像统计恒为 0**：`/status` 读的是 `data/<user>/avatars`，酒馆实际目录是 `User Avatars`（`src/constants.js`）。0.8.18 新加的 `capabilities.personaAvatar` 因此一直报 0 张，前端的「真实统计」永远不出现。
+- **升级页的官方 tag 查询会卡死酒馆主线程**：`git ls-remote` 用 `spawnSync`（超时 60s）跑在请求里，弱网时整个进程（含生成 SSE）都停。现在是异步 spawn（15s）、同一时刻只飞一个、失败缓存 2 分钟，失败原因回传给面板。
+- **补丁替换会把 `$&` / `$1` 展开**：`String.replace` 的字符串替换模式会把补丁 `after` 文本里的 `$` 当捕获组展开（实测 `$&` 会变成锚点原文）。改成函数替换；酒馆源码里 `'$1'` 这类写法很常见。
+- **头像缩图阻塞事件循环、还可能留坏缓存**：`/avatar-thumb` 原来在请求里 `spawnSync` 跑 Pillow（最长 20s），首屏十几张头像就是连续卡顿；Python 直接写目标文件，超时/并发会留下截断 WebP 并被 `immutable` 缓存。现在异步 spawn、同一缩图并发只转一次、先写临时文件再原子改名，0 字节缓存自动重转。
+- **设置跨会话复用：新设备首屏多等一次指纹**：没有缓存时也先等 `/settings/hash`（最多 3s）才开始下载设置。现在无缓存直接下载，指纹并行算、存缓存放 `waitUntil` 后台完成。
+- **备份清理会把「数不出消息数」的备份永久删**：`countMessages` 读失败返回 `-1`，旧逻辑把第二份起的 `-1` 当成「同长度的重复份」。现在 `-1` 一律保留（宁可超保留数）。
+- **扩展「变浅」fetch 失败后仍清 reflog + gc**：既没变成浅克隆，又把不可达对象和回滚点删了。现在 fetch 失败就停手并如实报错。
+- **`install.sh` 自动找酒馆目录可能选中备份副本**：`sort -V -r` 会把 `SillyTavern-1.19.0-backup` 排在正式目录前（挂载插件、改 config 都指到副本）。现在先排除 `*backup* / *bak* / *copy* / *old* / *changes*`。
+
+### 测试
+- `tools/test-materialize.mjs` 增加「替换文本含 `$`」用例（18 项）。
+- 新增 `tools/test-bg-shrink.mjs`（5 项）：压小才替换、原图备份不可被压缩版覆盖、压不动不重试、不留临时文件；没有 Python + Pillow 时自动 skip。
+- 新增 `tools/test-backups.mjs`（5 项）：消息数计算、只认备份文件名、`-1` 不删、同长度去重。
+
 ## 0.8.17 — 2026-12-13
 
 ### 新增

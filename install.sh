@@ -98,7 +98,12 @@ detect_st() {
     if [ -z "$ST" ]; then
         # 不能只看目录名：机器上常有 SillyTavern-backup / -backend-changes 这类备份目录。
         # 判据是「同时有 server.js 和 data/」，再按版本号从新到旧挑第一个。
+        # 但 `sort -V -r` 会把 `SillyTavern-1.19.0-backup` 排在 `SillyTavern-1.19.1` 前面，
+        # 所以先把备份/副本类名字排除掉（全量 cp -a 出来的副本同样有 server.js + data/）。
         for d in $(ls -d /root/SillyTavern-* /opt/SillyTavern-* 2>/dev/null | sort -V -r); do
+            case "$(basename "$d")" in
+                *backup*|*bak*|*copy*|*old*|*changes*) continue ;;
+            esac
             if [ -f "$d/server.js" ] && [ -d "$d/data" ]; then
                 ST="$d"
                 break
@@ -310,9 +315,22 @@ for i, line in enumerate(lines):
 open(path, 'w', encoding='utf-8').write('\n'.join(lines))
 print('changed lines:', changed)
 PY
-    if ! node -e "const yaml=require(process.argv[1]+'/node_modules/js-yaml');yaml.load(require('fs').readFileSync(process.argv[2],'utf8'))" "$ST" "$cfg" >/dev/null 2>&1; then
-        cp -a "$backup" "$cfg"
-        die "改完 config.yaml 解析失败，已还原（$backup）"
+    # 校验器优先用酒馆的生产依赖 yaml（1.19.1 的 dependencies 里只有它；js-yaml 是 dev 包，
+    # npm install --omit=dev 之后根本不存在）。两个都没有时就跳过校验：没装成模块不是配置写坏了，
+    # 不能因为"校验器缺失"把整个安装 die 在 systemd / nginx 之前，还留下装一半的状态。
+    local yaml_mod=""
+    if [ -f "$ST/node_modules/yaml/package.json" ]; then
+        yaml_mod="yaml"
+    elif [ -f "$ST/node_modules/js-yaml/package.json" ]; then
+        yaml_mod="js-yaml"
+    fi
+    if [ -n "$yaml_mod" ]; then
+        if ! node -e "const m=require(process.argv[1]+'/node_modules/'+process.argv[3]);(m.parse||m.load)(require('fs').readFileSync(process.argv[2],'utf8'))" "$ST" "$cfg" "$yaml_mod" >/dev/null 2>&1; then
+            cp -a "$backup" "$cfg"
+            die "改完 config.yaml 解析失败，已还原（$backup）"
+        fi
+    else
+        warn "找不到 yaml 模块，跳过 config.yaml 解析校验（已备份到 $backup）"
     fi
     ok "config：numberOfBackups=20 / maxTotalBackups=200（备份 $backup）"
     warn "config 改动要重启酒馆才生效"

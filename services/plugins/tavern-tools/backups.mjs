@@ -108,6 +108,12 @@ export function planPrune(groups, { keep = 5, minAgeMs = 30_000, now = Date.now(
                 if (file.messages >= 0) seen.add(file.messages);
                 continue;
             }
+            // 数不出消息数（读失败/权限/刚好被酒馆删掉）：不能当成「同长度的重复份」永久删，
+            // 这是用户仅剩的一份，宁可超保留数也留着
+            if (file.messages < 0) {
+                kept.push(file);
+                continue;
+            }
             if (seen.has(file.messages)) {
                 toDelete.push(file);
                 continue;

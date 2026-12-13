@@ -208,10 +208,14 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
             report('shallow', true, `会 git fetch --depth=1 origin ${branch} 并清 reflog（历史不可回滚）`);
         } else {
             const fetch = await run('git', ['fetch', '--depth=1', 'origin', branch], target.path, 300_000);
-            await run('git', ['reflog', 'expire', '--expire=now', '--all'], target.path);
-            const gc = await run('git', ['gc', '--prune=now', '--aggressive', '--quiet'], target.path, 300_000);
-            report('shallow', fetch.code === 0 && gc.code === 0,
-                fetch.code === 0 ? '历史已裁到 1 层' : (fetch.err || 'fetch 失败'));
+            // fetch 失败时绝不能清 reflog / gc：既没变浅，又把不可达对象和回滚点全删了
+            if (fetch.code !== 0) {
+                report('shallow', false, fetch.err || 'fetch 失败');
+            } else {
+                await run('git', ['reflog', 'expire', '--expire=now', '--all'], target.path);
+                const gc = await run('git', ['gc', '--prune=now', '--aggressive', '--quiet'], target.path, 300_000);
+                report('shallow', gc.code === 0, gc.code === 0 ? '历史已裁到 1 层' : (gc.err || 'gc 失败'));
+            }
         }
     }
 

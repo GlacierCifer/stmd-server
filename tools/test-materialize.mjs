@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { materialize, revertAll, status } from '../services/plugins/tavern-tools/materialize.mjs';
+import { applyPatch } from '../services/plugins/tavern-tools/boot/engine.mjs';
 import * as safeFs from '../services/plugins/tavern-tools/safeFs.mjs';
 
 const argv = process.argv.slice(2);
@@ -274,6 +275,18 @@ test('旧文件补丁模式留下的改动（无标记、无 journal）：不能
     const off = revertAll(ROOT, ST);
     assert.equal(off.ok, false);
     assert.ok((off.unmanaged || []).includes(target), JSON.stringify(off.unmanaged));
+});
+
+test('补丁替换文本含 $：不能被当成替换模式展开', () => {
+    // 字符串版 String.replace 会把 $& / $1 / $` 展开成锚点或捕获组；
+    // 酒馆源码里 `'$1'` 这类写法很常见，必须走函数替换。
+    const patch = {
+        id: 'dollar',
+        hunks: [{ before: 'const anchor = 1;', after: 'const dollar = "$& $1 $$ $`";' }],
+    };
+    const result = applyPatch('head\nconst anchor = 1;\ntail', patch);
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.text, 'head\nconst dollar = "$& $1 $$ $`";\ntail');
 });
 
 for (const item of queue) {

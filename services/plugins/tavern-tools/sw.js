@@ -52,7 +52,7 @@ self.addEventListener('fetch', (event) => {
     }
     if (url.origin !== self.location.origin) return;
     if (url.pathname === GET_PATH) {
-        event.respondWith(serveSettings(request));
+        event.respondWith(serveSettings(request, event));
     }
 });
 
@@ -106,7 +106,7 @@ async function store(cache, text, hash) {
     return response;
 }
 
-async function serveSettings(request) {
+async function serveSettings(request, event) {
     let cache = null;
     try {
         cache = await caches.open(CACHE);
@@ -121,8 +121,27 @@ async function serveSettings(request) {
         cached = null;
     }
 
+    // 没有缓存（新设备 / 清过缓存）：别先等指纹再下载——那是一整次往返，
+    // 弱网下最多 3 秒，而设置决定首屏。直接下载，指纹并行算，存缓存放后台。
+    if (!cached) {
+        const hashPromise = remoteHash();
+        const response = await fetch(request);
+        if (response.ok) {
+            const copy = response.clone();
+            const keep = (async () => {
+                try {
+                    const hash = await hashPromise;
+                    if (!hash) return;
+                    await store(cache, await copy.text(), hash);
+                } catch { /* 存不了就算了，页面已经拿到正常响应 */ }
+            })();
+            try { event?.waitUntil(keep); } catch { /* 测试环境没有 event */ }
+        }
+        return response;
+    }
+
     const hash = await remoteHash();
-    if (cached && hash && cached.headers.get('x-stmd-hash') === hash && isFresh(cached.headers.get('x-stmd-at'))) {
+    if (hash && cached.headers.get('x-stmd-hash') === hash && isFresh(cached.headers.get('x-stmd-at'))) {
         return cached;
     }
 

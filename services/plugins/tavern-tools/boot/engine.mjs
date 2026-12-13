@@ -131,7 +131,9 @@ export function applyPatch(text, patch) {
     for (const hunk of patch.hunks) {
         if (out.includes(hunk.after)) continue; // 已经打过了（幂等）
         if (!out.includes(hunk.before)) return { ok: false, reason: `anchor missing in ${patch.id}` };
-        out = out.replace(hunk.before, hunk.after);
+        // 用函数替换：字符串替换会把 after 里的 `$&` / `$1` / `$'` 当替换模式展开
+        // （补丁文本来自酒馆源码，`'$1'` 这种写法很常见，直接传字符串会改坏代码）
+        out = out.replace(hunk.before, () => hunk.after);
     }
     return { ok: true, text: out };
 }
