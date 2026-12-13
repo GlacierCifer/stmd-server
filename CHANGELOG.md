@@ -1,3 +1,9 @@
+## 0.8.36 — 2026-12-13
+
+### 回滚
+- 撤回 Early Bridge 的“38 个扩展 manifest 全部预取”：实测把首屏从 ~18s 拖到 ~51s，
+  并发小请求反而抢带宽；扩展 discover 仍预取，manifest 交给酒馆按需加载。
+
 ## 0.8.35 — 2026-12-13
 
 ### 优化
@@ -495,4 +501,3 @@
 - 把 `/tt-maintenance/` 并进插件（`/api/plugins/tavern-tools/dedupe/*`），
   这样新装的人完全不用碰 nginx。
 - 前端切到 capabilities 探测（现在 1.11.0 还是按三条独立路径探的）。
-
