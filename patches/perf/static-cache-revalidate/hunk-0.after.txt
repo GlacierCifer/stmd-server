@@ -1,8 +1,0 @@
-app.use(express.static(path.join(serverDirectory, 'public'), {
-    setHeaders: (response, filePath) => {
-        // [tavern-tools] 静态资源用旧副本秒开、后台验证；HTML / JSON / user.css 不缓存，
-        // 避免升级后一直拿旧页面或旧主题。
-        if (/\.(?:html?|json)$/i.test(filePath) || /(?:^|[\\/])user\.css$/i.test(filePath)) return;
-        response.setHeader('Cache-Control', 'public, max-age=0, stale-while-revalidate=86400');
-    },
-}));
