@@ -136,6 +136,8 @@ export async function gitInfo(dir) {
     const branch = await run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], dir, 10_000);
     return {
         branch: branch.code === 0 ? branch.out.trim() : null,
+        // 已经是浅克隆（depth=1）的仓库没有历史可裁：读 .git/shallow 比再起一个 git 进程便宜
+        shallow: fs.existsSync(path.join(dir, '.git', 'shallow')),
         sizeKB: info['size'] ?? null,
         inPackKB: info['size-pack'] ?? null,
         count: info['count'] ?? null,
@@ -167,13 +169,24 @@ export async function scan(ST_ROOT, userDir, name) {
         },
         junkExamples: parts.junkFiles,
         git,
-        // 预估：gc 通常能压掉 git 目录的一部分；变浅会把历史压到接近一次检出的大小
-        estimate: {
-            gcMB: target.isRepo ? mb(parts.git * 0.35) : 0,
-            shallowMB: target.isRepo ? mb(Math.max(0, parts.git - parts.source * 1.2)) : 0,
-            nodeModulesMB: mb(parts.nodeModules),
-            junkMB: mb(parts.junk),
-        },
+        // 预估都尽量用「可核实的事实」，不再拍脑袋按比例乘：
+        //   gc：只算松散对象（count-objects 的 size）。它一定会被压进 pack，
+        //       实测还会顺带清掉一些不可达对象，所以这个数是保守下限。
+        //   shallow：已经是浅克隆的仓库没有历史可裁（以前会在这里报几十 MB，纯属骗人）。
+        estimate: (() => {
+            const looseMB = Number.isFinite(Number(git?.sizeKB)) && git?.sizeKB !== null
+                ? Number((Number(git.sizeKB) / 1024).toFixed(2))
+                : 0;
+            const junkMB = mb(parts.junk);
+            return {
+                gcMB: target.isRepo ? looseMB : 0,
+                shallowMB: target.isRepo && !git?.shallow ? mb(Math.max(0, parts.git - parts.source * 1.2)) : 0,
+                nodeModulesMB: mb(parts.nodeModules),
+                junkMB,
+                // 「安全可省」= 不动 git 历史就能拿回的空间，前端按它排序
+                safeMB: Number((looseMB + junkMB).toFixed(2)),
+            };
+        })(),
     };
 }
 
@@ -312,4 +325,3 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
         results,
     };
 }
-
