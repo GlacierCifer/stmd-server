@@ -57,7 +57,7 @@ test('读不出消息数的备份不能因为「长度相同」被永久删', ()
     assert.equal(plan.chats[0].kept, 3);
 });
 
-test('正常去重：同消息数的旧份删掉，新的保留', () => {
+test('正常去重：条数与大小都相同的旧份删掉，新的保留', () => {
     const entries = [
         { name: 'a', key: 'k', path: '/a', mtime: 3000, size: 10, messages: 5 },
         { name: 'b', key: 'k', path: '/b', mtime: 2000, size: 10, messages: 5 },
@@ -68,5 +68,16 @@ test('正常去重：同消息数的旧份删掉，新的保留', () => {
     assert.equal(plan.savedBytes, 10);
 });
 
+test('条数相同但大小不同 = 内容不同，不能当重复删', () => {
+    // 改一个字 / 重生成一条 / 换 swipe，条数都不变 —— 旧逻辑会把「改之前」那份删掉
+    const entries = [
+        { name: 'new', key: 'k', path: '/new', mtime: 3000, size: 900, messages: 5 },
+        { name: 'old', key: 'k', path: '/old', mtime: 2000, size: 850, messages: 5 },
+    ];
+    const plan = planPrune(new Map([['k', entries]]), { keep: 5, minAgeMs: 0, now: 100000 });
+    assert.deepEqual(plan.toDelete, [], '两份都要留着');
+    assert.equal(plan.chats[0].kept, 2);
+});
+
 fs.rmSync(tmp, { recursive: true, force: true });
-console.log(`\n${passed}/5 项通过`);
+console.log(`\n${passed}/6 项通过`);

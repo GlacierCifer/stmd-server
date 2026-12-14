@@ -4,9 +4,9 @@
  * 酒馆自己的策略（`src/util.js:removeOldBackups`）是「每个聊天按 mtime 留最新 N 份」，
  * 不看内容。于是同一长度的备份会互相挤占名额：实测 5 份里只有 3 种长度、2 份是重复。
  *
- * 这里按「每个聊天最多保留 K 份、且尽量是不同长度的」：
- *   1. 永远保留最新一份（哪怕长度与上一份相同）；
- *   2. 从新到旧看，长度没见过的保留（最多 K 个长度），见过的删；
+ * 这里按「每个聊天最多保留 K 份、且尽量不重复」：
+ *   1. 永远保留最新一份（哪怕与上一份完全一样）；
+ *   2. 从新到旧看，`条数 + 文件大小` 没见过的保留（最多 K 份），完全一致的删；
  *   3. 只处理 chat_<key>_<时间戳>.jsonl，其它文件不碰；
  *   4. 只删 30 秒前写入的，避开酒馆正在写盘的瞬间。
  *
@@ -99,13 +99,17 @@ export function planPrune(groups, { keep = 5, minAgeMs = 30_000, now = Date.now(
     for (const [key, files] of groups) {
         const kept = [];
         const seen = new Set();
+        // 判重键 = 消息条数 + 文件大小。
+        // 只看条数会误删：改一个字 / 重生成一条 / 换个 swipe 都不改变条数，
+        // 但那两份备份的内容完全不同 —— 被删掉的恰好是「改之前」唯一的那份。
+        const identity = (file) => `${file.messages}:${file.size}`;
         for (let i = 0; i < files.length; i += 1) {
             const file = files[i];
             const newest = i === 0;
             const fresh = now - file.mtime < minAgeMs;
             if (newest || fresh) {
                 kept.push(file);
-                if (file.messages >= 0) seen.add(file.messages);
+                if (file.messages >= 0) seen.add(identity(file));
                 continue;
             }
             // 数不出消息数（读失败/权限/刚好被酒馆删掉）：不能当成「同长度的重复份」永久删，
@@ -114,13 +118,13 @@ export function planPrune(groups, { keep = 5, minAgeMs = 30_000, now = Date.now(
                 kept.push(file);
                 continue;
             }
-            if (seen.has(file.messages)) {
+            if (seen.has(identity(file))) {
                 toDelete.push(file);
                 continue;
             }
             if (kept.length < keep) {
                 kept.push(file);
-                seen.add(file.messages);
+                seen.add(identity(file));
                 continue;
             }
             toDelete.push(file);
@@ -153,4 +157,3 @@ export function applyPrune(toDelete, { dryRun = true } = {}) {
     }
     return { deleted, failed, dryRun };
 }
-
