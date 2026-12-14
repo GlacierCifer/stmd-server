@@ -26,10 +26,28 @@ import { register as registerPresets } from '../services/plugins/tavern-tools/ro
 import { register as registerProxy } from '../services/plugins/tavern-tools/routes/proxy.mjs';
 import { register as registerBgShrink } from '../services/plugins/tavern-tools/routes/bg-shrink.mjs';
 import { register as registerSelfUpdate } from '../services/plugins/tavern-tools/routes/self-update.mjs';
+import { register as registerStatus } from '../services/plugins/tavern-tools/routes/status.mjs';
 import { scanBackups, planPrune, applyPrune } from '../services/plugins/tavern-tools/backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from '../services/plugins/tavern-tools/extensions.mjs';
 
 const VERSION = '9.9.9-test';
+
+/** 递归体积（status 里算头像目录用）：测试里给个够用的小实现。 */
+function dirMB(dir) {
+    let total = 0;
+    const walk = (current) => {
+        let items = [];
+        try { items = fs.readdirSync(current, { withFileTypes: true }); } catch { return; }
+        for (const item of items) {
+            if (item.isSymbolicLink()) continue;
+            const full = path.join(current, item.name);
+            if (item.isDirectory()) { walk(full); continue; }
+            try { total += fs.statSync(full).size; } catch { /* ignore */ }
+        }
+    };
+    walk(dir);
+    return Math.round((total / 1048576) * 10) / 10;
+}
 
 // ── 临时目录：只在这里造数据，跑完删掉
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-routes-'));
@@ -145,6 +163,9 @@ function buildRouter(overrides = {}) {
         cleanExtension,
         runScript: async () => ({ code: 0, output: '' }),
         canManageServices: false,
+        dirMB,
+        probeLocal: async () => ({ available: false, reason: '维护 API 没起（测试）' }),
+        shrink: path.join(root, 'no-such-shrink.py'),
         checkUpdate: async () => ({ ok: true }),
         applyUpdate: async () => ({ ok: true }),
         maybeRestart: async () => ({ ok: true }),
@@ -154,6 +175,13 @@ function buildRouter(overrides = {}) {
         ...overrides,
     };
     const router = makeRouter();
+    registerStatus(router, {
+        version: base.version, pluginId: base.pluginId, stRoot: base.stRoot, userDir: base.userDir,
+        root: base.root, here: base.here, backupDir: base.backupDir, keep: base.keep,
+        canManageServices: base.canManageServices, shrink: base.shrink,
+        runScript: base.runScript, probeLocal: base.probeLocal, dirMB: base.dirMB,
+        settingsFingerprint: base.settingsFingerprint,
+    });
     registerBgShrink(router, { version: base.version, runScript: base.runScript });
     registerBackups(router, {
         version: base.version, backupDir: base.backupDir, keep: base.keep, minAgeMs: base.minAgeMs,
@@ -187,6 +215,7 @@ console.log('routes/');
 test('注册的路径、方法、顺序与拆分前一致', () => {
     const router = buildRouter();
     assert.deepEqual(router.routes.map((item) => `${item.method} ${item.pattern}`), [
+        'GET /status',
         'GET /bg-shrink/status',
         'GET /bg-shrink/estimate',
         'POST /bg-shrink/run',
@@ -207,6 +236,43 @@ test('注册的路径、方法、顺序与拆分前一致', () => {
         'GET /blur/*',
         'ALL /maintenance/*',
     ]);
+});
+
+// ── 1b. /status：一次拿到完整能力表；不可用的必须带原因；60 秒内走缓存
+test('/status 返回完整能力表（不可用带原因），第二次走缓存', async () => {
+    fs.mkdirSync(path.join(userData, 'extensions'), { recursive: true });
+    const router = buildRouter();
+    const first = await invoke(router, 'GET', '/status');
+    assert.equal(first.statusCode, 200);
+    assert.equal(first.body.ok, true);
+    assert.equal(first.body.name, 'tavern-tools');
+    assert.equal(first.body.version, VERSION);
+    const caps = first.body.capabilities;
+    const keys = Object.keys(caps);
+    assert.ok(keys.length >= 16, `能力表项目太少：${keys.length}`);
+    for (const key of [
+        'bgShrink', 'dedupe', 'avatar', 'personaAvatar', 'backupPrune', 'extClean',
+        'selfUpdate', 'tavernUpdate', 'control', 'iosPatches', 'perfPatches',
+        'presetOnDemand', 'themeOnDemand', 'settingsCache', 'generation', 'telemetry',
+    ]) {
+        assert.ok(caps[key], `缺少能力 ${key}`);
+        assert.equal(typeof caps[key].available, 'boolean', `${key}.available 必须是布尔`);
+    }
+    // 没有背景压缩脚本、维护 API 不可用：不可用必须带原因，不能沉默
+    assert.equal(caps.bgShrink.available, false);
+    assert.ok(String(caps.bgShrink.reason || '').length > 0, 'bgShrink 不可用要给原因');
+    assert.equal(caps.dedupe.available, false);
+    assert.equal(caps.dedupe.reason, '维护 API 没起（测试）');
+    // 有扩展目录 → 清理能力可用
+    assert.equal(caps.extClean.available, true);
+    // 手动模式（canManageServices:false）：自更新 / 升级 / 服务控制都要明确标不可用
+    assert.equal(caps.selfUpdate.available, false);
+    assert.ok(/手动安装模式/.test(String(caps.selfUpdate.reason || '')));
+    assert.equal(caps.control.available, false);
+
+    const second = await invoke(router, 'GET', '/status');
+    assert.equal(second.body.ok, true);
+    assert.equal(typeof second.body.cachedAgeMs, 'number', '60 秒内应回缓存并带 cachedAgeMs');
 });
 
 // ── 2. /health：200 + ok:true + version
