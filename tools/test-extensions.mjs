@@ -12,6 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { listExtensions, resolveExtension, scan, clean } from '../services/plugins/tavern-tools/extensions.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-ext-'));
@@ -57,11 +58,21 @@ execFileSync('git', ['clone', '-q', '--depth=1', '--no-local', `file://${sourceR
 // ── 4. 全局目录下的内置扩展（非 git）不应该出现在列表里
 write(path.join(globalExt, 'assets', 'manifest.json'), '{}');
 
+// ── 5. 只在本地 commit 过、还没 gc 的仓库：全是松散对象（clone 出来的仓库则是打包好的）
+//      内容用随机字节：可压缩的东西压完只剩几 KB，count-objects 的 size 会取整成 0，测不出东西
+const looseRepo = path.join(userExt, 'LooseExt');
+fs.mkdirSync(looseRepo, { recursive: true });
+git(looseRepo, 'init', '-q', '-b', 'main');
+fs.writeFileSync(path.join(looseRepo, 'blob.bin'), randomBytes(3 * 1024 * 1024));
+git(looseRepo, 'add', '-A');
+git(looseRepo, 'commit', '-qm', 'only');
+
 test('列表：用户目录全列出，全局只列 git 仓库', () => {
     const list = listExtensions(stRoot, userDir);
     const names = list.map((item) => item.name);
     assert.ok(names.includes('PlainExt'));
     assert.ok(names.includes('FullExt'));
+    assert.ok(names.includes('LooseExt'));
     assert.ok(!names.includes('assets'), '全局非 git 目录不该列出');
 });
 
@@ -83,15 +94,24 @@ test('非 git 目录：垃圾文件算进 safeMB', async () => {
     assert.ok(report.junkExamples.some((name) => name.endsWith('old.js.bak')));
 });
 
-test('完整克隆：gc 预估 = 松散对象体积，不是 git 目录的 35%', async () => {
+test('clone 出来的仓库：没有松散对象就不报可省', async () => {
     const report = await scan(stRoot, userDir, 'FullExt');
     assert.equal(report.ok, true);
     assert.equal(report.isRepo, true);
     assert.equal(report.git.shallow, false);
-    const looseMB = Number(report.git.sizeKB) / 1024;
-    assert.ok(Math.abs(report.estimate.gcMB - Number(looseMB.toFixed(2))) < 0.01, `gcMB=${report.estimate.gcMB} loose=${looseMB}`);
-    // 以前是 gitMB * 0.35，小仓库上会明显大于「git 目录里 pack 以外的部分」
-    assert.ok(report.estimate.gcMB < report.parts.gitMB, '预估不能超过 git 目录本身');
+    assert.ok(Number(report.git.sizeKB) < Number(report.git.inPackKB), 'clone 之后对象应该在 pack 里');
+    assert.ok(report.estimate.gcMB <= report.parts.gitMB, '预估不能超过 git 目录本身');
+    assert.equal(report.estimate.safeMB, Number((report.estimate.gcMB + report.estimate.junkMB).toFixed(2)));
+});
+
+test('全是松散对象的仓库：给出非零预估，且不超过 git 目录', async () => {
+    const report = await scan(stRoot, userDir, 'LooseExt');
+    assert.equal(report.ok, true);
+    assert.ok(Number(report.git.sizeKB) > 0, '应该有松散对象');
+    assert.ok(report.estimate.gcMB > 0, '有松散对象就要给出非零预估');
+    // 松散对象按磁盘块算，可能比 .git 的 apparent size 还大 → 必须夹到 git 目录以内，
+    // 否则面板上会出现「安全可省」大于「总体积」的鬼话
+    assert.ok(report.estimate.gcMB <= report.parts.gitMB, `gcMB=${report.estimate.gcMB} gitMB=${report.parts.gitMB}`);
     assert.equal(report.estimate.safeMB, Number((report.estimate.gcMB + report.estimate.junkMB).toFixed(2)));
 });
 

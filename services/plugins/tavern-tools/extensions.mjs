@@ -170,21 +170,27 @@ export async function scan(ST_ROOT, userDir, name) {
         junkExamples: parts.junkFiles,
         git,
         // 预估都尽量用「可核实的事实」，不再拍脑袋按比例乘：
-        //   gc：只算松散对象（count-objects 的 size）。它一定会被压进 pack，
-        //       实测还会顺带清掉一些不可达对象，所以这个数是保守下限。
+        //   gc：松散对象（count-objects 的 size，按磁盘块算）会被压进 pack。但它不能超过
+        //       「.git 里 pack 以外的那部分」——否则会出现「安全可省 40.66 MB」比
+        //       整个 git 目录（39.57 MB）还大的鬼话，所以这里夹一下上限。
         //   shallow：已经是浅克隆的仓库没有历史可裁（以前会在这里报几十 MB，纯属骗人）。
         estimate: (() => {
+            const gitMB = mb(parts.git);
+            const packMB = Number(git?.inPackKB ?? 0) / 1024;
             const looseMB = Number.isFinite(Number(git?.sizeKB)) && git?.sizeKB !== null
-                ? Number((Number(git.sizeKB) / 1024).toFixed(2))
+                ? Number(git.sizeKB) / 1024
+                : 0;
+            const gcMB = target.isRepo
+                ? Number(Math.max(0, Math.min(looseMB, gitMB - packMB)).toFixed(2))
                 : 0;
             const junkMB = mb(parts.junk);
             return {
-                gcMB: target.isRepo ? looseMB : 0,
+                gcMB,
                 shallowMB: target.isRepo && !git?.shallow ? mb(Math.max(0, parts.git - parts.source * 1.2)) : 0,
                 nodeModulesMB: mb(parts.nodeModules),
                 junkMB,
                 // 「安全可省」= 不动 git 历史就能拿回的空间，前端按它排序
-                safeMB: Number((looseMB + junkMB).toFixed(2)),
+                safeMB: Number((gcMB + junkMB).toFixed(2)),
             };
         })(),
     };
