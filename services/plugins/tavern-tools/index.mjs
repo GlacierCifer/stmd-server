@@ -12,6 +12,9 @@
  *   - 在这里加一个 probe 函数 + capabilities 条目；
  *   - 加对应 router.get/post；
  *   - 前端 BETA_FEATURES 里加一条，探测 `/api/plugins/tavern-tools/status` 并读 capabilities。
+ *
+ * 路由按能力拆在 routes/ 下：每个文件导出 register(router, ctx)。ctx 里的常量 / 工具函数
+ * 仍在本文件计算，只是按段落传进去（算法没变）；注册顺序 = init() 里调用 register 的顺序。
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -23,6 +26,14 @@ import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
 import { checkUpdate, applyUpdate, maybeRestart, findRepo } from './selfupdate.mjs';
+import { register as registerBackups } from './routes/backups.mjs';
+import { register as registerBgShrink, reset as resetBgShrink } from './routes/bg-shrink.mjs';
+import { register as registerExtensions } from './routes/extensions.mjs';
+import { register as registerHealth } from './routes/health.mjs';
+import { register as registerPresets } from './routes/presets.mjs';
+import { register as registerProxy } from './routes/proxy.mjs';
+import { register as registerSelfUpdate } from './routes/self-update.mjs';
+import { register as registerSettingsCache } from './routes/settings-cache.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 // boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
 // 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
@@ -111,12 +122,6 @@ const BLUR_BASE = process.env.TT_BLUR_BASE || 'http://127.0.0.1:8932/blur';
 const MAINT_BASE = (process.env.TT_MAINTENANCE_BASE
     || (process.env.TT_MAINTENANCE_URL || 'http://127.0.0.1:8931/status').replace(/\/status\/?$/, ''));
 
-/** 把原始 query 串原样带过去（插件的 req.params 里只有路径）。 */
-function rawQuery(req) {
-    const url = req.originalUrl || '';
-    const at = url.indexOf('?');
-    return at === -1 ? '' : url.slice(at);
-}
 const TIMEOUT_MS = 5 * 60 * 1000;
 
 // 聊天备份清理
@@ -146,9 +151,6 @@ function readVersion() {
     }
     return '0.0.0';
 }
-
-let running = false;
-let lastRun = { at: 0, code: null, output: '' };
 
 /**
  * /status 的结果缓存。
@@ -205,26 +207,6 @@ async function probeLocal(url, timeoutMs = 1500) {
         return { available: true, body: await response.json().catch(() => null) };
     } catch (error) {
         return { available: false, reason: String(error?.message || error) };
-    }
-}
-
-/**
- * 只读用户目录里的单个 JSON 文件（供「预设 / 主题按需加载」使用）。
- * 只接受纯文件名：不含路径分隔符、不以点开头，避免目录穿越。
- */
-function sendUserJson(res, subdir, rawName) {
-    const name = typeof rawName === 'string' ? rawName : '';
-    if (!name || name !== path.basename(name) || name.startsWith('.')) {
-        return res.status(400).json({ ok: false, version: VERSION, reason: 'bad-name' });
-    }
-    const file = path.join(ST_ROOT, 'data', USER_DIR, subdir, `${name}.json`);
-    try {
-        if (!fs.existsSync(file)) {
-            return res.status(404).json({ ok: false, version: VERSION, reason: 'not-found', name });
-        }
-        return res.type('application/json').send(fs.readFileSync(file, 'utf8'));
-    } catch (error) {
-        return res.status(500).json({ ok: false, version: VERSION, reason: String(error?.message || error) });
     }
 }
 
@@ -453,305 +435,22 @@ export async function init(router) {
         res.json(body);
     });
 
-    // ── 背景压缩 ────────────────────────────────────────────
-    // 只读：扫目录算统计，不写盘、不加锁，面板刷新随时点。
-    router.get('/bg-shrink/status', async (_req, res) => {
-        const result = await runScript(['--json']);
-        if (result.code !== 0) {
-            return res.status(503).json({ ok: false, version: VERSION, reason: 'script-failed', output: result.output.slice(-2000) });
-        }
-        try {
-            const last = result.output.trim().split('\n').filter(Boolean).pop();
-            const parsed = JSON.parse(last);
-            res.json({ ok: true, version: VERSION, ...parsed, running, lastRun });
-        } catch {
-            res.status(500).json({ ok: false, version: VERSION, reason: 'bad-output', output: result.output.slice(-2000) });
-        }
-    });
+    // ── 背景压缩 → routes/bg-shrink.mjs ─────────────────────
+    registerBgShrink(router, { version: VERSION, runScript });
 
-    // 估算：真的在内存里压一遍（不落盘），告诉你「点了能省多少」
-    router.get('/bg-shrink/estimate', async (_req, res) => {
-        const result = await runScript(['--estimate']);
-        if (result.code !== 0) {
-            return res.status(503).json({ ok: false, version: VERSION, reason: 'script-failed', output: result.output.slice(-2000) });
-        }
-        try {
-            const last = result.output.trim().split('\n').filter(Boolean).pop();
-            const parsed = JSON.parse(last);
-            res.json({ ok: true, version: VERSION, ...parsed });
-        } catch {
-            res.status(500).json({ ok: false, version: VERSION, reason: 'bad-output', output: result.output.slice(-2000) });
-        }
-    });
+    // ── 聊天备份清理 → routes/backups.mjs ───────────────────
+    registerBackups(router, { version: VERSION, backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, minAgeMs: MIN_AGE_MS, scanBackups, planPrune, applyPrune });
 
-    // 写操作：dryRun 默认 true；同一时间只允许一个任务。
-    router.post('/bg-shrink/run', async (req, res) => {
-        const dryRun = !req.body || req.body.dryRun !== false;
-        if (!dryRun && running) {
-            return res.status(409).json({ ok: false, version: VERSION, reason: 'busy' });
-        }
-        if (dryRun) {
-            const result = await runScript(['--dry-run']);
-            return res.json({ ok: result.code === 0, version: VERSION, dryRun: true, output: result.output.slice(-4000) });
-        }
-        running = true;
-        try {
-            const result = await runScript([]);
-            lastRun = { at: Date.now(), code: result.code, output: result.output.slice(-2000) };
-            return res.json({ ok: result.code === 0, version: VERSION, dryRun: false, output: result.output.slice(-4000) });
-        } finally {
-            running = false;
-        }
-    });
+    // ── 扩展体积清理 → routes/extensions.mjs ─────────────────
+    registerExtensions(router, { version: VERSION, stRoot: ST_ROOT, userDir: USER_DIR, listExtensions, scanExtension, cleanExtension });
 
-    // ── 聊天备份清理 ────────────────────────────────────────
-    // 只读：扫目录 + 数每个文件的消息数，不删任何东西。
-    router.get('/backups/status', (_req, res) => {
-        if (!fs.existsSync(BACKUP_DIR)) {
-            return res.status(404).json({ ok: false, version: VERSION, reason: 'no-backup-dir', dir: BACKUP_DIR });
-        }
-        const groups = scanBackups(BACKUP_DIR);
-        const plan = planPrune(groups, { keep: KEEP_BACKUPS, minAgeMs: MIN_AGE_MS });
-        res.json({
-            ok: true,
-            version: VERSION,
-            dir: BACKUP_DIR,
-            keep: KEEP_BACKUPS,
-            chats: plan.chats.sort((a, b) => b.delete - a.delete),
-            totalBackups: [...groups.values()].reduce((sum, list) => sum + list.length, 0),
-            wouldDelete: plan.toDelete.length,
-            savedMB: Number((plan.savedBytes / 1024 / 1024).toFixed(2)),
-        });
-    });
+    // ── 健康检查 / 环境检测 → routes/health.mjs ──────────────
+    registerHealth(router, { version: VERSION, pluginId: info.id });
+    // ── 设置跨会话复用 → routes/settings-cache.mjs ──────────
+    registerSettingsCache(router, { version: VERSION, stRoot: ST_ROOT, here: HERE, settingsFingerprint });
 
-    // 写操作：默认 dryRun:true，只有显式 { dryRun:false } 才真删。
-    router.post('/backups/prune', (req, res) => {
-        const dryRun = !req.body || req.body.dryRun !== false;
-        if (!fs.existsSync(BACKUP_DIR)) {
-            return res.status(404).json({ ok: false, version: VERSION, reason: 'no-backup-dir', dir: BACKUP_DIR });
-        }
-        const groups = scanBackups(BACKUP_DIR);
-        const plan = planPrune(groups, { keep: KEEP_BACKUPS, minAgeMs: MIN_AGE_MS });
-        const outcome = applyPrune(plan.toDelete, { dryRun });
-        console.log(`[tavern-tools] backups prune dryRun=${dryRun} would=${plan.toDelete.length} deleted=${outcome.deleted.length}`);
-        res.json({
-            ok: outcome.failed.length === 0,
-            version: VERSION,
-            dryRun,
-            keep: KEEP_BACKUPS,
-            wouldDelete: plan.toDelete.length,
-            savedMB: Number((plan.savedBytes / 1024 / 1024).toFixed(2)),
-            deleted: outcome.deleted,
-            failed: outcome.failed,
-        });
-    });
-
-    // ── 扩展体积清理 ────────────────────────────────────────
-    // 列表只给名字与元信息，体积要按需探测（有些扩展的 .git 上百 MB，扫一遍要几秒）。
-    router.get('/extensions', (_req, res) => {
-        const list = listExtensions(ST_ROOT, USER_DIR)
-            .map((item) => ({ name: item.name, scope: item.scope, isRepo: item.isRepo }))
-            .sort((a, b) => a.name.localeCompare(b.name));
-        res.json({ ok: true, version: VERSION, extensions: list });
-    });
-
-    /**
-     * 所有扩展 manifest 的单包接口。
-     * 酒馆启动时会对 discover 出来的每个扩展发一次 manifest.json（线上 38 个），
-     * 这些请求又小又串在启动路径上；这里一次读盘打包，Early Bridge 再按需分发。
-     */
-    router.get('/extensions/manifest-bundle', (_req, res) => {
-        try {
-            const systemRoot = path.join(ST_ROOT, 'public', 'scripts', 'extensions');
-            const globalThird = path.join(systemRoot, 'third-party');
-            const userRoot = path.join(ST_ROOT, 'data', USER_DIR, 'extensions');
-            const extensions = [];
-            const manifests = {};
-            const missing = {};
-            const invalid = {};
-            const seen = new Set();
-
-            const addRoot = (dir, type, prefix, skipThirdParty = false) => {
-                let entries = [];
-                try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
-                for (const entry of entries) {
-                    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
-                    if (skipThirdParty && entry.name === 'third-party') continue;
-                    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
-                    if (seen.has(name)) continue;
-                    seen.add(name);
-                    const manifestPath = path.join(dir, entry.name, 'manifest.json');
-                    if (!fs.existsSync(manifestPath)) {
-                        missing[name] = true;
-                        continue;
-                    }
-                    try {
-                        manifests[name] = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-                        extensions.push({ type, name });
-                    } catch (error) {
-                        invalid[name] = String(error?.message || error);
-                    }
-                }
-            };
-
-            addRoot(systemRoot, 'system', '', true);
-            addRoot(globalThird, 'global', 'third-party');
-            addRoot(userRoot, 'local', 'third-party');
-
-            res.json({
-                ok: true,
-                version: VERSION,
-                extensions,
-                manifests,
-                missing,
-                invalid,
-            });
-        } catch (error) {
-            res.status(500).json({ ok: false, version: VERSION, reason: 'manifest-bundle-failed', detail: String(error?.message || error) });
-        }
-    });
-
-    // 只读探测：分类体积 + git 统计 + 每个清理动作预计能省多少
-    router.post('/extensions/scan', async (req, res) => {
-        const name = req.body?.name;
-        const report = await scanExtension(ST_ROOT, USER_DIR, name);
-        if (!report.ok) return res.status(404).json({ ok: false, version: VERSION, reason: report.reason, name });
-        res.json({ ...report, version: VERSION });
-    });
-
-    // 清理：dryRun 默认 true；动作必须显式列出来，没列的一律不动
-    router.post('/extensions/clean', async (req, res) => {
-        const name = req.body?.name;
-        const actions = Array.isArray(req.body?.actions) ? req.body.actions : [];
-        const dryRun = req.body?.dryRun !== false;
-        if (!actions.length) {
-            return res.status(400).json({ ok: false, version: VERSION, reason: 'no-actions' });
-        }
-        const report = await cleanExtension(ST_ROOT, USER_DIR, name, actions, { dryRun });
-        if (!report.ok && report.reason === 'not-found') {
-            return res.status(404).json({ ok: false, version: VERSION, reason: 'not-found', name });
-        }
-        console.log(`[tavern-tools] extensions clean name=${name} actions=${actions.join(',')} dryRun=${dryRun} savedMB=${report.savedMB}`);
-        res.json({ ...report, version: VERSION });
-    });
-
-    // ── 极轻健康检查：给前端「能力发现」用 ─────────────────────
-    // 不跑任何子进程、不读大文件，毫秒级返回；/status 会跑 python 探测，慢机器上不该用来做发现。
-    router.get('/health', (_req, res) => {
-        res.set('Cache-Control', 'no-store');
-        res.json({ ok: true, name: info.id, version: VERSION, uptime: Math.round(process.uptime()) });
-    });
-
-    // ── 运行环境检测：当前请求是不是经过本项目的 nginx 反代 ───────────
-    // 用途：面板里那些「只有反代才生效」的优化要能置灰，不能在直连环境假装能用。
-    // nginx 在 location / 里加了 proxy_set_header X-Stmd-Proxy 1；直连（127.0.0.1:8000）没有这个头。
-    router.get('/env', (req, res) => {
-        res.set('Cache-Control', 'no-store');
-        res.json({
-            ok: true,
-            viaProxy: String(req.headers['x-stmd-proxy'] || '') === '1',
-            server: String(req.headers['server'] || ''),
-            host: String(req.headers.host || ''),
-            version: VERSION,
-        });
-    });
-    // ── 设置跨会话复用 ──────────────────────────────────────
-    /**
-     * 内容指纹：浏览器问「你现在的设置响应还是我上次缓存的那份吗」。
-     * 只读、不写盘；按当前请求用户算（多用户各算各的）。
-     * 宁可误报变化（多下一次）也不漏报（漏报 = 客户端拿旧设置覆盖磁盘）。
-     */
-    router.get('/settings/hash', (req, res) => {
-        res.set('Cache-Control', 'no-store');
-        try {
-            const directories = req.user?.directories;
-            if (!directories || !directories.root) {
-                return res.status(409).json({ ok: false, version: VERSION, reason: 'no-user' });
-            }
-            if (!settingsFingerprint) {
-                return res.status(503).json({ ok: false, version: VERSION, reason: 'fingerprint-unavailable' });
-            }
-            const report = settingsFingerprint.fingerprint(directories, { stRoot: ST_ROOT });
-            return res.json({ ok: true, version: VERSION, ...report });
-        } catch (error) {
-            return res.status(500).json({ ok: false, version: VERSION, reason: 'fingerprint-failed', message: String(error?.message || error) });
-        }
-    });
-
-    /**
-     * 下发 Service Worker。必须带 `Service-Worker-Allowed: /`：
-     * 脚本在 /api/plugins/... 下面，默认只能控制同一层目录；带上这个头才能控制整站，
-     * 从而在酒馆发 settings/get 之前接手。
-     */
-    router.get('/sw.js', (_req, res) => {
-        try {
-            const text = fs.readFileSync(path.join(HERE, 'sw.js'), 'utf8');
-            res.set({
-                'Content-Type': 'text/javascript; charset=utf-8',
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Service-Worker-Allowed': '/',
-                'X-Content-Type-Options': 'nosniff',
-            });
-            return res.send(text);
-        } catch (error) {
-            return res.status(404).json({ ok: false, version: VERSION, reason: 'sw-missing', message: String(error?.message || error) });
-        }
-    });
-
-    // ── 后端自更新 ──────────────────────────────────────────
-    // 只读：找仓库 + git fetch + 算落后几个提交。
-    // git fetch 是网络操作，面板每次探测都会打这里：30 秒内复用结果 + 同时只飞一个。
-    let updateCheckCache = { at: 0, report: null };
-    let updateCheckInflight = null;
-    const checkUpdateCached = async () => {
-        if (updateCheckCache.report && Date.now() - updateCheckCache.at < 30_000) return updateCheckCache.report;
-        if (updateCheckInflight) return updateCheckInflight;
-        const pending = (async () => {
-            const report = await checkUpdate(ROOT);
-            updateCheckCache = { at: Date.now(), report };
-            return report;
-        })();
-        updateCheckInflight = pending;
-        try {
-            return await pending;
-        } finally {
-            if (updateCheckInflight === pending) updateCheckInflight = null;
-        }
-    };
-    router.get('/update/check', async (_req, res) => {
-        if (!CAN_MANAGE_SERVICES) {
-            return res.status(409).json({
-                ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
-                hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
-            });
-        }
-        const report = await checkUpdateCached();
-        res.status(report.ok ? 200 : 503).json({ ...report, version: VERSION });
-    });
-
-    // 写操作：默认 dryRun。真更新会跑 install.sh --update --no-nginx --no-config；
-    // restart:true 时更新完会**先把响应发出去**再重启酒馆（否则请求会被自己杀掉）。
-    router.post('/update', async (req, res) => {
-        if (!CAN_MANAGE_SERVICES) {
-            return res.status(409).json({
-                ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
-                hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
-            });
-        }
-        const dryRun = req.body?.dryRun !== false;
-        const wantRestart = req.body?.restart === true;
-        const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun });
-        // 真的动了文件：让下一次「检查更新」重新 fetch，而不是拿 30 秒内的旧结论
-        if (!dryRun) updateCheckCache = { at: 0, report: null };
-        if (!report.ok || dryRun || !wantRestart) {
-            return res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
-        }
-        res.json({ ...report, version: VERSION, restarting: true });
-        setTimeout(async () => {
-            const result = await maybeRestart(true);
-            console.log('[tavern-tools] restart:', JSON.stringify(result));
-        }, 900);
-    });
+    // ── 后端自更新 → routes/self-update.mjs ─────────────────
+    registerSelfUpdate(router, { version: VERSION, root: ROOT, stRoot: ST_ROOT, userDir: USER_DIR, canManageServices: CAN_MANAGE_SERVICES, checkUpdate, applyUpdate, maybeRestart });
 
     // ── 酒馆本体：检查版本 / 升级 ─────────────────────────────
     // 为什么不直接 git pull：不少机器是按 tag 下载的（detached HEAD，而且 fetch refspec 被锁成那一个 tag），
@@ -1482,54 +1181,11 @@ export async function init(router) {
         res.json({ ok: true, ...telemetry.stats() });
     });
 
-    // ── 按需加载（配合「启动瘦身」补丁）──────────────────────
-    // 只读用户目录里的单个 JSON 文件：启动时不再把 45 个预设 / 140 个主题全发给浏览器，
-    // 切换时按名字取一个。只接受纯文件名（不含路径分隔符、不以点开头），防目录穿越。
-    router.get('/preset', (req, res) => {
-        sendUserJson(res, 'OpenAI Settings', req.query?.name);
-    });
-    router.get('/theme', (req, res) => {
-        sendUserJson(res, 'themes', req.query?.name);
-    });
+    // ── 按需加载（配合「启动瘦身」补丁）→ routes/presets.mjs ──
+    registerPresets(router, { version: VERSION, stRoot: ST_ROOT, userDir: USER_DIR });
 
-    // ── 反代解耦：这两条原本只存在于 nginx，直连 8000 的人用不了 ──
-    // 现在由插件自己转发到本机端口：功能不再依赖反代，反代只剩「域名 + 证书」的用途。
-    router.get('/blur/*', async (req, res) => {
-        const rest = req.params[0] || '';
-        try {
-            const upstream = await fetch(`${BLUR_BASE}/${rest}${rawQuery(req)}`, { cache: 'no-store' });
-            if (!upstream.ok) {
-                return res.status(upstream.status).json({ ok: false, reason: `blur ${upstream.status}` });
-            }
-            res.set('Content-Type', upstream.headers.get('content-type') || 'application/octet-stream');
-            // 与 nginx 那边保持一致：同一套参数下文件内容不变，缓存 7 天
-            res.set('Cache-Control', 'public, max-age=604800');
-            res.send(Buffer.from(await upstream.arrayBuffer()));
-        } catch (error) {
-            res.status(502).json({ ok: false, reason: String(error?.message || error) });
-        }
-    });
-
-    // 维护 API（去重）：方法/请求体原样转发，响应原样回传
-    router.all('/maintenance/*', async (req, res) => {
-        const rest = req.params[0] || '';
-        try {
-            const init = {
-                method: req.method,
-                headers: { 'content-type': req.get('content-type') || 'application/json' },
-            };
-            if (req.method !== 'GET' && req.method !== 'HEAD') {
-                init.body = JSON.stringify(req.body ?? {});
-            }
-            const upstream = await fetch(`${MAINT_BASE}/${rest}${rawQuery(req)}`, init);
-            const text = await upstream.text();
-            res.status(upstream.status)
-                .type(upstream.headers.get('content-type') || 'application/json')
-                .send(text);
-        } catch (error) {
-            res.status(502).json({ ok: false, reason: String(error?.message || error) });
-        }
-    });
+    // ── 反代解耦 → routes/proxy.mjs ─────────────────────────
+    registerProxy(router, { blurBase: BLUR_BASE, maintBase: MAINT_BASE });
 
     // [tavern-tools] 生成捕获：只在插件代理里做（不再 tee 酒馆源码，也不写聊天文件）
     // 统一写入层：所有落盘走 safeFs（原子写 / 备份 / 回读校验 / 回收站）
@@ -1558,7 +1214,8 @@ export async function init(router) {
 }
 
 export function exit() {
-    running = false;
+    // 「背景压缩正在跑」的标记现在住在 routes/bg-shrink.mjs 里
+    resetBgShrink();
 }
 
 

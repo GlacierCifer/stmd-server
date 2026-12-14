@@ -1,3 +1,17 @@
+## 0.8.43 — 2026-12-14
+
+### 工程（纯结构重构，运行时行为不变）
+- `index.mjs` 从 1569 行拆到 1226 行（−22%）：把边界清楚的段落搬进 `routes/`，
+  每个模块导出 `register(router, ctx)`，`ctx` 只放该段真正用到的东西。
+  - 新增：`routes/{health,backups,extensions,settings-cache,presets,proxy,bg-shrink,self-update}.mjs`
+  - 留在 `index.mjs`：`/status` 控制面、补丁/物化/封存、酒馆升级、生成捕获、头像缩图、遥测
+    —— 这些是高风险段，等有对应测试再拆
+- 路由注册顺序、路径、方法、响应体、状态码、日志文案、启动期副作用位置**逐条不变**。
+- 新增 `tools/test-routes.mjs`（16 组断言）：假 router 记录注册表、假 req/res 调关键分支
+  （400/404/409/503 等）、`/blur` 与 `/maintenance` 用假 fetch 验证透传；
+  外加一条「把插件复制到临时目录真跑 init()」的冒烟，钉死 46 条路由的注册顺序——
+  `node --check` 抓不到「删了 import 但 ctx 还在引用」这类错，这条能。
+
 ## 0.8.42 — 2026-12-14
 
 ### 修复
