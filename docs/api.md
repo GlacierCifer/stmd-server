@@ -96,6 +96,18 @@
 - 更新动作：`git pull --ff-only` + `install.sh --update --no-nginx --no-config`。
 - `restart:true` 时**先回响应**再重启酒馆（supervisord / systemd，识别不到就只给提示）。
 
+### 一键卸载后端（0.8.48）
+
+| 接口 | 说明 |
+|---|---|
+| `POST /api/plugins/tavern-tools/uninstall` `{purge?:true}` | 成功后 `{ok:true,uninstalled:true,restarting,purged,version}`；失败 500 `{ok:false,reason:"uninstall-failed",output}` |
+
+服务端会等待清理脚本完成后才响应：先 `materialize.revertAll` 还原物化补丁，再调用对应平台的
+`install.sh --uninstall`（systemd/云酒馆）或 `install.mjs --uninstall`（Termux/Windows）。
+传 `purge:false` 会保留安装数据目录；面板默认发 `purge:true`。Termux 与 systemd 在响应后自动重启；
+Windows 手动模式没有自动重启通道，响应里的 `restarting:false`，需要用户手动重启酒馆。
+前端小美化集所在的 `data/<user>/extensions` 不归安装器管理，不会被删除。
+
 ## 7. 维护 API（独立 Python 服务，nginx `/tt-maintenance/`）
 
 | 接口 | 说明 |

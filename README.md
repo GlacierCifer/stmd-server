@@ -21,34 +21,47 @@
 
 **酒馆版本不限、装在哪都行**：安装器认「当前目录」是不是酒馆根（有 `server.js` 和 `data/`），不看文件夹名。
 
-### Linux 服务器（有 systemd）——完整模式
+以下所有命令都假设你**已经进入酒馆根目录**（当前目录能看到 `server.js` 和 `data/`）。
+
+### 云酒馆（Linux 服务器，有 systemd）——完整模式
 
 要求：Linux + systemd + python3 + Pillow（`apt-get install -y python3-pil`）+ node 18 以上（酒馆自带）。
-
-在**酒馆目录里**打开终端（这一层能看到 `server.js`），然后：
+在酒馆根目录执行：
 
 ```bash
 sudo git clone https://github.com/GlacierCifer/stmd-server.git /opt/stmd-server
 sudo bash /opt/stmd-server/install.sh
 ```
 
-已经 clone 过就跳过第一行，用 `--update` 更新。没在酒馆目录里执行时用 `--st` 指定：
+完整模式带：systemd 单元、开机自启、背景压缩的 path/timer、可选的 nginx 片段。
+装完重启酒馆（1Panel / supervisor 常见为 `sudo supervisorctl restart st:st_00`，进程名按你的实际值）。
+没在酒馆目录里执行时用 `--st` 指定：
 
 ```bash
 sudo bash /opt/stmd-server/install.sh --st /path/to/SillyTavern
 ```
 
-完整模式带：systemd 单元、开机自启、背景压缩的 path/timer、可选的 nginx 片段。
+### 安卓 Termux——手动模式
 
-### Windows / macOS / 安卓 Termux / 没有 systemd 的 Linux——手动模式
-
-同样在**酒馆目录里**打开终端（Windows 用 PowerShell），然后：
+在酒馆根目录执行（首次）：
 
 ```bash
+pkg install -y nodejs git python
+python -m pip install pillow   # 可选；没有它去重 / 头像缩图 / 背景压缩会灰
 git clone https://github.com/GlacierCifer/stmd-server.git
 node stmd-server/install.mjs
 ```
 
+### Windows（PowerShell）——手动模式
+
+在酒馆根目录执行：
+
+```powershell
+git clone https://github.com/GlacierCifer/stmd-server.git
+node stmd-server\install.mjs
+```
+
+Windows / 安卓 / macOS / 无 systemd 的 Linux 都走 `install.mjs`（macOS 同安卓命令，只是不用 `pkg install`）。
 不需要 root、systemd、nginx。`install.mjs` 会把程序装到 `~/.tavern-tools`，写酒馆插件桩，
 并在那里生成 `services.sh`（Linux/macOS/Termux）或 `services.ps1` / `services.cmd`（Windows），
 用来手动起停「维护 API / 预模糊」。
@@ -58,6 +71,57 @@ node stmd-server/install.mjs
 
 装完要做一步：**重启酒馆**，让它加载服务端插件（supervisord 的话是 `supervisorctl restart st:st_00`）。
 然后到酒馆「扩展 → 小美化集 → 测试中」，勾选「这台机器装了后端扩展」。
+
+### 已经装过旧版：升级到最新
+
+不用卸载，也不用重新 clone。工具会分别使用各自的源码仓库目录（云酒馆 `/opt/stmd-server`，安卓 / Windows 是酒馆根目录下的 `stmd-server`）。
+仍在酒馆根目录执行：
+
+```bash
+# 云酒馆（Linux / systemd）
+sudo git -C /opt/stmd-server pull --ff-only
+sudo bash /opt/stmd-server/install.sh --update --no-nginx --no-config
+sudo supervisorctl restart st:st_00   # 进程名按实际值；或重启你的酒馆进程
+```
+
+```bash
+# 安卓 Termux
+git -C stmd-server pull --ff-only
+node stmd-server/install.mjs
+# 然后重启酒馆（Termux 的 st-ctl.sh stop / start 会一并拉起辅助服务）
+```
+
+```powershell
+# Windows PowerShell
+git -C stmd-server pull --ff-only
+node stmd-server\install.mjs
+# 然后关掉酒馆窗口，用原来的方式重启
+```
+
+云酒馆和 Termux 升到 0.8.46+ 后，面板的「小优化集 → 后端更新」也可以一键走这条流程。
+如果源码目录提示 `Not a git repository`（以前是拷文件装的），重新 `git clone https://github.com/GlacierCifer/stmd-server.git` 一份，改跑新仓库里的安装器即可。
+
+### 卸载（含一键卸载）
+
+卸载会**先还原物化补丁**，再停辅助服务、摘掉 tavern-avatar 对 `index.html` 与派生图的改动，
+最后删除 `tavern-tools` / `tavern-avatar` 插件和后端安装目录。角色卡、聊天记录、前端扩展小美化集不受影响：
+
+```bash
+# 云酒馆
+sudo bash /opt/stmd-server/install.sh --uninstall --purge
+```
+
+```bash
+# 安卓 Termux
+node stmd-server/install.mjs --uninstall --purge
+```
+
+```powershell
+# Windows PowerShell
+node stmd-server\install.mjs --uninstall --purge
+```
+
+也可以直接在小美化集面板顶端点「**一键卸载后端**」：Termux / systemd 会自动重启酒馆，Windows 需要手动重启一次。
 
 常用参数（脚本在 `/opt/stmd-server/install.sh`）：
 

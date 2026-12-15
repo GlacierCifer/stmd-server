@@ -249,6 +249,8 @@ export async function init(router) {
     router.use((req, res, next) => {
         if (!isParked()) return next();
         if (req.method === 'POST' && req.path === '/patches/unpark') return next();
+        // 封存（补丁总开关关闭）后也要能一键卸载后端，否则会被闸门挡成 404。
+        if (req.method === 'POST' && req.path === '/uninstall') return next();
         return res.status(404).json({ ok: false, parked: true, version: VERSION });
     });
 
@@ -285,6 +287,7 @@ export async function init(router) {
     const SEMVER_RE = /^\d+\.\d+\.\d+$/;
     let tavernTagsCache = { at: 0, tags: [] };
     let tavernUpgradeBusy = false;
+    let uninstallBusy = false;
     const upgradeStateFile = () => path.join(ROOT, 'state', 'tavern-upgrade.json');
     /** 只读本地 git 信息；异步跑，别再让 spawnSync 卡住整个酒馆进程。 */
     const tavernCurrent = async () => {
@@ -497,6 +500,58 @@ export async function init(router) {
             return res.status(500).json({ ok: false, reason: 'spawn-failed', detail: String(error?.message || error) });
         }
         res.json({ ok: true, restarting: true, kind, ref, from: current, version: VERSION, log: path.join('state', 'tavern-upgrade.log') });
+    });
+
+    /**
+     * 一键卸载后端（面板顶部的小优化集用）。
+     * 真正的清理交给已经维护的安装器：先还原物化补丁 → 停辅助服务 → 还原头像插件改动 → 删插件桩/目录；
+     * `purge:true` 时再清空安装目录。前端小美化集（data/default-user/extensions）不在这里，不会被碰。
+     * 成功响应发出去之后才重启酒馆（Termux 手动重启 / systemd 由 restartTavern 处理；Windows 让用户重启）。
+     */
+    router.post('/uninstall', async (req, res) => {
+        if (uninstallBusy) return res.status(409).json({ ok: false, reason: 'already-running' });
+        const repo = findRepo(ROOT);
+        if (!repo?.dir) return res.status(409).json({ ok: false, reason: 'no-installer-repo', hint: '找不到 stmd-server 源码目录；可以在终端手动卸载' });
+        const installer = path.join(repo.dir, CAN_MANAGE_SERVICES ? 'install.sh' : 'install.mjs');
+        if (!fs.existsSync(installer)) return res.status(409).json({ ok: false, reason: 'no-uninstaller' });
+        const purge = req.body?.purge !== false;
+        const args = CAN_MANAGE_SERVICES
+            ? [installer, '--uninstall', ...(purge ? ['--purge'] : []), '--st', ST_ROOT, '--user', USER_DIR]
+            : [installer, '--uninstall', ...(purge ? ['--purge'] : []), '--st', ST_ROOT, '--user', USER_DIR, '--root', ROOT];
+
+        uninstallBusy = true;
+        const result = await new Promise((resolve) => {
+            let out = '';
+            let child;
+            try {
+                child = spawn(CAN_MANAGE_SERVICES ? 'bash' : process.execPath, args, {
+                    cwd: repo.dir, env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
+                });
+            } catch (error) {
+                resolve({ code: -1, out: String(error?.message || error) });
+                return;
+            }
+            const collect = (chunk) => { out = `${out}${String(chunk)}`.slice(-4000); };
+            child.stdout?.on('data', collect);
+            child.stderr?.on('data', collect);
+            child.on('error', (error) => resolve({ code: -1, out: `${out}\n${error?.message || error}`.slice(-4000) }));
+            child.on('close', (code) => resolve({ code, out }));
+        });
+        uninstallBusy = false;
+        if (result.code !== 0) {
+            console.error('[tt-uninstall] failed:', result.out.slice(-2000));
+            return res.status(500).json({ ok: false, reason: 'uninstall-failed', output: result.out.slice(-2000) });
+        }
+        // Termux 手动重启 / 系统级 systemd 可以由插件自己拉起来；Windows 没有自动重启通道。
+        const restarting = CAN_SELF_UPDATE;
+        res.json({ ok: true, uninstalled: true, restarting, purged: purge, version: VERSION });
+        if (restarting) {
+            setTimeout(() => {
+                maybeRestart(true, { stRoot: ST_ROOT, root: ROOT, manual: IS_TERMUX })
+                    .then((outcome) => console.log('[tt-uninstall] restart:', JSON.stringify(outcome)))
+                    .catch(() => {});
+            }, 900);
+        }
     });
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────

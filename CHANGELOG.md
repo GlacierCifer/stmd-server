@@ -1,3 +1,16 @@
+## 0.8.48 — 2026-12-15
+
+### 新功能
+- **一键卸载后端**：`POST /api/plugins/tavern-tools/uninstall {purge:true}`。
+  复用对应平台的安装器（systemd 用 `install.sh --uninstall --purge`，手动模式用
+  `install.mjs --uninstall --purge`），还原物化补丁、停辅助服务、摘掉头像插件在 `index.html`
+  与派生图的改动、删两个插件和后端安装目录后；Termux / systemd 自动重启酒馆，Windows 提示手动重启。
+  小美化集前端（extensions）、角色卡和聊天数据不受影响。
+- `install.mjs --uninstall` / `install.sh --uninstall` 现在都会**先还原物化补丁**，还原失败则
+  中止卸载，不再留下改过的酒馆源码。命令行卸载也会走完整清理。
+- README 和面板安装指引改为「已经进入酒馆根目录」前提下的三套新用户安装命令
+  （云酒馆 / 安卓 Termux / Windows PowerShell），并补上旧版用户升级、卸载命令。
+
 ## 0.8.47 — 2026-12-15
 
 ### 新增

@@ -289,6 +289,26 @@ if (!fs.existsSync(path.join(ST, 'data', USER))) {
 }
 
 if (UNINSTALL) {
+    // 先把物化进酒馆源码的补丁还原，再删插件。顺序不能反：还原要用 ROOT 里的 journal 和备份。
+    // 如果还原失败（文件被外部改过 / 备份缺失），宁可中止卸载，也不能留下半改过的酒馆源码。
+    const materializePath = path.join(ROOT, 'services', 'plugins', 'tavern-tools', 'materialize.mjs');
+    if (fs.existsSync(materializePath)) {
+        log('还原物化补丁');
+        let report;
+        try {
+            const mod = await import(`${pathToFileURL(materializePath).href}?uninstall=${Date.now()}`);
+            report = mod.revertAll(ROOT, ST, { dryRun: DRY });
+        } catch (error) {
+            fail(`还原酒馆源码失败（未卸载任何东西）：${error?.message || error}`);
+        }
+        if (!report?.ok) {
+            fail(`还原酒馆源码失败（未卸载任何东西）：${JSON.stringify(report?.errors || [])}`);
+        }
+        if (report.restored?.length) ok(`已还原 ${report.restored.length} 个物化文件`);
+        else ok('没有需要还原的物化文件');
+    } else {
+        warn('找不到物化工具，跳过源码还原（这可能是一份很旧的后端）');
+    }
     log('摘掉插件桩');
     const stubDir = path.join(ST, 'plugins', 'tavern-tools');
     const avatarDir = path.join(ST, 'plugins', 'tavern-avatar');

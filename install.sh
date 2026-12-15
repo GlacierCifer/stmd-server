@@ -508,6 +508,15 @@ do_check() {
 do_uninstall() {
     need_root
     detect_st
+    # 先还原物化过的酒馆源码，再删安装目录（还原要读 ROOT 里的 journal 和备份）。
+    # 还原失败就中止卸载，不把改了一半的源码留在酒馆里。
+    if [ -f "$(patch_tool)" ]; then
+        if ! run_patches off; then
+            die "源码还原失败，已停止卸载（插件与数据未删）；按上面的提示处理后再试"
+        fi
+    else
+        warn "找不到物化工具，跳过源码还原（这可能是一份很旧的后端）"
+    fi
     log "停用并移除服务"
     run systemctl disable --now tavern-blur.service tavern-maintenance.service tt-bg-shrink.path tt-bg-shrink.timer || true
     if [ "$DRY" = 0 ]; then
@@ -724,6 +733,5 @@ case "$MODE" in
     patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
     upgrade-tavern) do_upgrade_tavern ;;
 esac
-
 
 

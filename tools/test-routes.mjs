@@ -599,6 +599,7 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         'POST /update',
         'GET /update/tavern',
         'POST /update/tavern',
+        'POST /uninstall',
         'GET /runtime-patches',
         'POST /runtime-patches/toggle',
         'GET /patches',
