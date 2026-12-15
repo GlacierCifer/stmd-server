@@ -32,7 +32,7 @@
 
 ```bash
 # 安卓 Termux / 兼容安卓鸿蒙（在 Termux 原生命令行）
-f=$HOME/oneclick.sh; ok=0; for u in 'https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh?v=52d98aa' 'https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@52d98aa/scripts/oneclick-install.sh' 'https://gcore.jsdelivr.net/gh/GlacierCifer/stmd-server@52d98aa/scripts/oneclick-install.sh' 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh'; do echo "尝试下载：$u"; if curl -fSL --connect-timeout 15 --max-time 60 --retry 1 -o "$f" "$u"; then bash "$f"; ok=1; break; fi; done; [ "$ok" = 1 ] || echo '一键脚本下载失败：4 个地址都不通，请把这一行截图发给发布者'
+f=$HOME/oneclick.sh; ok=0; for u in 'https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh?v=d63463d' 'https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@d63463d/scripts/oneclick-install.sh' 'https://gcore.jsdelivr.net/gh/GlacierCifer/stmd-server@d63463d/scripts/oneclick-install.sh' 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh'; do echo "尝试下载：$u"; if curl -fSL --connect-timeout 15 --max-time 60 --retry 1 -o "$f" "$u"; then bash "$f"; ok=1; break; fi; done; [ "$ok" = 1 ] || echo '一键脚本下载失败：4 个地址都不通，请把这一行截图发给发布者'
 
 # Linux 云酒馆（任意目录）
 curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash
@@ -40,12 +40,29 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
 
 ```powershell
 # Windows PowerShell（可在酒馆文件夹的地址栏输入 powershell 后运行）
-$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@52d98aa/scripts/oneclick-install.ps1')|iex
+$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@d63463d/scripts/oneclick-install.ps1')|iex
 ```
 
 如果云酒馆直连 GitHub 超时，把上面的 `https://raw.githubusercontent.com/` 换成镜像：
 `curl -fsSL https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh | sudo bash`。
 脚本源码在 `scripts/oneclick-install.sh` / `scripts/oneclick-install.ps1`。下面的手动步骤仍然可用于排查。
+
+### 出问题先跑：一键体检（只读，不改任何东西）
+
+检测：设备/系统型号、Node/Git/curl/npm/Python/Pillow、酒馆根目录与关键文件、`tavern-tools` / `tavern-avatar` 两个插件、前端扩展、补丁目标、酒馆端口与后端 capabilities、Termux 软件源；最后给结论。报告会保存到 `$HOME/tavern-health-report.txt`（Windows 同时在桌面），也可以直接截图。
+
+```bash
+# 安卓 Termux / 兼容安卓鸿蒙
+f=$HOME/doctor.sh; ok=0; for u in 'https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-doctor.sh?v=60dac5a' 'https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@60dac5a/scripts/oneclick-doctor.sh' 'https://gcore.jsdelivr.net/gh/GlacierCifer/stmd-server@60dac5a/scripts/oneclick-doctor.sh' 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-doctor.sh'; do echo "尝试下载：$u"; if curl -fSL --connect-timeout 15 --max-time 60 --retry 1 -o "$f" "$u"; then bash "$f"; ok=1; break; fi; done; [ "$ok" = 1 ] || echo '体检脚本下载失败：4 个地址都不通，请把这一行截图发给发布者'
+
+# Linux 云酒馆
+curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-doctor.sh | sudo bash
+```
+
+```powershell
+# Windows PowerShell
+$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@60dac5a/scripts/oneclick-doctor.ps1')|iex
+```
 
 **酒馆版本不限、装在哪都行**：安装器认「当前目录」是不是酒馆根（有 `server.js` 和 `data/`），不看文件夹名。
 

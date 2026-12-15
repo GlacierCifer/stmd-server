@@ -11,6 +11,9 @@
 - 安装结束会跑一次「安装后自检」：读取后端 `/status` 的 capabilities，逐项打印
   **角色卡去重 / 角色卡头像优化 / 背景图自动压缩 / 人设头像优化** 是否可用；不可用会写原因
   （例如缺 `tavern-avatar` 插件或 Pillow），并提示重跑一键脚本补装。云酒馆状态接口需要登录时只提示到面板查看。
+- 新增只读「一键体检」脚本 `scripts/oneclick-doctor.sh` / `oneclick-doctor.ps1`：检查设备/系统型号、
+  Node / Git / curl / npm / Python / Pillow、酒馆关键文件、两个插件、前端扩展、补丁目标、端口与后端能力、
+  Termux 软件源，生成可截图报告并保存为 `$HOME/tavern-health-report.txt`。体检不改任何文件。
 
 ### 修复：部分用户一直显示「图像处理不能用」
 - `tavern-avatar` 之前只认 `TT_AVATAR_PY` / `TT_AVATAR_USER`，不继承安装器写进插件桩的 `TT_PYTHON` / `TT_USER`。
