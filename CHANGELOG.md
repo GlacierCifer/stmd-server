@@ -1,3 +1,18 @@
+## 0.8.58 — 2026-12-15
+
+### 修复：按文档安装后插件不生效 / Termux 依赖踩坑
+- `install.mjs` / `install.sh`：安装时检查 `config.yaml` 的 `enableServerPlugins`，不是 `true` 就备份原 config 后自动改成 `true`。
+  ST 1.19.1 的默认 config 是 `false`（旧 README 误写“默认就是 true”）；不打开它，插件目录根本不会被扫描。
+- 安卓安装说明改为实测过的依赖流程：先 `pkg update && pkg upgrade -y`，用 `nodejs-lts`、`python`、`python-pillow`
+  （不是 `pip install pillow`）；先验证 `node -v`，并写明 `libicu…not found` 的修复。
+- 文档补上前提 `cd ~/SillyTavern`（或实际酒馆目录）、`--st`/`--root` 参数、错误 cwd 不会写盘；
+  `git clone ... && node ...` 避免 clone 失败后接着跑安装器。
+- 老用户升级必须前后端一起更新；前端通过酒馆「管理扩展 → 小美化集 → 更新」，
+  默认单用户且 git 克隆时才用 `git -C data/default-user/extensions/ST-Model-Display pull --ff-only`。
+  修正 Python/Pillow 依赖说明：去重只需 Python，Pillow 只影响头像缩图/背景压缩/预模糊。
+- 文档补充 `bash ~/.tavern-tools/services.sh start`、Termux 保活提示，以及 HarmonyOS NEXT / 5+ 不支持安卓 APK 的边界。
+- `install.mjs --help` 不再把 `import` 行一起打印。
+
 ## 0.8.57 — 2026-12-15
 
 ### 清理 + 闲置回收

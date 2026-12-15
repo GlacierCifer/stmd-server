@@ -316,6 +316,16 @@ tune_config() {
         return 0
     fi
     cp -a "$cfg" "$backup"
+    # ST 1.19.1 的默认 config.yaml 是 enableServerPlugins: false；不打开它，装好的 server plugin 不会被加载。
+    if grep -Eq '^[[:space:]]*enableServerPlugins[[:space:]]*:[[:space:]]*true([[:space:]]|$)' "$cfg"; then
+        :
+    elif grep -Eq '^[[:space:]]*enableServerPlugins[[:space:]]*:' "$cfg"; then
+        sed -i -E 's/^[[:space:]]*enableServerPlugins[[:space:]]*:.*/enableServerPlugins: true/' "$cfg"
+        ok "config：已开启 enableServerPlugins"
+    else
+        printf '\nenableServerPlugins: true\n' >> "$cfg"
+        ok "config：已补上并开启 enableServerPlugins"
+    fi
     python3 - "$cfg" <<'PY'
 import re, sys
 path = sys.argv[1]
@@ -738,4 +748,3 @@ case "$MODE" in
     patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
     upgrade-tavern) do_upgrade_tavern ;;
 esac
-

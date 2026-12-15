@@ -31,7 +31,7 @@ const valueOf = (name, fallback = '') => {
 const has = (name) => argv.includes(`--${name}`);
 
 if (has('help') || has('h')) {
-    console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 22).map((line) => line.replace(/^ \* ?/, '')).join('\n'));
+    console.log(fs.readFileSync(fileURLToPath(import.meta.url), 'utf8').split('\n').slice(1, 17).map((line) => line.replace(/^ \* ?/, '')).join('\n'));
     process.exit(0);
 }
 
@@ -87,6 +87,38 @@ function writeFile(file, text) {
     if (DRY) return dry(`写入 ${file}`);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, text, 'utf8');
+}
+
+// ST 1.19.1 的默认 config.yaml 是 enableServerPlugins: false；不打开它，插件目录根本不会被扫。
+// 安装器负责把这一项打开（改前备份原 config.yaml），避免“装完却什么都看不见”。
+function ensureServerPluginsEnabled() {
+    const configPath = path.join(ST, 'config.yaml');
+    if (!fs.existsSync(configPath)) {
+        warn('没找到 config.yaml：请先启动一次酒馆生成它，再把 enableServerPlugins 设为 true 后重启。');
+        return;
+    }
+    let text;
+    try {
+        text = fs.readFileSync(configPath, 'utf8');
+        if (/^\s*enableServerPlugins\s*:\s*true\s*(?:#.*)?$/mi.test(text)) {
+            ok('enableServerPlugins 已开启');
+            return;
+        }
+        if (DRY) {
+            dry('把 config.yaml 的 enableServerPlugins 设为 true（会先备份 config.yaml）');
+            return;
+        }
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        const backup = `${configPath}.bak-${stamp}`;
+        fs.copyFileSync(configPath, backup);
+        const next = /^\s*enableServerPlugins\s*:/m.test(text)
+            ? text.replace(/^(\s*)enableServerPlugins\s*:[^\r\n]*/m, (_line, indent) => `${indent}enableServerPlugins: true`)
+            : `${text}${text.endsWith('\n') ? '' : '\n'}enableServerPlugins: true\n`;
+        fs.writeFileSync(configPath, next, 'utf8');
+        ok(`已开启 enableServerPlugins（原 config.yaml 备份为 ${path.basename(backup)}）`);
+    } catch (error) {
+        warn(`无法自动开启 enableServerPlugins（${String(error?.message || error)}）。请手动把 config.yaml 里该项改成 true 后重启酒馆。`);
+    }
 }
 
 const shQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
@@ -382,5 +414,6 @@ if (!DRY) {
     try { fs.chmodSync(path.join(ROOT, 'services.sh'), 0o755); } catch { /* Windows 没有执行位 */ }
 }
 
+ensureServerPluginsEnabled();
 ok('文件就位');
 printNextSteps(python ? python.cmd : '');

@@ -41,16 +41,29 @@ sudo bash /opt/stmd-server/install.sh
 sudo bash /opt/stmd-server/install.sh --st /path/to/SillyTavern
 ```
 
-### 安卓 Termux——手动模式
+### 安卓 Termux / 可装安卓 APK 的鸿蒙——手动模式
 
-在酒馆根目录执行（首次）：
+仅适用于能安装 Termux 的系统（Android、HarmonyOS 4.x 及以下等兼容安卓的鸿蒙）。
+**纯血 HarmonyOS NEXT / HarmonyOS 5+ 不能安装安卓 APK，不支持这条路线。**
+
+先进入酒馆根目录（能看到 `server.js` 和 `data/`；示例里是 `~/SillyTavern`，按你的实际位置改）。
+长期运行请给 Termux 加 `termux-wake-lock` 并关闭系统电池优化；酒馆要放在 Termux 私有 home（不要放 `/sdcard`，头像插件需要符号链接）：
 
 ```bash
-pkg install -y nodejs git python
-python -m pip install pillow   # 可选；没有它去重 / 头像缩图 / 背景压缩会灰
-git clone https://github.com/GlacierCifer/stmd-server.git
-node stmd-server/install.mjs
+cd ~/SillyTavern          # 必须看到 server.js 和 data/；否则不要往下跑
+pkg update && pkg upgrade -y
+pkg install -y nodejs-lts git python python-pillow
+node -v
+git clone https://github.com/GlacierCifer/stmd-server.git && node stmd-server/install.mjs
 ```
+
+**先确认 `node -v` 能正常输出，再执行 `git clone`。** 如果报 `libicu…not found`，是 Termux 的 Node/ICU 包不是同一轮构建：
+先 `pkg update && pkg upgrade -y`，仍不行再 `pkg reinstall nodejs-lts libicu` 后 `node -v`。
+不要只装 `libicu` 或手造 `.so` 软链。
+
+`python` / `python-pillow` 可选：只影响头像缩图、背景压缩、预模糊、去重（去重只需要 Python，不需要 Pillow）。
+请用 `pkg install python-pillow`，不要用 `pip install pillow`（Termux 上要编译，慢且可能失败）。
+如果 `pkg update` 提示 pip 安装过的包需要重装，是 Termux 升级 Python 后的正常提示。
 
 ### Windows（PowerShell）——手动模式
 
@@ -67,14 +80,23 @@ Windows / 安卓 / macOS / 无 systemd 的 Linux 都走 `install.mjs`（macOS �
 用来手动起停「维护 API / 预模糊」。
 
 手动模式没有：开机自启、定时压缩、nginx 缓存片段。背景压缩可在面板点「立即压缩一轮」，
-或运行 `services.sh shrink`。Python + Pillow 是可选的：没有的话头像缩图、背景压缩、预模糊、去重会不可用，其它功能正常。
+或运行 `services.sh shrink`。Python 是可选的：没有的话去重（维护 API，只管 Python）与头像缩图（需要 Python + Pillow）不可用；
+没有 Pillow 时头像缩图、背景压缩、预模糊不可用，但去重仍可用。终端、日志、备份清理、扩展清理不受影响。
 
-装完要做一步：**重启酒馆**，让它加载服务端插件（supervisord 的话是 `supervisorctl restart st:st_00`）。
-然后到酒馆「扩展 → 小美化集 → 测试中」，勾选「这台机器装了后端扩展」。
+`install.mjs` 会自动写 `<ST>/plugins/tavern-tools/index.mjs` 和 `plugins/tavern-avatar`，并把酒馆 `config.yaml`
+的 `enableServerPlugins` 改成 `true`（改前备份原文件）。**ST 1.19.1 默认是 `false`，不改这个，插件目录根本不会被扫描。**
+
+装完要做：
+
+1. **重启酒馆**，让它加载服务端插件（supervisord 的话是 `supervisorctl restart st:st_00`）。
+2. 需要去重 / 预模糊：`bash ~/.tavern-tools/services.sh start`。Termux 重启、被系统回收后要重新 start。
+3. 到酒馆「扩展 → 小美化集 → 测试中」，勾选「这台机器装了后端扩展」。
 
 ### 已经装过旧版：升级到最新
 
 不用卸载，也不用重新 clone。工具会分别使用各自的源码仓库目录（云酒馆 `/opt/stmd-server`，安卓 / Windows 是酒馆根目录下的 `stmd-server`）。
+**安卓 / Windows 的前端「小美化集」要一起更新**：只升后端会让旧前端调用已经删除的接口（终端、实时后端会失效）。
+前端请在酒馆的「扩展（积木）→ 管理扩展 → 小美化集 → 更新」；只有「默认单用户、且当初用 git clone 装的」才可直接用下面注释里的 git 命令。
 仍在酒馆根目录执行：
 
 ```bash
@@ -86,9 +108,12 @@ sudo supervisorctl restart st:st_00   # 进程名按实际值；或重启你的�
 
 ```bash
 # 安卓 Termux
+cd ~/SillyTavern
 git -C stmd-server pull --ff-only
 node stmd-server/install.mjs
-# 然后重启酒馆（Termux 的 st-ctl.sh stop / start 会一并拉起辅助服务）
+# 然后在酒馆扩展管理器里更新「小美化集」（更新后刷新页面）
+# 默认单用户且是 git 安装时，前端也可：git -C data/default-user/extensions/ST-Model-Display pull --ff-only
+# 重启酒馆；需要去重 / 预模糊：bash ~/.tavern-tools/services.sh start
 ```
 
 ```powershell
@@ -100,6 +125,18 @@ node stmd-server\install.mjs
 
 云酒馆和 Termux 升到 0.8.46+ 后，面板的「小优化集 → 后端更新」也可以一键走这条流程。
 如果源码目录提示 `Not a git repository`（以前是拷文件装的），重新 `git clone https://github.com/GlacierCifer/stmd-server.git` 一份，改跑新仓库里的安装器即可。
+
+### 手动安装器参数 / 路径报错
+
+- `node <仓库>/install.mjs --st "<酒馆根目录>" --root "<安装目录>" --python python3 --dry-run`
+  可以指定路径或预览；`--st` 必须指向能看到 `server.js` 和 `data/` 的那一层。
+- 在错误目录跑 `node stmd-server/install.mjs` 会先报「当前目录不是酒馆目录」并退出，**不会写任何文件**。
+  先 `cd` 到酒馆根目录，或 `node /path/to/stmd-server/install.mjs --st /path/to/SillyTavern`。
+- `git clone` 失败时不要接着跑安装器；用 `git clone ... && node ...` 让后一步只在 clone 成功后才执行。
+  如果 `stmd-server` 已存在且非空，不要往里面重复 clone：检查它是不是旧仓库，或者换目录 clone 后用 `--st` 指路。
+- 更新前端时不要硬编码 `git -C data/default-user/extensions/...`：全局安装位于
+  `<ST>/public/scripts/extensions/third-party/ST-Model-Display`，多用户安装位于各自的 `data/<用户>/extensions/`，
+  直接让酒馆扩展管理器判断路径最稳。
 
 ### 卸载（含一键卸载）
 
@@ -252,7 +289,7 @@ docs/             接口契约与设计说明
   但没有开机自启、定时压缩、nginx 片段。运行时补丁需要自己改酒馆启动参数（见上文）。
 - **Termux 手动模式的后端更新与酒馆本体升级可用**（后端更新：git pull → `install.mjs` → 自动重启，
   需要后端仓库有 `.git`；酒馆升级需要酒馆目录是 git checkout）。「服务控制」仍只给 systemd / supervisord 部署。
-- 酒馆插件机制要求 `enableServerPlugins: true`（默认就是）
+- 酒馆插件机制要求 `enableServerPlugins: true`。**ST 1.19.1 的默认 config 是 `false`；`install.mjs` / `install.sh`（不带 `--no-config`）会把这一项改成 `true` 并备份原 config。** 如果用了 `--no-config` 或改过配置，请确认 `config.yaml` 里是 `true` 再重启。
 - 头像优化 `tavern-avatar` 自 **v0.8.46** 起内置在本仓库的 `services/plugins/tavern-avatar`，
   `install.sh` / `install.mjs` 会把它装到 `<酒馆>/plugins/tavern-avatar`。不再需要单独安装。
 - 与「鸡尾酒（Cocktail）」「柏宝库」等同样做后端优化 / 请求改写的插件可能冲突，建议只启用一套；TT酒馆等独立应用暂未做兼容
@@ -300,7 +337,7 @@ POSIX 用 `bash --noprofile --norc`，Windows 用 `powershell.exe -NoLogo -NoPro
 - 接口：`GET /log?lines=300`（前缀 `/api/plugins/tavern-tools`）。
 - 云端 supervisor：从 `SUPERVISOR_GROUP_NAME` 对应的配置找 stdout_logfile / stderr_logfile，分别读尾部；
   当前云端是 `/opt/1panel/tools/supervisord/log/st.out.log` 与 `st.err.log`，按 stdout / stderr 两块展示。
-- Termux：读 `TT_ST_LOG`（st-ctl.sh 的合并 `st.log`）或 `/proc/self/fd/1` 指向的日志。
+- Termux：读 `TT_ST_LOG`（例如 st-ctl.sh 的合并 `st.log`；普通启动可自行设置）或 `/proc/self/fd/1` 指向的日志。
 - Windows：开始.bat 直接 `node server.js`，没有日志文件；插件在加载时 hook stdout/stderr.write 保留最近输出到内存
   （只从 tavern-tools 加载后开始捕获，启动最前面的几行看不到）。
 - 返回 `{ok,mode,text,lineCount,lineLimit,truncated,fetchedAt,sources,note}`；只读、不启动子进程；每次请求现读。
