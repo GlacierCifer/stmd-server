@@ -220,6 +220,57 @@ run_pkg() {
     DEBIAN_FRONTEND=noninteractive pkg "$@" 2>&1 | tee -a "$LOG"
 }
 
+TERMUX_MIRRORS=(
+    "mirrors.tuna.tsinghua.edu.cn|https://mirrors.tuna.tsinghua.edu.cn/termux/apt/termux-main"
+    "mirrors.bfsu.edu.cn|https://mirrors.bfsu.edu.cn/termux/apt/termux-main"
+    "mirrors.ustc.edu.cn|https://mirrors.ustc.edu.cn/termux/termux-main"
+    "mirrors.aliyun.com|https://mirrors.aliyun.com/termux/termux-main"
+    "mirrors.nju.edu.cn|https://mirrors.nju.edu.cn/termux/apt/termux-main"
+    "mirrors.cernet.edu.cn|https://mirrors.cernet.edu.cn/termux/apt/termux-main"
+    "mirrors.zju.edu.cn|https://mirrors.zju.edu.cn/termux/apt/termux-main"
+)
+
+termux_switch_mirror() {
+    local url="$1"
+    local src="${PREFIX}/etc/apt/sources.list"
+    [ -f "$src" ] || return 1
+    [ -f "${src}.oneclick-backup" ] || cp -p "$src" "${src}.oneclick-backup" || return 1
+    awk -v u="$url" '
+        /^[[:space:]]*deb[[:space:]]/ { sub(/https?:\/\/[^[:space:]]+/, u) }
+        { print }
+    ' "$src" > "${src}.oneclick-tmp" || return 1
+    mv "${src}.oneclick-tmp" "$src"
+}
+
+termux_try_mirrors_install() {
+    local item name url
+    local src="${PREFIX}/etc/apt/sources.list"
+    for item in "${TERMUX_MIRRORS[@]}"; do
+        name="${item%%|*}"
+        url="${item#*|}"
+        say "  · 测试国内镜像：$name …"
+        if ! curl -fsSIL --max-time 15 -o /dev/null "$url/dists/stable/InRelease" >>"$LOG" 2>&1; then
+            say "  · $name 连不上，换下一个"
+            continue
+        fi
+        say "  · 切换到 $name 并重试 pkg update / install…"
+        if ! termux_switch_mirror "$url"; then
+            say "  · 改写 Termux 软件源失败（$name），换下一个"
+            continue
+        fi
+        if run_pkg update -y && run_pkg install -y nodejs-lts git curl python python-pillow; then
+            say "  ✓ 已通过国内镜像 $name 安装依赖"
+            return 0
+        fi
+        say "  · $name 能连但装依赖没成功，试下一个"
+    done
+    say "  · 测试的国内镜像都没成功，恢复原来的 Termux 软件源"
+    if [ -f "${src}.oneclick-backup" ]; then
+        cp -p "${src}.oneclick-backup" "$src" 2>/dev/null || true
+    fi
+    return 1
+}
+
 # ── 4. 依赖（Termux 自动补齐 Python/Pillow；云酒馆用 apt 补 Python/Pillow）──
 if [ "$PLATFORM" = "termux" ]; then
     step "检查并补齐 Termux 依赖（Node / Git / Python / Pillow）"
@@ -234,17 +285,35 @@ if [ "$PLATFORM" = "termux" ]; then
     if [ "$need" -eq 1 ]; then
         say "  · 发现缺少或损坏的依赖。接下来会实时显示 pkg 输出——屏幕有滚动就说明在干活，不是卡死。"
         say "  · [1/3] 刷新 Termux 软件源（pkg update）…"
-        run_pkg update -y
-        say "  ✓ [1/3] 软件源已刷新"
-        say "  · [2/3] 安装 Node / Git / curl / Python / Pillow…"
-        if run_pkg install -y nodejs-lts git curl python python-pillow; then
-            say "  ✓ [2/3] 依赖包安装结束"
-            say "  ✓ [3/3] 复验 Node / Python / Pillow…"
+        installed_ok=0
+        if run_pkg update -y; then
+            say "  ✓ [1/3] 软件源已刷新"
         else
-            say "  · 直接安装没成功，改试先升级基础包再装（pkg upgrade，这一步最久，可能 5–10 分钟）…"
-            run_pkg upgrade -y
-            run_pkg install -y nodejs-lts git curl python python-pillow
-            say "  ✓ [3/3] 基础包升级并安装依赖结束"
+            say "  · 当前软件源连不上（常见：gnlug.org 等外网源打不开）。自动换国内镜像重试…"
+            if termux_try_mirrors_install; then
+                installed_ok=1
+            else
+                fail "Termux 当前软件源和测试的国内镜像都下载失败。请检查手机网络后再运行。" 1 "pkg update"
+            fi
+        fi
+
+        if [ "$installed_ok" -eq 0 ]; then
+            say "  · [2/3] 安装 Node / Git / curl / Python / Pillow…"
+            if run_pkg install -y nodejs-lts git curl python python-pillow; then
+                installed_ok=1
+            else
+                say "  · 当前软件源下载依赖失败。自动换国内镜像重试…"
+                if termux_try_mirrors_install; then
+                    installed_ok=1
+                else
+                    fail "Termux 依赖装不下来：当前源和测试的国内镜像都失败了。请检查手机网络后再运行。" 1 "pkg install"
+                fi
+            fi
+        fi
+        if [ "$installed_ok" -eq 1 ]; then
+            say "  ✓ [3/3] 依赖包安装结束，开始复验 Node / Python / Pillow…"
+        else
+            fail "依赖安装没有完成，但脚本没有拿到具体错误。" 1 "pkg install"
         fi
         if ! node_version >/dev/null 2>&1; then
             say "  · Node 仍无法运行，重装 nodejs-lts / libicu…"
@@ -260,7 +329,10 @@ if [ "$PLATFORM" = "termux" ]; then
     fi
     if ! python -c 'import PIL' >/dev/null 2>&1; then
         say "  · Pillow 仍不可用，最后尝试安装 python-pillow…"
-        pkg install -y python-pillow >>"$LOG" 2>&1 || true
+        if ! run_pkg install -y python-pillow; then
+            fail "Pillow 安装失败：头像缩图 / 背景压缩 / 预模糊 / 去重会不可用。请把这一屏发给发布者。" 1
+        fi
+        python -c 'import PIL' >/dev/null 2>&1 || fail "Pillow 安装后仍无法导入。请把这一屏发给发布者。" 1 "python -c 'import PIL'"
     fi
     say "  · 已就绪：$(node_version) · $(python --version 2>&1) · $(git --version 2>&1 | awk '{print $1, $3}')"
 else
