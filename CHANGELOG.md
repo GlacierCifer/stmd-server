@@ -1,3 +1,14 @@
+## 0.8.45 — 2026-12-15
+
+### 修复（手动模式的背景压缩路径）
+- 手动模式（Windows / macOS / Termux）下，主酒馆进程 spawn `bg-shrink.py` 时没有传
+  `TT_BG_DIR / TT_BG_BACKUP / TT_BG_LOCK / TT_BG_SKIP`，脚本退回线上默认路径
+  （`/root/SillyTavern-1.19.1/...`、`/opt/tavern-tools/...`），`/bg-shrink/status` 报 0 张，
+  看不到也压不了背景。现在按 `ST_ROOT`、`TT_USER` 和安装根 `ROOT` 推导四个默认路径；
+  已显式设置的环境变量仍优先，不影响 systemd / supervisord 部署。
+- 新增 `tools/test-bg-shrink-env.mjs`（2 项）：用 Node 假脚本顶替 Python，真跑一次插件
+  `init()` 和 `/bg-shrink/status`，断言四个默认路径与显式 env 优先；不依赖 Python/Pillow。
+
 ## 0.8.44 — 2026-12-14
 
 ### 工程（纯结构重构，运行时行为不变）

@@ -130,6 +130,20 @@ const USER_DIR = process.env.TT_USER || 'default-user';
 const BACKUP_DIR = process.env.TT_BACKUP_DIR || path.join(ST_ROOT, 'data', USER_DIR, 'backups');
 
 /**
+ * 背景压缩脚本的目录：与 install.mjs 生成的 services.sh 同口径。
+ * systemd / supervisord 会把这些变量注入主进程；手动模式（Windows / macOS / Termux）只有
+ * services.sh 里给辅助服务设了它们，主进程得在这里按实际安装位置兜底，不能落到线上默认路径。
+ */
+function bgShrinkEnv() {
+    const env = { ...process.env };
+    env.TT_BG_DIR ||= path.join(ST_ROOT, 'data', USER_DIR, 'backgrounds');
+    env.TT_BG_BACKUP ||= path.join(ROOT, 'backup', 'backgrounds-original');
+    env.TT_BG_LOCK ||= path.join(ROOT, 'cache', 'bg-shrink.lock');
+    env.TT_BG_SKIP ||= path.join(ROOT, 'state', 'bg-shrink-skip.json');
+    return env;
+}
+
+/**
  * 聊天文件是**酒馆的**，我们只读不写。
  *
  * 以前这里有个 ttAppendChatMessage：客户端断开后把完整回复 append 到聊天 JSONL 里，
@@ -156,7 +170,7 @@ function readVersion() {
 function runScript(args) {
     return new Promise((resolve) => {
         let out = '';
-        const child = spawn(PY, [SHRINK, ...args], { cwd: ROOT });
+        const child = spawn(PY, [SHRINK, ...args], { cwd: ROOT, env: bgShrinkEnv() });
         const timer = setTimeout(() => {
             try { child.kill('SIGKILL'); } catch { /* ignore */ }
         }, TIMEOUT_MS);
@@ -1022,7 +1036,6 @@ export function exit() {
     // 「背景压缩正在跑」的标记现在住在 routes/bg-shrink.mjs 里
     resetBgShrink();
 }
-
 
 
 
