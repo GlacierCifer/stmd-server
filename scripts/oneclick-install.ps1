@@ -1,5 +1,4 @@
-﻿#Requires -Version 5.1
-<#
+﻿<#
 小美化集 · Windows 一键安装 / 更新（PowerShell）
 
 用法（在酒馆根目录的 PowerShell 里运行，或者让脚本自动找）：
@@ -10,13 +9,16 @@
 旧版用户重跑同一个脚本就是更新；没装过会自动 clone。
 如果安装器因旧版插件冲突失败，会询问是否允许卸载旧版插件并全量重装（包括图像处理/头像优化插件）。
 #>
-[CmdletBinding()]
-param(
-    [string]$St = ''
-)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+$St = ''
+for ($argIndex = 0; $argIndex -lt $args.Count; $argIndex++) {
+    if ($args[$argIndex] -in @('-St', '--st') -and ($argIndex + 1) -lt $args.Count) {
+        $St = [string]$args[$argIndex + 1]
+        $argIndex++
+    }
+}
 $script:Step = '启动'
 $script:StepNo = 0
 $script:Log = Join-Path $HOME 'oneclick-install.log'
