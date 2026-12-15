@@ -503,6 +503,46 @@ wait_http() {
     return 1
 }
 
+check_capabilities() {
+    local tmp scheme code json_ok=0
+    tmp="$(mktemp 2>/dev/null || echo "/tmp/stmd-status-$$.json")"
+    for scheme in https http; do
+        code="$(curl -ksS --max-time 12 -o "$tmp" -w '%{http_code}' "${scheme}://127.0.0.1:${PORT}/api/plugins/tavern-tools/status" 2>>"$LOG" || true)"
+        if [ "$code" = "200" ]; then
+            local report
+            if report="$(node -e '
+                const fs = require("fs");
+                let j;
+                try { j = JSON.parse(fs.readFileSync(process.argv[1], "utf8")); } catch { process.exit(2); }
+                if (!j || j.ok !== true || !j.capabilities) process.exit(2);
+                const keys = ["dedupe", "avatar", "bgShrink", "personaAvatar"];
+                let bad = 0;
+                for (const key of keys) {
+                    const c = j.capabilities[key] || {};
+                    const label = c.label || key;
+                    if (c.available === true) {
+                        console.log("  ✓ " + label);
+                    } else {
+                        bad++;
+                        console.log("  ✗ " + label + " 不可用" + (c.reason ? " —— " + c.reason : "（没有返回原因，可能是组件没装）"));
+                    }
+                }
+                const av = j.capabilities.avatar;
+                if (av && av.available === true && av.linked === false) console.log("  ⚠ 角色卡头像优化的符号链接没建好：public/avatar-display 缺失");
+                console.log(bad ? "  ⚠ 有 " + bad + " 项图像 / 去重功能没装好；重新运行同一条一键命令会自动补装。" : "  ✓ 图像处理 / 去重相关能力全部可用。");
+            ' "$tmp" 2>>"$LOG")"; then
+                printf '%s\n' "$report" | tee -a "$LOG"
+                json_ok=1
+                break
+            fi
+        fi
+    done
+    rm -f "$tmp" 2>/dev/null || true
+    if [ "$json_ok" -eq 0 ]; then
+        say "  ⚠ 自动读取功能状态没有成功（HTTP ${code:-?}）。请到酒馆「测试中」看哪一项显示「后端不可用」，有就截图发给发布者。"
+    fi
+}
+
 if [ "$PLATFORM" = "termux" ]; then
     step "启动服务并等待酒馆就绪"
     # 可选辅助服务（Python/Pillow 已在前面补齐）
@@ -557,7 +597,10 @@ else
     say "  ✓ 酒馆已重启并响应"
 fi
 
-# ── 9. 成功汇总 ───────────────────────────────────────────
+step "安装后自检：图像 / 去重能力"
+check_capabilities
+
+# ── 10. 成功汇总 ──────────────────────────────────────────
 FRONT_VER="?"
 for d in "${front_paths[@]:-}"; do
     if [ -f "$d/manifest.json" ]; then

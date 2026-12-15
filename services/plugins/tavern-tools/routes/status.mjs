@@ -86,8 +86,10 @@ export function register(router, ctx) {
         const avatarDir = path.join(ST_ROOT, 'plugins', 'tavern-avatar');
         const avatarOut = path.join(ST_ROOT, 'data', USER_DIR, 'avatar-display');
         const charsDir = path.join(ST_ROOT, 'data', USER_DIR, 'characters');
+        const avatarAvailable = fs.existsSync(avatarDir);
         capabilities.avatar = {
-            available: fs.existsSync(avatarDir),
+            available: avatarAvailable,
+            reason: avatarAvailable ? undefined : '缺少 tavern-avatar 插件（酒馆的 plugins/tavern-avatar 目录不存在）；重新运行一键安装脚本通常会补装',
             version: VERSION,
             endpoint: '/api/plugins/tavern-avatar',
             label: '角色卡头像优化',

@@ -334,6 +334,35 @@ try {
     Start-StAndWait $ST $Port
     Say "  ✓ 酒馆已重启：http://127.0.0.1:$Port/"
 
+    Step '安装后自检：图像 / 去重能力'
+    try {
+        $status = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/plugins/tavern-tools/status" -TimeoutSec 12 -ErrorAction Stop
+        if (-not $status -or -not $status.capabilities) { throw '状态接口没有返回 capabilities' }
+        $bad = 0
+        foreach ($key in @('dedupe', 'avatar', 'bgShrink', 'personaAvatar')) {
+            $cap = $status.capabilities.$key
+            $label = if ($cap.label) { $cap.label } else { $key }
+            if ($cap.available -eq $true) {
+                Say "  ✓ $label"
+            } else {
+                $bad++
+                $why = if ($cap.reason) { $cap.reason } else { '没有返回原因，可能是组件没装' }
+                Say "  ✗ $label 不可用 —— $why"
+            }
+        }
+        if ($status.capabilities.avatar -and $status.capabilities.avatar.available -eq $true -and $status.capabilities.avatar.linked -eq $false) {
+            Say '  ⚠ 角色卡头像优化的符号链接没建好：public/avatar-display 缺失'
+        }
+        if ($bad -gt 0) {
+            Say "  ⚠ 有 $bad 项图像 / 去重功能没装好；重新运行同一条一键命令会自动补装。"
+        } else {
+            Say '  ✓ 图像处理 / 去重相关能力全部可用。'
+        }
+    } catch {
+        Say "  ⚠ 自动读取功能状态没有成功：$($_.Exception.Message)"
+        Say '   请到酒馆「测试中」看哪一项显示「后端不可用」，有就截图发给发布者。'
+    }
+
     Say ''
     Say '================ 全部完成 ================'
     Say "后端版本：$((Get-Content -LiteralPath (Join-Path $Repo 'VERSION') -Raw).Trim())"

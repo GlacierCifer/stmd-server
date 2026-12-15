@@ -8,11 +8,15 @@
 - 安装器失败时会询问是否允许**卸载旧版插件并全量重新安装（含图像处理 / 头像优化插件）**；同意后调用
   官方的 `--uninstall --purge` 再重装，不同意就停下来并显示错误。
 - 安卓 Termux：脚本会先停掉正在运行的酒馆，安装完成后用 `start.sh` 后台启动，并等待 `listening` 就绪。
+- 安装结束会跑一次「安装后自检」：读取后端 `/status` 的 capabilities，逐项打印
+  **角色卡去重 / 角色卡头像优化 / 背景图自动压缩 / 人设头像优化** 是否可用；不可用会写原因
+  （例如缺 `tavern-avatar` 插件或 Pillow），并提示重跑一键脚本补装。云酒馆状态接口需要登录时只提示到面板查看。
 
 ### 修复：部分用户一直显示「图像处理不能用」
 - `tavern-avatar` 之前只认 `TT_AVATAR_PY` / `TT_AVATAR_USER`，不继承安装器写进插件桩的 `TT_PYTHON` / `TT_USER`。
   Windows 只有 `python` 没有 `python3`、或安装时用了 `--python` / `--user` 时，头像优化就会找不到 Python。
   现在会先回退到安装器识别到的 Python 和用户目录。
+- `capabilities.avatar` 不可用时现在会带原因：缺少 `plugins/tavern-avatar` 时面板会直接说明，而不是只有一个「后端不可用」。
 
 ## 0.8.58 — 2026-12-15
 

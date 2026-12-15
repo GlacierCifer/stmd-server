@@ -27,6 +27,9 @@
 
 安卓一键命令的下载地址也会自动轮换（GitHub 直连 → jsDelivr → 镜像）；一个不通就换下一个，4 个都不通才提示下载失败（例如开梯子时遇到 curl (35) Broken pipe 也不会一刀切停住）。
 
+安装结束会再做一次「安装后自检」：逐项打印 角色卡去重 / 角色卡头像优化 / 背景图自动压缩 / 人设头像优化 是否可用；
+不可用会带上原因（比如缺 tavern-avatar 插件或 Pillow）。没有哪项是偷偷坏掉的，也不需要自己去猜「到底还缺什么」。
+
 ```bash
 # 安卓 Termux / 兼容安卓鸿蒙（在 Termux 原生命令行）
 f=$HOME/oneclick.sh; ok=0; for u in 'https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh?v=52d98aa' 'https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@52d98aa/scripts/oneclick-install.sh' 'https://gcore.jsdelivr.net/gh/GlacierCifer/stmd-server@52d98aa/scripts/oneclick-install.sh' 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh'; do echo "尝试下载：$u"; if curl -fSL --connect-timeout 15 --max-time 60 --retry 1 -o "$f" "$u"; then bash "$f"; ok=1; break; fi; done; [ "$ok" = 1 ] || echo '一键脚本下载失败：4 个地址都不通，请把这一行截图发给发布者'
