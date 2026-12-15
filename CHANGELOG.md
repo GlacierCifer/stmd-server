@@ -1,3 +1,14 @@
+## 0.8.49 — 2026-12-15
+
+### 新增：后端终端（黑框）
+- 小优化集面板内嵌「后端终端（黑框）」：平台由后端检测，POSIX 用登录用户的 bash、Windows 用 PowerShell，
+  命令在酒馆根目录执行并回显 stdout / stderr / 退出码 / 耗时。
+- 后端接口：`GET /api/plugins/tavern-tools/terminal/info`（平台、shell、cwd、超时）；
+  `POST /api/plugins/tavern-tools/terminal/run {command}`。同时只跑一条，120 秒超时并杀进程组，
+  输出每路最多 160K 字符，超长会标 truncated。
+- 安全说明：仍在酒馆登录态 + CSRF 后；等同给能登录该酒馆的人一个运行酒馆账号的 shell。
+  单人自用没问题，多人 / 共享账号不要开放。前端遇到旧后端没有终端接口会自动收起入口。
+
 ## 0.8.48 — 2026-12-15
 
 ### 新功能

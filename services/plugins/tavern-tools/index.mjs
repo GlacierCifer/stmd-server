@@ -288,6 +288,7 @@ export async function init(router) {
     let tavernTagsCache = { at: 0, tags: [] };
     let tavernUpgradeBusy = false;
     let uninstallBusy = false;
+    let terminalBusy = false;
     const upgradeStateFile = () => path.join(ROOT, 'state', 'tavern-upgrade.json');
     /** 只读本地 git 信息；异步跑，别再让 spawnSync 卡住整个酒馆进程。 */
     const tavernCurrent = async () => {
@@ -552,6 +553,110 @@ export async function init(router) {
                     .catch(() => {});
             }, 900);
         }
+    });
+
+    // ── 后端终端（面板里的小黑框）：在这台机器上执行输入的命令 ────────────────
+    // 这是给「能登录这个酒馆的人」开的 shell，权限等于运行酒馆的系统账号；
+    // 接口仍在酒馆的登录态 + CSRF 后面。单人自用没问题，多人酒馆 / 共享账号不要开给不信任的人。
+    const TERMINAL_TIMEOUT_MS = 120_000;
+    const TERMINAL_MAX_OUTPUT = 160_000;
+    const terminalProfile = () => {
+        const windows = process.platform === 'win32';
+        const shell = windows
+            ? 'powershell.exe'
+            : (process.env.SHELL || (IS_TERMUX
+                ? path.join(process.env.PREFIX || '/data/data/com.termux/files/usr', 'bin', 'bash')
+                : '/bin/bash'));
+        const platform = windows ? 'windows' : (IS_TERMUX ? 'termux' : 'linux');
+        const label = windows ? 'Windows · PowerShell' : `${IS_TERMUX ? 'Termux' : 'Linux'} · ${path.basename(shell)}`;
+        return { platform, label, prompt: windows ? 'PS>' : '$', shell, cwd: ST_ROOT };
+    };
+    router.get('/terminal/info', (_req, res) => {
+        res.json({ ok: true, available: true, ...terminalProfile(), timeoutMs: TERMINAL_TIMEOUT_MS });
+    });
+    router.post('/terminal/run', async (req, res) => {
+        if (terminalBusy) return res.status(409).json({ ok: false, reason: 'busy', hint: '上一条命令还在运行' });
+        const command = String(req.body?.command ?? '').trim();
+        if (!command) return res.status(400).json({ ok: false, reason: 'empty-command' });
+        if (command.length > 20000) return res.status(400).json({ ok: false, reason: 'command-too-long' });
+        const profile = terminalProfile();
+        const windows = profile.platform === 'windows';
+        const started = Date.now();
+        terminalBusy = true;
+        let result;
+        try {
+            result = await new Promise((resolve) => {
+                let stdout = '';
+                let stderr = '';
+                let truncated = false;
+                let timedOut = false;
+                let settled = false;
+                let child;
+                try {
+                    const args = windows
+                        ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
+                            '$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' + command]
+                        : ['-c', command];
+                    child = spawn(profile.shell, args, {
+                        cwd: ST_ROOT,
+                        env: { ...process.env, TT_ST: ST_ROOT, TT_ROOT: ROOT },
+                        detached: !windows,
+                        windowsHide: true,
+                        stdio: ['ignore', 'pipe', 'pipe'],
+                    });
+                } catch (error) {
+                    resolve({ code: null, error: String(error?.message || error), stdout: '', stderr: '', timedOut, truncated, signal: null });
+                    return;
+                }
+                const append = (current, chunk) => {
+                    if (current.length >= TERMINAL_MAX_OUTPUT) { truncated = true; return current; }
+                    const next = current + String(chunk);
+                    if (next.length > TERMINAL_MAX_OUTPUT) truncated = true;
+                    return next.slice(0, TERMINAL_MAX_OUTPUT);
+                };
+                child.stdout?.setEncoding('utf8');
+                child.stderr?.setEncoding('utf8');
+                child.stdout?.on('data', (chunk) => { stdout = append(stdout, chunk); });
+                child.stderr?.on('data', (chunk) => { stderr = append(stderr, chunk); });
+                const finish = (extra = {}) => {
+                    if (settled) return;
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve({ code: extra.code ?? null, signal: extra.signal || null, error: extra.error || '', stdout, stderr, timedOut, truncated });
+                };
+                child.on('error', (error) => finish({ error: String(error?.message || error) }));
+                child.on('close', (code, signal) => finish({ code, signal }));
+                const timer = setTimeout(() => {
+                    timedOut = true;
+                    if (windows) {
+                        try { spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {}); } catch { /* ignore */ }
+                    } else {
+                        try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
+                    }
+                    // 极端情况下进程组没被杀干净，也不能让 HTTP 一直挂着。
+                    setTimeout(() => finish({ error: 'timeout' }), 5000);
+                }, TERMINAL_TIMEOUT_MS);
+            });
+        } catch (error) {
+            result = { code: null, error: String(error?.message || error), stdout: '', stderr: '', timedOut: false, truncated: false, signal: null };
+        } finally {
+            terminalBusy = false;
+        }
+        res.json({
+            ok: result.code === 0 && !result.timedOut && !result.error,
+            command,
+            cwd: ST_ROOT,
+            shell: profile.label,
+            platform: profile.platform,
+            exitCode: result.code,
+            signal: result.signal,
+            error: result.error || undefined,
+            timedOut: result.timedOut,
+            truncated: result.truncated,
+            durationMs: Date.now() - started,
+            stdout: result.stdout,
+            stderr: result.stderr,
+        });
     });
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────

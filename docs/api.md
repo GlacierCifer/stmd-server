@@ -108,6 +108,16 @@
 Windows 手动模式没有自动重启通道，响应里的 `restarting:false`，需要用户手动重启酒馆。
 前端小美化集所在的 `data/<user>/extensions` 不归安装器管理，不会被删除。
 
+### 后端终端（黑框，0.8.49）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/plugins/tavern-tools/terminal/info` | `{ok,available,platform,label,prompt,shell,cwd,timeoutMs}`；platform 为 `termux` / `linux` / `windows` |
+| `POST /api/plugins/tavern-tools/terminal/run` `{command}` | 在酒馆根目录执行；`{ok,command,cwd,shell,platform,exitCode,signal,error,timedOut,truncated,durationMs,stdout,stderr}`；`ok` 表示命令退出 0 且没超时 |
+
+同一时刻只跑一条，超时 120 秒（POSIX 杀整个进程组，Windows 用 taskkill /T），stdout / stderr 各最多 160K 字符。
+接口走酒馆登录态 + CSRF；权限等于运行酒馆账号的 shell，只适合单人自用或可信账号。
+
 ## 7. 维护 API（独立 Python 服务，nginx `/tt-maintenance/`）
 
 | 接口 | 说明 |
