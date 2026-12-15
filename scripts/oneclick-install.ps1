@@ -268,7 +268,10 @@ try {
     Say "后端版本：$((Get-Content -LiteralPath (Join-Path $Repo 'VERSION') -Raw).Trim())"
     $manifest = Join-Path $ST 'data\default-user\extensions\ST-Model-Display\manifest.json'
     if (Test-Path -LiteralPath $manifest) {
-        try { Say "小美化集：$((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).version)" } catch { }
+        try {
+            $manifestData = Get-Content -LiteralPath $manifest -Raw -Encoding UTF8 | ConvertFrom-Json
+            Say "小美化集：$($manifestData.version)"
+        } catch { }
     }
     Say "酒馆地址：http://127.0.0.1:$Port/"
     Say '接下来：到酒馆「扩展 → 小美化集 → 测试中」勾选「这台机器装了后端扩展」。'
