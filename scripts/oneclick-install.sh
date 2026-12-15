@@ -216,6 +216,10 @@ node_is_ok() {
     command -v node >/dev/null 2>&1 && node_version >/dev/null 2>&1 && [ "$(node_major)" -ge 20 ] 2>/dev/null
 }
 
+run_pkg() {
+    DEBIAN_FRONTEND=noninteractive pkg "$@" 2>&1 | tee -a "$LOG"
+}
+
 # ── 4. 依赖（Termux 自动补齐 Python/Pillow；云酒馆用 apt 补 Python/Pillow）──
 if [ "$PLATFORM" = "termux" ]; then
     step "检查并补齐 Termux 依赖（Node / Git / Python / Pillow）"
@@ -228,13 +232,23 @@ if [ "$PLATFORM" = "termux" ]; then
     if command -v python >/dev/null 2>&1 && ! python -c 'import PIL' >/dev/null 2>&1; then need=1; fi
 
     if [ "$need" -eq 1 ]; then
-        say "  · 发现缺少或损坏的依赖，自动安装（可能会等几分钟）…"
-        pkg update -y >>"$LOG" 2>&1
-        pkg upgrade -y >>"$LOG" 2>&1
-        pkg install -y nodejs-lts git curl python python-pillow >>"$LOG" 2>&1
+        say "  · 发现缺少或损坏的依赖。接下来会实时显示 pkg 输出——屏幕有滚动就说明在干活，不是卡死。"
+        say "  · [1/3] 刷新 Termux 软件源（pkg update）…"
+        run_pkg update -y
+        say "  ✓ [1/3] 软件源已刷新"
+        say "  · [2/3] 安装 Node / Git / curl / Python / Pillow…"
+        if run_pkg install -y nodejs-lts git curl python python-pillow; then
+            say "  ✓ [2/3] 依赖包安装结束"
+            say "  ✓ [3/3] 复验 Node / Python / Pillow…"
+        else
+            say "  · 直接安装没成功，改试先升级基础包再装（pkg upgrade，这一步最久，可能 5–10 分钟）…"
+            run_pkg upgrade -y
+            run_pkg install -y nodejs-lts git curl python python-pillow
+            say "  ✓ [3/3] 基础包升级并安装依赖结束"
+        fi
         if ! node_version >/dev/null 2>&1; then
             say "  · Node 仍无法运行，重装 nodejs-lts / libicu…"
-            pkg reinstall nodejs-lts libicu >>"$LOG" 2>&1
+            run_pkg reinstall nodejs-lts libicu
         fi
     fi
 
