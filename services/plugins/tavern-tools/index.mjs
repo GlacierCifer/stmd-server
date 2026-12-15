@@ -294,12 +294,15 @@ export async function init(router) {
             gitOut(['rev-parse', '--short', 'HEAD'], 5000),
         ]);
         const version = String(safeFs.readJson(path.join(ST_ROOT, 'package.json'), {})?.version || '');
+        const headOut = head.ok ? String(head.out).trim() : '';
+        const tagOut = tag.ok ? String(tag.out).trim() : '';
+        const commitOut = commit.ok ? String(commit.out).trim() : '';
         return {
             version,
-            branch: head.ok ? head.out : '',
-            detached: head.ok && head.out === 'HEAD',
-            tag: tag.ok ? tag.out : '',
-            commit: commit.ok ? commit.out : '',
+            branch: headOut,
+            detached: headOut === 'HEAD',
+            tag: tagOut,
+            commit: commitOut,
         };
     };
     /**
@@ -351,10 +354,16 @@ export async function init(router) {
         }
     };
 
+    // 酒馆本体升级需要 ST_ROOT 是 git checkout；Termux 手动模式同样能做（由 worker 执行）。
+    const tavernUpdateAllowed = () => CAN_MANAGE_SERVICES
+        || (IS_TERMUX && fs.existsSync(path.join(ST_ROOT, '.git')));
+
     router.get('/update/tavern', async (_req, res) => {
-        if (!CAN_MANAGE_SERVICES) {
+        if (!tavernUpdateAllowed()) {
             return res.status(409).json({
-                ok: false, reason: '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）', version: VERSION,
+                ok: false,
+                reason: IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）',
+                version: VERSION,
             });
         }
         const current = await tavernCurrent();
@@ -391,9 +400,11 @@ export async function init(router) {
     });
 
     router.post('/update/tavern', async (req, res) => {
-        if (!CAN_MANAGE_SERVICES) {
+        if (!tavernUpdateAllowed()) {
             return res.status(409).json({
-                ok: false, reason: '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）', version: VERSION,
+                ok: false,
+                reason: IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）',
+                version: VERSION,
             });
         }
         const kind = String(req.body?.kind || 'tag');
@@ -401,8 +412,15 @@ export async function init(router) {
         const dryRun = req.body?.dryRun === true;
         if (!['tag', 'branch'].includes(kind)) return res.status(400).json({ ok: false, reason: 'bad-kind' });
         const repo = findRepo(ROOT);
-        const installSh = repo?.dir ? path.join(repo.dir, 'install.sh') : '';
-        if (!installSh || !fs.existsSync(installSh)) return res.status(409).json({ ok: false, reason: 'no-install-script' });
+        const manualUpdate = !CAN_MANAGE_SERVICES;
+        const worker = path.join(HERE, 'tavern-upgrade-worker.mjs');
+        let installSh = '';
+        if (manualUpdate) {
+            if (!repo?.dir || !fs.existsSync(worker)) return res.status(409).json({ ok: false, reason: 'no-upgrade-worker' });
+        } else {
+            installSh = repo?.dir ? path.join(repo.dir, 'install.sh') : '';
+            if (!installSh || !fs.existsSync(installSh)) return res.status(409).json({ ok: false, reason: 'no-install-script' });
+        }
         if (kind === 'tag' && (!ref || ref === 'latest')) {
             try {
                 const cache = await officialTags();
@@ -438,7 +456,9 @@ export async function init(router) {
         try { out = fs.openSync(logFile, 'a'); } catch { /* 打不开日志就丢掉输出 */ }
         try {
             // detached：升级脚本最后会重启酒馆（它自己不能被重启杀掉）
-            const child = spawn('bash', [installSh, '--upgrade-tavern', '--yes', kind === 'tag' ? '--tag' : '--branch', ref], {
+            const child = spawn(...(manualUpdate
+                ? [process.execPath, [worker, '--root', ROOT, '--st', ST_ROOT, '--user', USER_DIR, '--kind', kind, '--ref', ref]]
+                : ['bash', [installSh, '--upgrade-tavern', '--yes', kind === 'tag' ? '--tag' : '--branch', ref]]), {
                 cwd: repo.dir,
                 detached: true,
                 stdio: ['ignore', out, out],
@@ -454,11 +474,19 @@ export async function init(router) {
             // 脚本失败时酒馆不会重启，这个进程还活着：必须复位，否则面板永远显示「上一次升级还在跑」
             child.on('exit', (code, signal) => {
                 tavernUpgradeBusy = false;
+                const existing = safeFs.readJson(upgradeStateFile(), {}) || {};
                 try {
                     safeFs.writeFileSync(upgradeStateFile(), JSON.stringify({
-                        ...upgradeBase, finishedAt: Date.now(), code, signal, ok: code === 0,
+                        ...upgradeBase, ...existing, finishedAt: Date.now(), code, signal, ok: code === 0,
                     }), { backup: false, label: 'tavern-upgrade-done' });
                 } catch { /* 记不下来也不影响升级 */ }
+                if (manualUpdate && code === 0) {
+                    setTimeout(() => {
+                        maybeRestart(true, { stRoot: ST_ROOT, root: ROOT, manual: IS_TERMUX })
+                            .then((result) => console.log('[tt-upgrade] restart:', JSON.stringify(result)))
+                            .catch(() => {});
+                    }, 900);
+                }
             });
             child.unref();
         } catch (error) {
@@ -1044,4 +1072,3 @@ export function exit() {
     // 「背景压缩正在跑」的标记现在住在 routes/bg-shrink.mjs 里
     resetBgShrink();
 }
-

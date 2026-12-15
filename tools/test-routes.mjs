@@ -178,7 +178,7 @@ function buildRouter(overrides = {}) {
     registerStatus(router, {
         version: base.version, pluginId: base.pluginId, stRoot: base.stRoot, userDir: base.userDir,
         root: base.root, here: base.here, backupDir: base.backupDir, keep: base.keep,
-        canManageServices: base.canManageServices, shrink: base.shrink,
+        canManageServices: base.canManageServices, canSelfUpdate: base.canSelfUpdate, shrink: base.shrink,
         runScript: base.runScript, probeLocal: base.probeLocal, dirMB: base.dirMB,
         settingsFingerprint: base.settingsFingerprint,
     });
@@ -475,6 +475,22 @@ test('canSelfUpdate=true 时 /update/check 不再 409；/update 把 manual 传�
     assert.equal(update.statusCode, 200);
     assert.equal(seen.dryRun, true);
     assert.equal(seen.manual, true);
+});
+
+test('Termux + 酒馆是 git checkout 时 tavernUpdate 可用；不是 git 时仍不可用', async () => {
+    const gitDir = path.join(stRoot, '.git');
+    fs.mkdirSync(gitDir, { recursive: true });
+    try {
+        const enabled = await invoke(buildRouter({ canSelfUpdate: true }), 'GET', '/status');
+        assert.equal(enabled.statusCode, 200);
+        assert.equal(enabled.body.capabilities.tavernUpdate.available, true);
+        fs.rmSync(gitDir, { recursive: true, force: true });
+        const disabled = await invoke(buildRouter({ canSelfUpdate: true }), 'GET', '/status');
+        assert.equal(disabled.body.capabilities.tavernUpdate.available, false);
+        assert.match(String(disabled.body.capabilities.tavernUpdate.reason || ''), /git checkout/);
+    } finally {
+        fs.rmSync(gitDir, { recursive: true, force: true });
+    }
 });
 
 // ── 13. /blur/*：上游 404 透传状态码（替换 fetch，不出网）

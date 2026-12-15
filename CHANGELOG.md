@@ -1,3 +1,21 @@
+## 0.8.47 — 2026-12-15
+
+### 新增
+- **Termux 手动模式的酒馆本体升级**：`tavernUpdate` 在 Termux + 酒馆为 git checkout 时可用。
+  `POST /update/tavern` 改走 `tavern-upgrade-worker.mjs`：还原物化补丁 → `git fetch/checkout`
+  目标 tag/branch → `npm install --omit=dev` → 重跑 `install.mjs` 装回后端插件 → 新版仍在审计
+  区间就重新物化 → 退出后由父进程的手动重启 helper 拉起新酒馆。非 git 的酒馆仍保持不可用并说明原因。
+- 补丁总开关误报「后端响应不认识」的根因：0.8.46 让 tavern-avatar 往 `public/index.html` 注入前端
+  脚本块，而补丁 journal 的 patchedSha1 是注入之前的；状态比对把这段注入当成了「被外部改过」。
+  `materialize.mjs` 现在把 avatar 注入块当可叠加层：状态比对 / 重放 / 还原 / 整组物化时忽略或
+  保留它，使两套功能可以先后任意顺序开启。
+
+### 测试
+- `tools/test-routes.mjs` 增加 tavernUpdate 在 Termux(git) 下的能力/闸门用例。
+- 修正实测发现的两处细节：`tavernCurrent` 的 git 输出统一 trim（否则 tag 检出后
+  `detached` 判断和界面显示会带换行）；升级 worker 的 5 分钟超时计时器在子进程 close 后
+  `clearTimeout`，否则升级完成还要再等 5 分钟才触发酒馆重启。
+
 ## 0.8.46 — 2026-12-15
 
 ### 新增 / 适配

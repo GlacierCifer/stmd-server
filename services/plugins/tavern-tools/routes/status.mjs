@@ -146,8 +146,12 @@ export function register(router, ctx) {
             label: '后端更新',
         };
         capabilities.tavernUpdate = {
-            available: CAN_MANAGE_SERVICES,
-            reason: CAN_MANAGE_SERVICES ? undefined : manualReason,
+            // Termux 手动模式也可以升级：要求酒馆目录是 git checkout（升级脚本会 git fetch/checkout）。
+            // 不是 git 安装（zip 解压）时仍保持不可用，先把这张牌亮成可用只会点了才报错。
+            available: CAN_MANAGE_SERVICES || (CAN_SELF_UPDATE && fs.existsSync(path.join(ST_ROOT, '.git'))),
+            reason: CAN_MANAGE_SERVICES || (CAN_SELF_UPDATE && fs.existsSync(path.join(ST_ROOT, '.git')))
+                ? undefined
+                : (CAN_SELF_UPDATE ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级（当前不是 git 仓库）' : manualReason),
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/update/tavern',
             label: '酒馆本体升级',

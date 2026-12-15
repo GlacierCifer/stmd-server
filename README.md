@@ -186,8 +186,8 @@ docs/             接口契约与设计说明
 - **Linux + systemd**：完整支持（开机自启、定时压缩、可选的 nginx 片段）。
 - **Windows / macOS / 安卓 Termux / 无 systemd 的 Linux**：走 `node install.mjs` 手动模式；插件与手动起停的辅助服务可用，
   但没有开机自启、定时压缩、nginx 片段。运行时补丁需要自己改酒馆启动参数（见上文）。
-- **Termux 手动模式的后端更新可用**（检查 → git pull → `install.mjs` → 自动重启；需要后端仓库有 `.git`）。
-  「酒馆本体升级」「服务控制」仍只给 systemd / supervisord 部署。
+- **Termux 手动模式的后端更新与酒馆本体升级可用**（后端更新：git pull → `install.mjs` → 自动重启，
+  需要后端仓库有 `.git`；酒馆升级需要酒馆目录是 git checkout）。「服务控制」仍只给 systemd / supervisord 部署。
 - 酒馆插件机制要求 `enableServerPlugins: true`（默认就是）
 - 头像优化 `tavern-avatar` 自 **v0.8.46** 起内置在本仓库的 `services/plugins/tavern-avatar`，
   `install.sh` / `install.mjs` 会把它装到 `<酒馆>/plugins/tavern-avatar`。不再需要单独安装。

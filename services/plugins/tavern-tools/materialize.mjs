@@ -46,6 +46,26 @@ const { applyPatch, inRange } = await import(pathToFileURL(enginePath).href);
 const GROUPS = ['perf', 'ios'];
 const MARKER_PREFIX = '// [stmd-patched: ';
 const MARKER_RE = /\r?\n?\/\/ \[stmd-patched: [^\]]*\]\r?\n?$/;
+// tavern-avatar 往 public/index.html 里注入的前端脚本块。它和物化补丁都会改同一个文件：
+// 状态比对 / 重放 / 还原时把它当可叠加层，不把它算成「被外部改过」。
+const AVATAR_BLOCK_START = '<!-- tavern-avatar frontend start -->';
+const AVATAR_BLOCK_END = '<!-- tavern-avatar frontend end -->';
+const AVATAR_BLOCK_RE = /\n?[ \t]*<!-- tavern-avatar frontend start -->[\s\S]*?<!-- tavern-avatar frontend end -->\n?/g;
+
+function hasAvatarBlock(text) {
+    return text.includes(AVATAR_BLOCK_START) && text.includes(AVATAR_BLOCK_END);
+}
+
+function stripAvatarBlock(text) {
+    return text.replace(AVATAR_BLOCK_RE, '\n');
+}
+
+/** 重新插回 avatar 的前端脚本块（位置与 tavern-avatar 的 installFrontendScript 完全一致）。 */
+function withAvatarBlock(text) {
+    if (hasAvatarBlock(text)) return text;
+    const block = `${AVATAR_BLOCK_START}\n<script src="/api/plugins/tavern-avatar/frontend/avatar-opt.js" defer></script>\n${AVATAR_BLOCK_END}`;
+    return text.includes('</head>') ? text.replace('</head>', `    ${block}\n</head>`) : `${text}\n${block}\n`;
+}
 
 function sha1(text) {
     return createHash('sha1').update(text).digest('hex');
@@ -206,6 +226,13 @@ function stateOf(full, entry) {
     }
     if (sha1(stripped) === entry.originalSha1) return { state: 'original', raw, stripped };
     if (sha1(raw) === entry.patchedSha1) return { state: 'patched', raw, stripped };
+    // 0.8.46 内置 tavern-avatar 后 index.html 可能多出一段它注入的前端脚本。
+    // 补丁本身的哈希仍然对得上（去掉这段后再比）；不算外部改动，否则总开关会报坏。
+    if (hasAvatarBlock(raw)) {
+        const plain = stripAvatarBlock(raw);
+        if (sha1(plain) === entry.patchedSha1) return { state: 'patched', raw, stripped, avatarBlock: true };
+        if (sha1(stripAvatarBlock(stripped)) === entry.originalSha1) return { state: 'original', raw, stripped, avatarBlock: true };
+    }
     return { state: 'modified', raw, stripped };
 }
 
@@ -347,7 +374,7 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
             report.errors.push({ target, reason: 'modified-externally' });
             continue;
         }
-        plan.push({ target, kind: 'revert', entry, text: backupText });
+        plan.push({ target, kind: 'revert', entry, text: info.avatarBlock ? withAvatarBlock(backupText) : backupText });
     }
 
     // 1b) 需要物化的目标
@@ -396,8 +423,11 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
             report.errors.push({ target, reason: 'anchor-missing', patches: applied.failed });
             continue;
         }
-        const patchedText = applyText(baseText, applied.text, list);
         const currentRaw = fs.readFileSync(full, 'utf8');
+        // 当前文件若有 avatar 注入块而补丁基线里没有（本文件是后装的），重放时把它带回来。
+        // 若备份基线本身就包含这段（在装 avatar 之后才开始物化），withAvatarBlock 是幂等的。
+        let patchedText = applyText(baseText, applied.text, list);
+        if (hasAvatarBlock(currentRaw)) patchedText = withAvatarBlock(patchedText);
         if (sha1(currentRaw) === sha1(patchedText)) {
             plan.push({ target, kind: 'skip', entry, why: 'already-materialized' });
             continue;
@@ -597,7 +627,10 @@ export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
             report.errors.push({ target, reason: 'modified-externally' });
             continue;
         }
-        if (!dryRun) safeFs.writeFileSync(full, backupText, { backup: false, label: `materialize-revert:${target}` });
+        if (!dryRun) {
+            const nextText = info.avatarBlock ? withAvatarBlock(backupText) : backupText;
+            safeFs.writeFileSync(full, nextText, { backup: false, label: `materialize-revert:${target}` });
+        }
         report.restored.push(target);
     }
     // journal 之外还带着标记的文件：还原不了，必须说出来
@@ -685,7 +718,6 @@ const isMain = (() => {
 if (isMain) {
     cli();
 }
-
 
 
 
