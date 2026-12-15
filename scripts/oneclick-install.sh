@@ -536,6 +536,7 @@ check_capabilities() {
                 break
             fi
         fi
+        case "$code" in 000) continue ;; *) break ;; esac
     done
     rm -f "$tmp" 2>/dev/null || true
     if [ "$json_ok" -eq 0 ]; then

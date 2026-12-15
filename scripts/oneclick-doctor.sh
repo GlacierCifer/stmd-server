@@ -304,7 +304,7 @@ if has curl && has node; then
     STATUS_CODE=000
     for scheme in https http; do
         STATUS_CODE="$(curl -ksS --max-time 12 -o "$TMP_STATUS" -w '%{http_code}' "${scheme}://127.0.0.1:${PORT}/api/plugins/tavern-tools/status" 2>/dev/null || true)"
-        [ "$STATUS_CODE" = "200" ] && break
+        case "$STATUS_CODE" in 000) continue ;; *) break ;; esac
     done
     if [ "$STATUS_CODE" = "200" ]; then
         CAPOUT="$(node -e '
