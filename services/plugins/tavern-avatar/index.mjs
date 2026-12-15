@@ -26,7 +26,9 @@ export const info = {
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const ST_ROOT = path.resolve(HERE, '..', '..');
 
-const userDir = () => process.env.TT_AVATAR_USER || 'default-user';
+// install.mjs 在酒馆插件桩里会设置 TT_USER / TT_PYTHON（可能由 --user / --python 指定）。
+// 没显式设置 TT_AVATAR_* 时沿用安装器识别到的值，避免 Windows 上只装了 python（没有 python3 命令）时头像优化误报。
+const userDir = () => process.env.TT_AVATAR_USER || process.env.TT_USER || 'default-user';
 export const PATHS = () => {
     const data = path.join(ST_ROOT, 'data', userDir());
     return {
@@ -43,7 +45,7 @@ let lastRun = { at: 0, code: null, output: '' };
 let watcher = null;
 
 function python() {
-    return process.env.TT_AVATAR_PY || 'python3';
+    return process.env.TT_AVATAR_PY || process.env.TT_PYTHON || 'python3';
 }
 
 /** 生成一次（单飞：并发调用会合并成一次后补跑） */
@@ -227,4 +229,3 @@ export function exit() {
     watcher = null;
     return Promise.resolve();
 }
-

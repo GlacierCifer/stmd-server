@@ -17,7 +17,7 @@ const args = new Set(process.argv.slice(2));
 const cmd = process.argv[2] || 'status';
 
 function pyOk() {
-    const r = spawnSync(process.env.TT_AVATAR_PY || 'python3', ['-c', 'import PIL, sys; print(PIL.__version__)'], { encoding: 'utf8' });
+    const r = spawnSync(process.env.TT_AVATAR_PY || process.env.TT_PYTHON || 'python3', ['-c', 'import PIL, sys; print(PIL.__version__)'], { encoding: 'utf8' });
     return { ok: r.status === 0, out: (r.stdout || r.stderr || '').trim() };
 }
 
@@ -49,7 +49,7 @@ function status() {
     const py = pyOk();
     console.log('python/PIL  :', py.ok ? py.out : 'MISSING');
 
-    const result = spawnSync(process.env.TT_AVATAR_PY || 'python3', [PATHS().py, '--check'], {
+    const result = spawnSync(process.env.TT_AVATAR_PY || process.env.TT_PYTHON || 'python3', [PATHS().py, '--check'], {
         encoding: 'utf8',
         env: { ...process.env, TT_ST: ST_ROOT, TT_AVATAR_OUT: PATHS().out },
     });
@@ -118,4 +118,3 @@ if (cmd === 'uninstall') process.exit(uninstall());
 if (cmd === 'status') process.exit(status());
 console.log('用法: node cli.mjs [install|uninstall|status]');
 process.exit(2);
-

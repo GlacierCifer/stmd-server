@@ -1,0 +1,295 @@
+﻿#Requires -Version 5.1
+<#
+小美化集 · Windows 一键安装 / 更新（PowerShell）
+
+用法（在酒馆根目录的 PowerShell 里运行，或者让脚本自动找）：
+  irm <脚本地址> | iex
+  # 也可以先下载再运行：
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\oneclick-install.ps1
+
+旧版用户重跑同一个脚本就是更新；没装过会自动 clone。
+如果安装器因旧版插件冲突失败，会询问是否允许卸载旧版插件并全量重装（包括图像处理/头像优化插件）。
+#>
+[CmdletBinding()]
+param(
+    [string]$St = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$script:Step = '启动'
+$script:StepNo = 0
+$script:Log = Join-Path $HOME 'oneclick-install.log'
+$script:TranscriptOn = $false
+try {
+    Start-Transcript -Path $script:Log -Force | Out-Null
+    $script:TranscriptOn = $true
+} catch { }
+
+function Say([string]$Message) { Write-Host $Message }
+function Step([string]$Message) {
+    $script:StepNo++
+    $script:Step = $Message
+    Say ''
+    Say ("【{0}】{1}" -f $script:StepNo, $Message)
+}
+
+function Invoke-Capture {
+    param(
+        [Parameter(Mandatory = $true)][string]$File,
+        [Parameter(Mandatory = $true)][string[]]$ArgumentList
+    )
+    $old = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $lines = & $File @ArgumentList 2>&1
+        $code = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $old
+    }
+    $text = ($lines | Out-String).TrimEnd()
+    if ($text) {
+        try { Add-Content -LiteralPath $script:Log -Value $text -Encoding UTF8 } catch { }
+    }
+    return [pscustomobject]@{ Code = [int]$code; Output = $text }
+}
+
+function Test-StRoot([string]$Dir) {
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    try {
+        return ((Test-Path -LiteralPath (Join-Path $Dir 'server.js') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $Dir 'data') -PathType Container) -and
+                (Test-Path -LiteralPath (Join-Path $Dir 'config.yaml') -PathType Leaf))
+    } catch { return $false }
+}
+
+function Find-StRoot {
+    if (-not [string]::IsNullOrWhiteSpace($St)) {
+        if (-not (Test-Path -LiteralPath $St -PathType Container)) { throw "你给的酒馆目录不存在：$St" }
+        $p = (Resolve-Path -LiteralPath $St).Path
+        if (-not (Test-StRoot $p)) { throw "这个目录不像酒馆根目录（需要 server.js、data、config.yaml）：$p" }
+        return $p
+    }
+    $here = (Get-Location).Path
+    if (Test-StRoot $here) { return $here }
+    $found = New-Object System.Collections.Generic.List[string]
+    foreach ($p in @((Join-Path $HOME 'SillyTavern'), (Join-Path $HOME 'sillytavern'), (Join-Path $HOME 'SillyTavern-1.19.0'), (Join-Path $HOME 'SillyTavern-1.19.1'))) {
+        if (Test-StRoot $p) { $found.Add((Resolve-Path -LiteralPath $p).Path) }
+    }
+    try {
+        $servers = Get-ChildItem -LiteralPath $HOME -Filter 'server.js' -File -Recurse -Depth 4 -ErrorAction SilentlyContinue
+        foreach ($f in $servers) {
+            if (Test-StRoot $f.DirectoryName) { $found.Add($f.DirectoryName) }
+        }
+    } catch { }
+    $uniq = @($found | Where-Object { $_ } | Sort-Object -Unique)
+    if ($uniq.Count -eq 1) { return $uniq[0] }
+    if ($uniq.Count -eq 0) {
+        throw '没找到酒馆目录（要有 server.js、data、config.yaml）。请先安装并至少打开一次酒馆，或在酒馆文件夹里打开 PowerShell 后再运行。'
+    }
+    Say '找到多个酒馆目录，不能自动确定：'
+    foreach ($p in $uniq) { Say "  - $p" }
+    throw '请在要更新的那个酒馆文件夹里打开 PowerShell 再运行。'
+}
+
+function Get-ConfigPort([string]$Root) {
+    $p = Join-Path $Root 'config.yaml'
+    foreach ($line in (Get-Content -LiteralPath $p -ErrorAction SilentlyContinue)) {
+        if ($line -match '^\s*port:\s*(\d+)') { return [int]$Matches[1] }
+    }
+    return 8000
+}
+
+function Invoke-RepoGit {
+    param(
+        [Parameter(Mandatory = $true)][string]$Label,
+        [Parameter(Mandatory = $true)][string[]]$Direct,
+        [Parameter(Mandatory = $true)][string[]]$Mirror,
+        [string]$CleanupPath = ''
+    )
+    $opts = @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20')
+    $r = Invoke-Capture -File 'git' -ArgumentList ($opts + $Direct)
+    if ($r.Code -eq 0) {
+        Say "  ✓ $Label 已获取"
+        return
+    }
+    Say "  · 直连 GitHub 没成功，自动换 Git 镜像重试（可能还需等一会）…"
+    if ($CleanupPath) {
+        Remove-Item -LiteralPath $CleanupPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+    $r2 = Invoke-Capture -File 'git' -ArgumentList ($opts + $Mirror)
+    if ($r2.Code -ne 0) { throw "$Label 从直连和 Git 镜像都拉取失败。请把这一屏截图发给发布者。" }
+    Say "  ✓ $Label 已从 Git 镜像获取"
+}
+
+function Update-Or-CloneBackend([string]$Root, [string]$Repo) {
+    if ((Test-Path -LiteralPath $Repo) -and -not (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
+        $bak = "$Repo.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+        Say "  · 旧源码目录不是 git 仓库，先改名保留：$bak"
+        Move-Item -LiteralPath $Repo -Destination $bak
+    }
+    if (Test-Path -LiteralPath $Repo) {
+        Say '  · 检测到旧后端源码，直接更新（不会重新 clone）…'
+        Invoke-RepoGit '后端源码' @('-C', $Repo, 'pull', '--ff-only') @('-C', $Repo, '-c', 'remote.origin.url=https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', 'pull', '--ff-only')
+    } else {
+        Say '  · 没有旧源码，首次拉取后端…'
+        Invoke-RepoGit '后端源码' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/stmd-server.git', $Repo) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', $Repo) -CleanupPath $Repo
+    }
+}
+
+function Update-Or-CloneFront([string]$Root) {
+    $dirs = New-Object System.Collections.Generic.List[string]
+    $global = Join-Path $Root 'public\scripts\extensions\third-party\ST-Model-Display'
+    if (Test-Path -LiteralPath $global -PathType Container) { $dirs.Add($global) }
+    $dataRoot = Join-Path $Root 'data'
+    if (Test-Path -LiteralPath $dataRoot -PathType Container) {
+        try {
+            foreach ($u in (Get-ChildItem -LiteralPath $dataRoot -Directory -ErrorAction SilentlyContinue)) {
+                $d = Join-Path $u.FullName 'extensions\ST-Model-Display'
+                if (Test-Path -LiteralPath $d -PathType Container) { $dirs.Add($d) }
+            }
+        } catch { }
+    }
+    $uniq = @($dirs | Sort-Object -Unique)
+    if ($uniq.Count -eq 0) {
+        $dest = Join-Path $Root 'data\default-user\extensions\ST-Model-Display'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+        Say '  · 首次安装前端小美化集…'
+        Invoke-RepoGit '前端小美化集' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/ST-Model-Display.git', $dest) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', $dest) -CleanupPath $dest
+        return
+    }
+    foreach ($d in $uniq) {
+        if (Test-Path -LiteralPath (Join-Path $d '.git')) {
+            Say '  · 检测到旧前端小美化集，直接更新…'
+            Invoke-RepoGit '前端小美化集' @('-C', $d, 'pull', '--ff-only') @('-C', $d, '-c', 'remote.origin.url=https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', 'pull', '--ff-only')
+        } else {
+            Say "  ⚠ 这个前端目录不是 git 安装，脚本不改它：$d（请在酒馆扩展管理器里更新）"
+        }
+    }
+}
+
+function Stop-RunningSt([int]$Port) {
+    $conn = Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $conn) { Say '  · 酒馆当前没有运行'; return }
+    $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($conn.OwningProcess)" -ErrorAction SilentlyContinue
+    if (-not $proc -or $proc.Name -ne 'node.exe' -or $proc.CommandLine -notmatch 'server\.js') {
+        throw "端口 $Port 被其他程序占用，不能自动停掉它。请先关闭占用程序，或重启电脑后再试。"
+    }
+    $parentId = $proc.ParentProcessId
+    Say "  · 检测到正在运行的酒馆（PID $($proc.ProcessId)），先停掉它…"
+    Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 700
+    $par = Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+    if ($par -and $par.Name -match '^cmd\.exe$' -and $par.CommandLine -match '(Start|开始).*\.bat') {
+        Stop-Process -Id $par.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Start-StAndWait([string]$Root, [int]$Port) {
+    $start = @('Start.bat', '开始.bat', 'start.bat') | ForEach-Object { Join-Path $Root $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $start) { throw '已安装，但找不到 Start.bat / 开始.bat，无法自动重启。请用原来方式启动酒馆，然后刷新页面。' }
+    Say "  · 用原来的 $([IO.Path]::GetFileName($start)) 重启酒馆…"
+    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', ([IO.Path]::GetFileName($start)) -WorkingDirectory $Root -WindowStyle Normal | Out-Null
+    Say "  · 等待酒馆开始响应（最多 180 秒）…"
+    for ($i = 0; $i -lt 180; $i++) {
+        Start-Sleep -Seconds 1
+        try {
+            $r = Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$Port/" -TimeoutSec 2 -ErrorAction Stop
+            if ($r.StatusCode -ge 200 -and $r.StatusCode -lt 400) { return }
+        } catch {
+            if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -lt 500) { return }
+        }
+    }
+    throw "酒馆重启后 180 秒内没有响应。请查看新开的酒馆窗口，并把这一屏截图发给发布者。"
+}
+
+function Ask-ReinstallByConflict {
+    Say '  ✗ 后端安装器执行失败，可能是旧版本插件冲突。'
+    Say '  ---- 日志最后几行 ----'
+    try { Get-Content -LiteralPath $script:Log -Tail 12 | ForEach-Object { Say $_ } } catch { }
+    Say ''
+    $reply = Read-Host '检测到旧版插件冲突，是否允许卸载旧版插件并全量重新安装（含图像处理 / 头像优化插件）？[y/N]'
+    if ($reply -notmatch '^(y|yes|是)$') { return $false }
+    return $true
+}
+
+$exitCode = 0
+try {
+    Say '小美化集 · Windows 一键安装/更新'
+    Step '识别环境并查找酒馆目录'
+    $ST = Find-StRoot
+    Set-Location -LiteralPath $ST
+    Say "  · 平台：Windows PowerShell $($PSVersionTable.PSVersion)"
+    Say "  · 酒馆目录：$ST"
+    $Port = Get-ConfigPort $ST
+    Say "  · 酒馆端口：$Port"
+
+    Step '检查 Node / Git'
+    if (-not (Get-Command node -ErrorAction SilentlyContinue)) { throw '找不到 node。请确认酒馆可以正常启动。' }
+    $nr = Invoke-Capture -File 'node' -ArgumentList @('-v')
+    if ($nr.Code -ne 0) { throw "node -v 失败：$($nr.Output)" }
+    if ($nr.Output -notmatch '^v(\d+)' -or [int]$Matches[1] -lt 20) { throw "Node 版本低于 20，酒馆 1.19.1 需要 Node ≥ 20（当前：$($nr.Output)）。" }
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw '找不到 git。请先安装 Git for Windows。' }
+    Say "  · 已就绪：$($nr.Output.Trim()) · $((Invoke-Capture -File 'git' -ArgumentList @('--version')).Output.Trim())"
+
+    Step '拉取/更新后端源码（stmd-server）'
+    $Repo = Join-Path $ST 'stmd-server'
+    Update-Or-CloneBackend $ST $Repo
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo 'install.mjs'))) { throw '后端源码拉下来了，但找不到 install.mjs。请把这一屏发给发布者。' }
+
+    Step '暂停旧酒馆并运行后端安装器'
+    Stop-RunningSt $Port
+    $install = Invoke-Capture -File 'node' -ArgumentList @((Join-Path $Repo 'install.mjs'), '--st', $ST)
+    if ($install.Code -ne 0) {
+        if (Ask-ReinstallByConflict) {
+            Say '  · 你已同意：先卸载旧版插件，再全量重新安装（含图像处理 / 头像优化插件）…'
+            $u = Invoke-Capture -File 'node' -ArgumentList @((Join-Path $Repo 'install.mjs'), '--uninstall', '--purge', '--st', $ST)
+            if ($u.Code -ne 0) { throw '卸载旧版插件失败。请把这一屏截图发给发布者。' }
+            $install = Invoke-Capture -File 'node' -ArgumentList @((Join-Path $Repo 'install.mjs'), '--st', $ST)
+            if ($install.Code -ne 0) { throw '全量重装仍然失败。请把这一屏截图发给发布者。' }
+            Say '  ✓ 旧版插件已卸载，并已全量重新安装（含图像处理 / 头像优化插件）'
+        } else {
+            throw '安装器失败，旧版冲突尚未处理；已取消全量重装。请把这一屏截图发给发布者。'
+        }
+    }
+    Say '  ✓ 后端安装器执行完成'
+
+    Step '更新/安装前端「小美化集」'
+    Update-Or-CloneFront $ST
+
+    Step '重启酒馆并等待响应'
+    Start-StAndWait $ST $Port
+    Say "  ✓ 酒馆已重启：http://127.0.0.1:$Port/"
+
+    Say ''
+    Say '================ 全部完成 ================'
+    Say "后端版本：$((Get-Content -LiteralPath (Join-Path $Repo 'VERSION') -Raw).Trim())"
+    $manifest = Join-Path $ST 'data\default-user\extensions\ST-Model-Display\manifest.json'
+    if (Test-Path -LiteralPath $manifest) {
+        try { Say "小美化集：$((Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json).version)" } catch { }
+    }
+    Say "酒馆地址：http://127.0.0.1:$Port/"
+    Say '接下来：到酒馆「扩展 → 小美化集 → 测试中」勾选「这台机器装了后端扩展」。'
+    Say "日志：$($script:Log)"
+    Say '如果出错，请把上面「一键脚本出错了」那一屏截图发给发布者。'
+    exit 0
+} catch {
+    $err = $_
+    if ($script:TranscriptOn) { try { Stop-Transcript | Out-Null } catch { }; $script:TranscriptOn = $false }
+    Write-Host ''
+    Write-Host '============= 一键脚本出错了 =============' -ForegroundColor Red
+    Write-Host "步骤：$($script:Step)"
+    Write-Host "原因：$($err.Exception.Message)"
+    Write-Host "位置：$($err.InvocationInfo.PositionMessage.Trim())"
+    Write-Host "完整日志：$($script:Log)"
+    if (Test-Path -LiteralPath $script:Log) {
+        Write-Host '---- 日志最后几行 ----'
+        try { Get-Content -LiteralPath $script:Log -Tail 12 | ForEach-Object { Write-Host $_ } } catch { }
+    }
+    Write-Host '请把这一屏截图发给发布者。'
+    Write-Host '=========================================='
+    $exitCode = 1
+} finally {
+    if ($script:TranscriptOn) { try { Stop-Transcript | Out-Null } catch { } }
+}
+exit $exitCode

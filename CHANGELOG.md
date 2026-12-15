@@ -1,3 +1,19 @@
+## 0.8.59 — 2026-12-15
+
+### 一键安装 / 更新脚本
+- 新增 `scripts/oneclick-install.sh`（Android Termux / 兼容安卓鸿蒙 / Linux 云酒馆）和
+  `scripts/oneclick-install.ps1`（Windows PowerShell）。
+  同一脚本自动判断首次安装还是旧版更新：自动找酒馆目录，缺 Node / Python / Pillow / Git 时自动补，
+  GitHub 直连失败自动换 Git 镜像，更新/安装前端小美化集，启动酒馆并等待 HTTP 就绪，出错打印步骤、命令和日志。
+- 安装器失败时会询问是否允许**卸载旧版插件并全量重新安装（含图像处理 / 头像优化插件）**；同意后调用
+  官方的 `--uninstall --purge` 再重装，不同意就停下来并显示错误。
+- 安卓 Termux：脚本会先停掉正在运行的酒馆，安装完成后用 `start.sh` 后台启动，并等待 `listening` 就绪。
+
+### 修复：部分用户一直显示「图像处理不能用」
+- `tavern-avatar` 之前只认 `TT_AVATAR_PY` / `TT_AVATAR_USER`，不继承安装器写进插件桩的 `TT_PYTHON` / `TT_USER`。
+  Windows 只有 `python` 没有 `python3`、或安装时用了 `--python` / `--user` 时，头像优化就会找不到 Python。
+  现在会先回退到安装器识别到的 Python 和用户目录。
+
 ## 0.8.58 — 2026-12-15
 
 ### 修复：按文档安装后插件不生效 / Termux 依赖踩坑
