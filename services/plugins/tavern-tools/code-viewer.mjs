@@ -1,15 +1,18 @@
 /**
- * 实时后端：只读查看当前安装目录（ROOT）里的源码。
+ * 实时后端：只读查看 SillyTavern 安装目录（ST_ROOT）里的服务端源码。
  *
- * 不是 git 仓库、也不是前端 bundle；读的是正在运行的这份安装副本，每次请求重新从磁盘读。
- * 只暴露白名单目录下的文本源码，拒绝路径穿越和符号链接逃逸。
+ * 读的是当前运行中的这份酒馆源码（server.js / src/** 等），每次请求重新从磁盘读。
+ * 只暴露白名单目录下的文本源码，拒绝路径穿越和符号链接逃逸；不含 data、config、secrets。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
-const CODE_DIRS = ['services', 'boot', 'patches', 'tools', 'systemd', 'nginx'];
-const ROOT_FILES = ['README.md', 'VERSION', 'deploy.sh'];
-const TEXT_FILE_RE = /\.(mjs|cjs|js|py|json|md|txt|sh|ps1|cmd|yaml|yml|toml|conf|service|in|html|css)$/i;
+const CODE_DIRS = ['src'];
+const ROOT_FILES = [
+    'server.js', 'plugins.js', 'recover.js', 'package.json', 'webpack.config.js',
+    'index.d.ts', 'README.md', 'start.sh', 'start.bat', 'Update-Instructions.txt',
+];
+const TEXT_FILE_RE = /\.(mjs|cjs|js|ts|tsx|jsx|py|json|md|txt|sh|ps1|cmd|yaml|yml|toml|conf|service|in|html|css)$/i;
 const MAX_FILES = 500;
 const MAX_BYTES = 1024 * 1024;
 const MAX_CONTENT = 300000;

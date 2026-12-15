@@ -1,3 +1,13 @@
+## 0.8.51 — 2026-12-15
+
+### 修正：「实时后端」应查看酒馆本身的服务端源码
+- 0.8.50 的只读源码查看读错了对象（读成了 tavern-tools 的安装目录）。
+  0.8.51 起 `GET /code/list`、`GET /code/file` 读的是 **ST_ROOT（SillyTavern 安装目录）**里的服务端源码：
+  顶层 `server.js` / `plugins.js` / `recover.js` / `package.json` / `webpack.config.js` / `index.d.ts` / `README.md` / 启动脚本，
+  以及 `src/**`。不含 `data/`、`config.yaml`、secrets，也不含 `public/` 前端。
+- `/code/list` 响应增加 `scope:"sillytavern"` 和 `stVersion`；仍每次从磁盘读、只读、白名单 + 拒绝 `..`/符号链接逃逸。
+  整个 API 继续要求管理员账户。
+
 ## 0.8.50 — 2026-12-15
 
 ### 新增：实时后端（只读源码查看器）

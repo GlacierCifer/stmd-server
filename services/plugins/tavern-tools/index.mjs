@@ -677,13 +677,17 @@ export async function init(router) {
     // 整个 tavern-tools 路由已有管理员闸门（单人默认用户也是 admin=true）。
     router.get('/code/list', (_req, res) => {
         try {
-            res.json({ ok: true, version: VERSION, files: listCodeFiles(ROOT) });
+            res.json({
+                ok: true, version: VERSION, scope: 'sillytavern',
+                stVersion: String(safeFs.readJson(path.join(ST_ROOT, 'package.json'), {})?.version || ''),
+                files: listCodeFiles(ST_ROOT),
+            });
         } catch (error) {
             res.status(500).json({ ok: false, reason: 'list-failed', detail: String(error?.message || error) });
         }
     });
     router.get('/code/file', (req, res) => {
-        const result = readCodeFile(ROOT, String(req.query?.path || ''));
+        const result = readCodeFile(ST_ROOT, String(req.query?.path || ''));
         if (!result.ok) {
             const status = result.reason === 'not-found' ? 404 : (result.reason === 'file-too-large' ? 413 : 400);
             return res.status(status).json(result);
