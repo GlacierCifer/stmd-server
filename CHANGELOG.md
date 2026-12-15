@@ -1,3 +1,11 @@
+## 0.8.56 — 2026-12-15
+
+### Android / Termux 会话修复
+- Termux 从 adb / run-as 等方式启动时 `process.env.SHELL` 可能是 `/system/bin/sh`（mksh），
+  但会话启动参数用了 bash 的 `--noprofile --norc`，导致 `Unknown option --`、会话退出 1。
+- 0.8.56：Termux 固定优先 `$PREFIX/bin/bash`（存在才会用）；只有 shell 文件名确实是 bash 才加 bash 专用参数；
+  子进程环境 `SHELL` 改写成该 bash 路径。云端 Linux 的行为不变。
+
 ## 0.8.55 — 2026-12-15
 
 ### 修复：重启命令把自己杀掉

@@ -576,11 +576,17 @@ export async function init(router) {
     const TERMINAL_INPUT_MAX = 20_000;
     const terminalProfile = () => {
         const windows = process.platform === 'win32';
-        const shell = windows
-            ? 'powershell.exe'
-            : (process.env.SHELL || (IS_TERMUX
-                ? path.join(process.env.PREFIX || '/data/data/com.termux/files/usr', 'bin', 'bash')
-                : '/bin/bash'));
+        let shell;
+        if (windows) {
+            shell = 'powershell.exe';
+        } else if (IS_TERMUX) {
+            // 通过 run-as / adb 起的 Termux 进程，$SHELL 可能是 /system/bin/sh（mksh）。
+            // 会话要用 bash 的 --noprofile --norc，所以 Termux 固定优先用 $PREFIX/bin/bash。
+            const termuxBash = path.join(process.env.PREFIX || '/data/data/com.termux/files/usr', 'bin', 'bash');
+            shell = fs.existsSync(termuxBash) ? termuxBash : (process.env.SHELL || 'bash');
+        } else {
+            shell = process.env.SHELL || '/bin/bash';
+        }
         const platform = windows ? 'windows' : (IS_TERMUX ? 'termux' : 'linux');
         const label = windows ? 'Windows · PowerShell' : `${IS_TERMUX ? 'Termux' : 'Linux'} · ${path.basename(shell)}`;
         return { platform, label, prompt: windows ? 'PS>' : '$', shell, cwd: ST_ROOT };
@@ -623,10 +629,12 @@ export async function init(router) {
         const windows = profile.platform === 'windows';
         // bash 从 pipe 顺序读命令；PowerShell 的 "-Command -" 也是一行一行读、变量和 cd 会保留。
         // WIN 的 stdin echo 要自己补；Linux bash 非交互读 stdin 不会 echo。
-        const args = windows ? ['-NoLogo', '-NoProfile', '-Command', '-'] : ['--noprofile', '--norc'];
+        // 只有真的是 bash 才加 --noprofile --norc（Termux 的 /system/bin/sh 是 mksh，不认这个参数）。
+        const isBash = /^bash(\.exe)?$/i.test(path.basename(profile.shell));
+        const args = windows ? ['-NoLogo', '-NoProfile', '-Command', '-'] : (isBash ? ['--noprofile', '--norc'] : []);
         const child = spawn(profile.shell, args, {
             cwd: ST_ROOT,
-            env: { ...process.env, TT_ST: ST_ROOT, TT_ROOT: ROOT },
+            env: { ...process.env, SHELL: profile.shell, TT_ST: ST_ROOT, TT_ROOT: ROOT },
             detached: !windows,
             windowsHide: true,
             stdio: ['pipe', 'pipe', 'pipe'],
