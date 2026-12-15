@@ -155,8 +155,9 @@ export function readBackendLog({ lines = 300 } = {}) {
         const chunks = [];
         let lineCount = 0;
         let truncated = false;
+        const perSourceLimit = Math.max(1, Math.floor(limit / sources.length));
         for (const source of sources) {
-            const tail = readTailFile(source.file, limit);
+            const tail = readTailFile(source.file, perSourceLimit);
             chunks.push(`===== ${source.label} · ${source.name} =====\n${tail.text || '(暂无输出)'}`);
             lineCount += tail.lineCount;
             truncated ||= tail.truncated;
