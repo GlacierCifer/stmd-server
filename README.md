@@ -111,14 +111,20 @@ sudo bash /opt/stmd-server/install.sh --update --no-nginx --no-config
 sudo supervisorctl restart st:st_00   # 进程名按实际值；或重启你的酒馆进程
 ```
 
+云酒馆的 `--no-config` 会跳过 config 调整；如果这台机器原来 `enableServerPlugins` 不是 `true`，
+手动把它改成 `true` 后重启，或去掉 `--no-config` 重新运行安装器（它会把该项设 true 并备份 config）。
+
 ```bash
 # 安卓 Termux
+# 如果酒馆正在这个 Termux 窗口前台运行，先按 Ctrl+C 停掉
 cd ~/SillyTavern
 git -C stmd-server pull --ff-only
 node stmd-server/install.mjs
 # 然后在酒馆扩展管理器里更新「小美化集」（更新后刷新页面）
 # 默认单用户且是 git 安装时，前端也可：git -C data/default-user/extensions/ST-Model-Display pull --ff-only
-# 重启酒馆；需要去重 / 预模糊：bash ~/.tavern-tools/services.sh start
+# 重启酒馆；需要去重 / 预模糊先起辅助服务，再由 start.sh 前台启动
+bash ~/.tavern-tools/services.sh start
+bash start.sh
 ```
 
 ```powershell
