@@ -14,6 +14,7 @@ export function register(router, ctx) {
         stRoot: ST_ROOT,
         userDir: USER_DIR,
         canManageServices: CAN_MANAGE_SERVICES,
+        canSelfUpdate: CAN_SELF_UPDATE = CAN_MANAGE_SERVICES,
         checkUpdate,
         applyUpdate,
         maybeRestart,
@@ -40,7 +41,7 @@ export function register(router, ctx) {
         }
     };
     router.get('/update/check', async (_req, res) => {
-        if (!CAN_MANAGE_SERVICES) {
+        if (!CAN_SELF_UPDATE) {
             return res.status(409).json({
                 ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
                 hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
@@ -53,7 +54,7 @@ export function register(router, ctx) {
     // 写操作：默认 dryRun。真更新会跑 install.sh --update --no-nginx --no-config；
     // restart:true 时更新完会**先把响应发出去**再重启酒馆（否则请求会被自己杀掉）。
     router.post('/update', async (req, res) => {
-        if (!CAN_MANAGE_SERVICES) {
+        if (!CAN_SELF_UPDATE) {
             return res.status(409).json({
                 ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
                 hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
@@ -61,7 +62,7 @@ export function register(router, ctx) {
         }
         const dryRun = req.body?.dryRun !== false;
         const wantRestart = req.body?.restart === true;
-        const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun });
+        const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun, manual: !CAN_MANAGE_SERVICES });
         // 真的动了文件：让下一次「检查更新」重新 fetch，而不是拿 30 秒内的旧结论
         if (!dryRun) updateCheckCache = { at: 0, report: null };
         if (!report.ok || dryRun || !wantRestart) {

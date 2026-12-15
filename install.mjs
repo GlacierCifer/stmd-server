@@ -291,6 +291,7 @@ if (!fs.existsSync(path.join(ST, 'data', USER))) {
 if (UNINSTALL) {
     log('摘掉插件桩');
     const stubDir = path.join(ST, 'plugins', 'tavern-tools');
+    const avatarDir = path.join(ST, 'plugins', 'tavern-avatar');
     if (!DRY) {
         const services = process.platform === 'win32'
             ? path.join(ROOT, 'services.ps1')
@@ -302,6 +303,12 @@ if (UNINSTALL) {
                     : [services, 'stop'],
                 { stdio: 'ignore' });
         }
+        const avatarCli = path.join(avatarDir, 'cli.mjs');
+        if (fs.existsSync(avatarCli)) {
+            // cli uninstall 会摘掉 index.html 的注入脚本、派生图和 public/avatar-display 符号链接
+            spawnSync(process.execPath, [avatarCli, 'uninstall'], { cwd: ST, stdio: 'ignore' });
+        }
+        fs.rmSync(avatarDir, { recursive: true, force: true });
         fs.rmSync(stubDir, { recursive: true, force: true });
         if (PURGE) fs.rmSync(ROOT, { recursive: true, force: true });
     }
@@ -325,9 +332,18 @@ copyTree(path.join(HERE, 'patches'), path.join(ROOT, 'patches'));
 // 运行时补丁引擎必须在 <ROOT>/boot（插件按 ../../../boot/engine.mjs 找它）
 copyTree(path.join(HERE, 'services', 'plugins', 'tavern-tools', 'boot'), path.join(ROOT, 'boot'));
 writeFile(path.join(ROOT, 'VERSION'), VERSION);
+// 记录安装来源：面板上的「后端更新」/ 酒馆升级靠它找到 git 仓库（手动模式没有 install.sh 写这枚 marker）
+writeFile(path.join(ROOT, '.update.json'), JSON.stringify({
+    repoDir: HERE,
+    version: VERSION,
+    installedAt: new Date().toISOString(),
+}) + '\n');
 
 log('写酒馆插件桩');
 writeFile(path.join(ST, 'plugins', 'tavern-tools', 'index.mjs'), stubSource(python ? python.cmd : ''));
+
+log('挂载内置头像优化插件');
+copyTree(path.join(HERE, 'services', 'plugins', 'tavern-avatar'), path.join(ST, 'plugins', 'tavern-avatar'));
 
 log('写辅助服务脚本');
 writeFile(path.join(ROOT, 'services.sh'), posixServicesScript(python ? python.cmd : ''));

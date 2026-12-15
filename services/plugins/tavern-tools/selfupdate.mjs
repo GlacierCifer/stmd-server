@@ -48,6 +48,12 @@ export function findRepo(ROOT) {
     if (marker?.repoDir && fs.existsSync(path.join(marker.repoDir, 'install.sh'))) {
         return { dir: marker.repoDir, from: 'marker' };
     }
+    // Termux / 手动安装（node install.mjs）默认把仓库 clone 在酒馆目录下的 stmd-server。
+    // stmd 插件桩会在进程里设置 TT_ST，所以这里不依赖当前 cwd。
+    const stRoot = process.env.TT_ST;
+    if (stRoot && fs.existsSync(path.join(stRoot, 'stmd-server', 'install.sh'))) {
+        return { dir: path.join(stRoot, 'stmd-server'), from: 'st-root' };
+    }
     for (const dir of CANDIDATES) {
         if (fs.existsSync(path.join(dir, 'install.sh'))) return { dir, from: 'candidate' };
     }
@@ -85,15 +91,67 @@ async function detectRestart() {
 }
 
 /** 重启酒馆：调用方要先把 HTTP 响应发出去，再调它（否则请求会被自己杀死）。 */
-export async function restartTavern() {
+export async function restartTavern(options = {}) {
     const target = await detectRestart();
-    if (!target) return { ok: false, reason: 'no-manager', hint: '没识别出酒馆由谁管理，请手动重启' };
+    if (!target) return respawnManually(options);
     const args = target.manager === 'supervisor'
         ? ['restart', target.target]
         : ['restart', target.target];
     const cmd = target.manager === 'supervisor' ? 'supervisorctl' : 'systemctl';
     const result = await run(cmd, args, '/', 60_000);
     return { ok: result.code === 0, manager: target.manager, target: target.target, output: result.out.slice(-500) };
+}
+
+/**
+ * Termux 没有 systemd / supervisor。先起一个 detached 的小助手，等当前进程退出后，
+ * 用同一个 Node 在酒馆目录重新 `node server.js`，并把 pid 写回调用方的 PID 文件。
+ * 请求已经先发出去了（路由里 setTimeout 900ms 才调这里），助手再等 1.5s，留足 flush 时间。
+ */
+const RESPAWN_HELPER = [
+    "const { spawn } = require('node:child_process');",
+    "const fs = require('node:fs');",
+    "const path = require('node:path');",
+    "const parent = Number(process.argv[1]);",
+    "const cwd = process.argv[2];",
+    "const log = process.argv[3];",
+    "const pidFile = process.argv[4] || '';",
+    "const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));",
+    "(async () => {",
+    "  await sleep(1500);",
+    "  try { process.kill(parent, 'SIGTERM'); } catch {}",
+    "  for (let i = 0; i < 200; i++) {",
+    "    try { process.kill(parent, 0); } catch { break; }",
+    "    await sleep(100);",
+    "  }",
+    "  try { process.kill(parent, 'SIGKILL'); } catch {}",
+    "  await sleep(150);",
+    "  try { fs.mkdirSync(path.dirname(log), { recursive: true }); } catch {}",
+    "  const out = fs.openSync(log, 'a');",
+    "  const child = spawn(process.execPath, ['server.js'], { cwd, env: process.env, detached: true, stdio: ['ignore', out, out] });",
+    "  child.unref();",
+    "  if (child.pid && pidFile) { try { fs.writeFileSync(pidFile, String(child.pid)); } catch {} }",
+    "  try { fs.closeSync(out); } catch {}",
+    "  process.exit(0);",
+    "})().catch(() => process.exit(1));",
+].join('\n');
+
+function respawnManually(options) {
+    if (!options.manual) return { ok: false, reason: 'no-manager', hint: '没识别出酒馆由谁管理，请手动重启' };
+    const stRoot = options.stRoot || process.env.TT_ST;
+    if (!stRoot || !fs.existsSync(path.join(stRoot, 'server.js'))) {
+        return { ok: false, reason: 'no-manager', hint: '没识别出酒馆由谁管理，请手动重启' };
+    }
+    const logFile = process.env.TT_ST_LOG || path.join(options.root || path.dirname(stRoot), 'logs', 'st-restart.log');
+    const pidFile = process.env.TT_ST_PIDFILE || '';
+    try {
+        const helper = spawn(process.execPath, ['-e', RESPAWN_HELPER, String(process.pid), stRoot, logFile, pidFile], {
+            cwd: stRoot, env: process.env, detached: true, stdio: 'ignore',
+        });
+        helper.unref();
+        return { ok: true, manager: 'self-respawn', target: String(process.pid), pid: helper.pid };
+    } catch (error) {
+        return { ok: false, reason: 'respawn-failed', hint: String(error?.message || error) };
+    }
 }
 
 export async function checkUpdate(ROOT) {
@@ -125,7 +183,7 @@ export async function checkUpdate(ROOT) {
     };
 }
 
-export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dryRun = true } = {}) {
+export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dryRun = true, manual = false } = {}) {
     if (busy) return { ok: false, reason: 'busy' };
     // 参数守卫：早期版本漏传 ST_ROOT 时，dryRun 会静默变 true（点了等于没更新），这里直接报错
     if (typeof ST_ROOT !== 'string' || !ST_ROOT) {
@@ -157,7 +215,9 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
                 dryRun,
                 steps: [
                     { action: 'pull', detail: `会 git pull --ff-only（${repo.dir}）` },
-                    { action: 'install', detail: '会跑 install.sh --update --no-nginx --no-config' },
+                    manual
+                        ? { action: 'install', detail: '会跑 node install.mjs（手动模式；只更新程序与插件）' }
+                        : { action: 'install', detail: '会跑 install.sh --update --no-nginx --no-config' },
                 ],
             };
         }
@@ -170,11 +230,22 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
         // 只更新程序与服务：不动 nginx、不动酒馆配置
         // --st / --user 必须显式传：否则 install.sh 的 --update 分支里这两个变量是空的，
         // 会报 "--st 需要路径" 并让整个更新失败（0.7.3 之前的真实 bug）。
-        const install = await run('bash', [
-            path.join(repo.dir, 'install.sh'),
-            '--update', '--no-nginx', '--no-config',
-            '--st', ST_ROOT, '--user', USER_DIR,
-        ], repo.dir, TIMEOUT_MS);
+        let install;
+        if (manual) {
+            const installMjs = path.join(repo.dir, 'install.mjs');
+            if (!fs.existsSync(installMjs)) {
+                return { ok: false, reason: 'no-install-script', steps, hint: '仓库里没有 install.mjs（手动安装器）' };
+            }
+            install = await run(process.execPath, [
+                installMjs, '--st', ST_ROOT, '--user', USER_DIR, '--root', ROOT,
+            ], repo.dir, TIMEOUT_MS);
+        } else {
+            install = await run('bash', [
+                path.join(repo.dir, 'install.sh'),
+                '--update', '--no-nginx', '--no-config',
+                '--st', ST_ROOT, '--user', USER_DIR,
+            ], repo.dir, TIMEOUT_MS);
+        }
         steps.push({ action: 'install', ok: install.code === 0, detail: install.out.slice(-1500) });
 
         const after = repoVersion(ROOT);
@@ -197,7 +268,7 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
 /** 更新后是否顺手重启酒馆（面板传 restart:true 才会做）。
  *  注意：重启会杀掉当前进程，所以调用方必须先把响应发出去。
  */
-export async function maybeRestart(requested) {
+export async function maybeRestart(requested, options = {}) {
     if (!requested) return { ok: false, skipped: true };
-    return restartTavern();
+    return restartTavern(options);
 }

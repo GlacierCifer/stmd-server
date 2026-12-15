@@ -19,7 +19,8 @@ const STATUS_TTL_MS = 60_000;
 /** 只算目录里的直属文件（不算子目录）：列表用的是 avatar-display/ 下的小图，big/ 是详情页大图。 */
 function flatFiles(dir) {
     try {
-        return fs.readdirSync(dir, { withFileTypes: true }).filter((item) => item.isFile());
+        // .index.json 是插件自己的同步索引，不是派生头像；不排除它会把 1 张卡报成 2 张派生图
+        return fs.readdirSync(dir, { withFileTypes: true }).filter((item) => item.isFile() && !item.name.startsWith('.'));
     } catch {
         return [];
     }
@@ -45,6 +46,7 @@ export function register(router, ctx) {
     const {
         version: VERSION, pluginId, stRoot: ST_ROOT, userDir: USER_DIR, root: ROOT, here: HERE,
         backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, canManageServices: CAN_MANAGE_SERVICES,
+        canSelfUpdate: CAN_SELF_UPDATE = CAN_MANAGE_SERVICES,
         shrink: SHRINK, runScript, probeLocal, dirMB, settingsFingerprint,
     } = ctx;
 
@@ -137,8 +139,8 @@ export function register(router, ctx) {
         // 手动模式（Windows / Termux / 无 systemd）里这三件事要用户自己做，明确标为不可用。
         const manualReason = '手动安装模式：请 git pull 后重新运行安装器；重启酒馆请手动操作';
         capabilities.selfUpdate = {
-            available: CAN_MANAGE_SERVICES,
-            reason: CAN_MANAGE_SERVICES ? undefined : manualReason,
+            available: CAN_SELF_UPDATE,
+            reason: CAN_SELF_UPDATE ? undefined : manualReason,
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/update/check',
             label: '后端更新',

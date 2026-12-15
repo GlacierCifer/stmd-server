@@ -11,7 +11,7 @@
 | 能力 | 做什么 | 服务 |
 |---|---|---|
 | **背景图自动压缩** | 背景目录里单张 >1MB 的图，自动压到长边 2400 / JPEG q85；原件整份备份，文件名不变 | `tt-bg-shrink`（systemd path + timer） |
-| **角色卡头像优化** | 把角色卡里的展示图剥离成派生小图，页面只加载派生图 | `tavern-avatar` 插件（需要单独装） |
+| **角色卡头像优化** | 把角色卡里的展示图剥离成派生小图，页面只加载派生图 | 内置 `tavern-avatar` 插件（v0.8.46 起随后端安装） |
 | **角色卡去重** | 角色卡里同一份数据被存两遍（chara / ccv3），去重后体积减半 | `tavern-maintenance` :8931 |
 | **预模糊背景** | 手机端不再逐帧做全屏 backdrop 模糊，改用服务端预烘焙的小图 | `tavern-blur` :8932 |
 | **控制面** | 上面这些都挂在酒馆自己的 `/api/plugins/tavern-tools/` 下，前端探测一次就知道有什么 | `tavern-tools` 插件 |
@@ -151,7 +151,11 @@ node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁�
 | `<酒馆>/plugins/tavern-tools` | 桩插件（转发到 `/opt/tavern-tools/services/plugins/tavern-tools`；后端不在时只告警，不影响酒馆启动） |
 | `nginx` 站点配置 | 一段带标记的 `location`（`/tt-maintenance/`、`/tt-blur-<前缀>/`），改前自动备份、`nginx -t` 失败自动还原 |
 
-不会动：酒馆官方文件、`config.yaml`、角色卡与聊天数据。
+`<酒馆>/plugins/tavern-avatar` 是内置头像优化插件：生成 `data/<用户>/avatar-display/` 与
+`public/avatar-display` 软链，并往 `public/index.html` 注入一行可卸载还原的前端脚本。
+
+不会动：角色卡与聊天数据、`config.yaml`（除非走了备份调优）。头像插件会改 `public/index.html`
+并保留备份，卸载时会摘掉注入行、派生图与软链。
 
 ## 回滚
 
@@ -182,8 +186,11 @@ docs/             接口契约与设计说明
 - **Linux + systemd**：完整支持（开机自启、定时压缩、可选的 nginx 片段）。
 - **Windows / macOS / 安卓 Termux / 无 systemd 的 Linux**：走 `node install.mjs` 手动模式；插件与手动起停的辅助服务可用，
   但没有开机自启、定时压缩、nginx 片段。运行时补丁需要自己改酒馆启动参数（见上文）。
+- **Termux 手动模式的后端更新可用**（检查 → git pull → `install.mjs` → 自动重启；需要后端仓库有 `.git`）。
+  「酒馆本体升级」「服务控制」仍只给 systemd / supervisord 部署。
 - 酒馆插件机制要求 `enableServerPlugins: true`（默认就是）
-- 头像优化是独立插件（`tavern-avatar`），本仓库只负责探测它、报告它，不代装
+- 头像优化 `tavern-avatar` 自 **v0.8.46** 起内置在本仓库的 `services/plugins/tavern-avatar`，
+  `install.sh` / `install.mjs` 会把它装到 `<酒馆>/plugins/tavern-avatar`。不再需要单独安装。
 - 与「鸡尾酒（Cocktail）」「柏宝库」等同样做后端优化 / 请求改写的插件可能冲突，建议只启用一套；TT酒馆等独立应用暂未做兼容
 
 ## 角色卡里的 V2 / V3 是什么

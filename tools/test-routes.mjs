@@ -197,7 +197,7 @@ function buildRouter(overrides = {}) {
     });
     registerSelfUpdate(router, {
         version: base.version, root: base.root, stRoot: base.stRoot, userDir: base.userDir,
-        canManageServices: base.canManageServices, checkUpdate: base.checkUpdate,
+        canManageServices: base.canManageServices, canSelfUpdate: base.canSelfUpdate, checkUpdate: base.checkUpdate,
         applyUpdate: base.applyUpdate, maybeRestart: base.maybeRestart,
     });
     registerPresets(router, { version: base.version, stRoot: base.stRoot, userDir: base.userDir });
@@ -456,6 +456,25 @@ test('GET /update/check 手动模式返回 409，带 reason 与 hint', async () 
     assert.equal(res.body.ok, false);
     assert.match(res.body.reason, /手动安装模式/);
     assert.match(res.body.hint, /git pull/);
+});
+
+test('canSelfUpdate=true 时 /update/check 不再 409；/update 把 manual 传给手动安装分支', async () => {
+    let seen = null;
+    const router = buildRouter({
+        canSelfUpdate: true,
+        checkUpdate: async () => ({ ok: true, local: '0.8.45', needsUpdate: false }),
+        applyUpdate: async (_root, _stRoot, _userDir, options) => {
+            seen = options;
+            return { ok: true, dryRun: true, steps: [] };
+        },
+    });
+    const check = await invoke(router, 'GET', '/update/check');
+    assert.equal(check.statusCode, 200);
+    assert.equal(check.body.ok, true);
+    const update = await invoke(router, 'POST', '/update', { headers: { 'content-type': 'application/json' }, body: { dryRun: true } });
+    assert.equal(update.statusCode, 200);
+    assert.equal(seen.dryRun, true);
+    assert.equal(seen.manual, true);
 });
 
 // ── 13. /blur/*：上游 404 透传状态码（替换 fetch，不出网）

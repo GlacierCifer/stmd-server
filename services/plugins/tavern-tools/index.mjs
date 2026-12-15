@@ -113,6 +113,10 @@ const ST_ROOT = process.env.TT_ST || process.cwd();
  * 这三件需要 install.sh + 服务管理器，做不到。统一在这里判定，接口和面板据此置灰。
  */
 const CAN_MANAGE_SERVICES = process.platform === 'linux' && fs.existsSync('/etc/systemd/system');
+// Termux 没有 systemd，但后端更新本身只要 git + install.mjs + 能在本机重启酒馆就能做。
+// 酒馆本体升级 / 整体服务控制仍只给有 systemd / supervisord 的部署。
+const IS_TERMUX = process.platform === 'android' || /com\.termux\/files\/usr/.test(String(process.env.PREFIX || ''));
+const CAN_SELF_UPDATE = CAN_MANAGE_SERVICES || IS_TERMUX;
 // 跨平台：Windows 上通常叫 python，Linux/Termux 上是 python3。
 // install.mjs 会把自己的探测结果写进插件桩的 TT_PYTHON，这里的兜底只负责常见情况。
 const PY = process.env.TT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
@@ -251,7 +255,7 @@ export async function init(router) {
     // ── 控制面：一次探测拿到所有能力 → routes/status.mjs ─────
     registerStatus(router, {
         version: VERSION, pluginId: info.id, stRoot: ST_ROOT, userDir: USER_DIR, root: ROOT, here: HERE,
-        backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, canManageServices: CAN_MANAGE_SERVICES,
+        backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, canManageServices: CAN_MANAGE_SERVICES, canSelfUpdate: CAN_SELF_UPDATE,
         shrink: SHRINK, runScript, probeLocal, dirMB, settingsFingerprint,
     });
     // ── 背景压缩 → routes/bg-shrink.mjs ─────────────────────
@@ -269,7 +273,11 @@ export async function init(router) {
     registerSettingsCache(router, { version: VERSION, stRoot: ST_ROOT, here: HERE, settingsFingerprint });
 
     // ── 后端自更新 → routes/self-update.mjs ─────────────────
-    registerSelfUpdate(router, { version: VERSION, root: ROOT, stRoot: ST_ROOT, userDir: USER_DIR, canManageServices: CAN_MANAGE_SERVICES, checkUpdate, applyUpdate, maybeRestart });
+    registerSelfUpdate(router, {
+        version: VERSION, root: ROOT, stRoot: ST_ROOT, userDir: USER_DIR,
+        canManageServices: CAN_MANAGE_SERVICES, canSelfUpdate: CAN_SELF_UPDATE, checkUpdate, applyUpdate,
+        maybeRestart: (requested) => maybeRestart(requested, { stRoot: ST_ROOT, root: ROOT, manual: IS_TERMUX }),
+    });
 
     // ── 酒馆本体：检查版本 / 升级 ─────────────────────────────
     // 为什么不直接 git pull：不少机器是按 tag 下载的（detached HEAD，而且 fetch refspec 被锁成那一个 tag），
@@ -1036,6 +1044,4 @@ export function exit() {
     // 「背景压缩正在跑」的标记现在住在 routes/bg-shrink.mjs 里
     resetBgShrink();
 }
-
-
 

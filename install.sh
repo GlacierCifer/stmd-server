@@ -283,6 +283,15 @@ export async function init(router) {
 }
 PLUGIN
     ok "插件桩：$ST/plugins/tavern-tools/index.mjs → $ROOT/services/plugins/tavern-tools"
+    # 头像优化已并入本仓库：不再让用户单独 clone/setup tavern-avatar。
+    # 用 cp 覆盖代码即可；保留已有 backups/ 与派生图（派生图会由插件按源卡增量同步）。
+    local AVATAR_SRC="$REPO_DIR/services/plugins/tavern-avatar"
+    if [ -d "$AVATAR_SRC" ]; then
+        log "挂载内置头像优化插件 tavern-avatar"
+        run mkdir -p "$ST/plugins/tavern-avatar"
+        run cp -a "$AVATAR_SRC/." "$ST/plugins/tavern-avatar/"
+        ok "头像插件：$ST/plugins/tavern-avatar"
+    fi
     warn "插件要重启酒馆才生效（supervisorctl restart st:st_00 或你自己管理进程的方式）"
 }
 
@@ -428,6 +437,11 @@ smoke() {
     else
         warn "酒馆插件软链不对"; fail=1
     fi
+    if [ -e "$ST/plugins/tavern-avatar/index.mjs" ]; then
+        ok "头像优化插件已挂载"
+    else
+        warn "缺内置的 tavern-avatar 插件"; fail=1
+    fi
     if [ -f "$ROOT/boot/register.mjs" ]; then
         ok "运行时补丁引擎已就位（$ROOT/boot）"
     else
@@ -505,6 +519,11 @@ do_uninstall() {
     fi
     run systemctl daemon-reload
     log "摘掉酒馆插件"
+    if [ "$DRY" = 0 ] && [ -f "$ST/plugins/tavern-avatar/cli.mjs" ]; then
+        # 先让插件的 CLI 自己清理：摘掉 index.html 注入、派生图和 public/avatar-display 符号链接
+        ( cd "$ST" && node "$ST/plugins/tavern-avatar/cli.mjs" uninstall ) || warn "tavern-avatar 清理不完整，检查 $ST/public/index.html"
+    fi
+    run rm -rf "$ST/plugins/tavern-avatar"
     run rm -rf "$ST/plugins/tavern-tools"
     log "移除 nginx 片段"
     if [ -f "$NGINX_SITE" ] && [ "$DRY" = 0 ]; then
@@ -705,8 +724,6 @@ case "$MODE" in
     patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
     upgrade-tavern) do_upgrade_tavern ;;
 esac
-
-
 
 
 

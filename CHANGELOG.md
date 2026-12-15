@@ -1,3 +1,24 @@
+## 0.8.46 — 2026-12-15
+
+### 新增 / 适配
+- **tavern-avatar 内置**：源码并入 `services/plugins/tavern-avatar/`，`install.sh` 与 `install.mjs`
+  自动装到 `<酒馆>/plugins/tavern-avatar`，不再让用户单独安装。安装只覆盖代码，保留已有
+  `backups/` 与派生图；`--uninstall` 先跑插件 CLI，摘掉 `public/index.html` 注入行、
+  `avatar-display` 软链和派生图，再删插件目录。手动安装器会写 `.update.json` 供更新查找仓库。
+- **ST 1.19.1 头像 URL**：`tavern-avatar/frontend/avatar-opt.js` 的 `cardName()` 现在同时识别
+  `/thumbnail?type=avatar&file=<卡>.png`（1.19.1 角色列表的内置缩略图地址）与旧的
+  `/characters/<卡>.png`；人设缩略图、表情子目录等其它 URL 不碰。`/status` 的 `displayCount`
+  不再把 `.index.json` 当成派生头像。
+- **Termux 手动模式的后端更新**：`selfUpdate` 在 Termux 上也可用（`CAN_SELF_UPDATE`）。
+  更新检查可以找到 `~/SillyTavern/stmd-server`（`.update.json` 或 `TT_ST`）的仓库；
+  `applyUpdate` 增加 `manual` 分支：`git pull --ff-only` 后跑 `node install.mjs --st … --user … --root …`，
+  不走 systemd 的 `install.sh --update`。重启酒馆由 detached 小助手在旧进程退出后用同一个
+  Node 重新 `node server.js`；`TT_ST_LOG` / `TT_ST_PIDFILE` 可让它接续原来的日志与 PID 文件。
+  「酒馆本体升级」「服务控制」仍只给 systemd / supervisord 部署。
+- 新增测试：`tools/test-avatar-frontend.mjs`（9 组 URL 匹配）、`tools/test-update-manual.mjs`
+  （临时 git 裸仓库跑通 pull + 假 install.mjs 手动更新链）；`test-routes` 增加 `canSelfUpdate`
+  与 `/update` 手动分支参数用例。
+
 ## 0.8.45 — 2026-12-15
 
 ### 修复（手动模式的背景压缩路径）

@@ -107,7 +107,7 @@
 
 只处理「chara 与 ccv3 去掉 spec 后内容完全相同」的卡；内容不同的跳过。
 
-## 8. 头像插件（独立 ST 插件 `tavern-avatar`）
+## 8. 头像插件（内置 `tavern-avatar`，v0.8.46 起）
 
 | 接口 | 说明 |
 |---|---|
@@ -116,6 +116,10 @@
 | `POST /rebuild` | 重建派生图 |
 
 体积累加由 `tavern-tools` 的 `/status` 负责，头像插件只报数量。
+
+1.19.1 起酒馆角色列表使用 `/thumbnail?type=avatar&file=<卡>.png`（内置缩略图）；插件注入的
+`frontend/avatar-opt.js` 同时识别这种 URL 与旧的 `/characters/<卡>.png`，把它们换到
+`/avatar-display/<卡>.jpg`（大图层走 `big/<卡>.webp`）。
 
 ## 附录：设置跨会话复用（0.8.14）
 
