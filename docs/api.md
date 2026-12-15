@@ -108,15 +108,19 @@
 Windows 手动模式没有自动重启通道，响应里的 `restarting:false`，需要用户手动重启酒馆。
 前端小美化集所在的 `data/<user>/extensions` 不归安装器管理，不会被删除。
 
-### 后端终端（黑框，0.8.49）
+### 后端终端（黑框，持久管道会话，0.8.54）
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/plugins/tavern-tools/terminal/info` | `{ok,available,platform,label,prompt,shell,cwd,timeoutMs}`；platform 为 `termux` / `linux` / `windows` |
-| `POST /api/plugins/tavern-tools/terminal/run` `{command}` | 在酒馆根目录执行；`{ok,command,cwd,shell,platform,exitCode,signal,error,timedOut,truncated,durationMs,stdout,stderr}`；`ok` 表示命令退出 0 且没超时 |
+| `GET /api/plugins/tavern-tools/terminal/info` | `{ok,available,admin,platform,label,prompt,shell,cwd,interactive:true,mode:"pipe-session"}`；platform 为 `termux` / `linux` / `windows` |
+| `POST /api/plugins/tavern-tools/terminal/session/start` | 开持久 shell；已有运行中则复用；返回 `{ok,exists,sessionId,running,shell,platform,cwd,startedAt,offset,text}` |
+| `POST /api/plugins/tavern-tools/terminal/input` `{sessionId,data}` | 把文本原样写给 stdin（空 data = 回车）；`data` ≤20K；返回 `{ok,sessionId,running,offset}`；无会话/旧 sessionId → 409 |
+| `GET /api/plugins/tavern-tools/terminal/session?since=offset` | 增量取输出 `{ok,exists,sessionId,running,text,offset,baseOffset,reset,exitCode,startedAt,endedAt}`；`since` 不合法或被截断时 `reset:true` + 全量 |
+| `POST /api/plugins/tavern-tools/terminal/session/stop` | 结束当前会话（POSIX 杀进程组，Windows taskkill /T） |
 
-同一时刻只跑一条，超时 120 秒（POSIX 杀整个进程组，Windows 用 taskkill /T），stdout / stderr 各最多 160K 字符。
-接口走酒馆登录态 + CSRF；权限等于运行酒馆账号的 shell，只适合单人自用或可信账号。
+一个全局会话；POSIX `bash --noprofile --norc`，Windows `powershell.exe -NoLogo -NoProfile -Command -`；cwd=ST_ROOT。
+输出/错误合并进 200K 字符环形缓冲。**普通管道会话，不是 PTY**：支持 Y/n 与行式输入，不支持 vim/nano、直接读 tty 的密码提示。
+这不是酒馆自身 console 的 stdin，而是同主机同账号的独立 shell。接口走酒馆登录态 + CSRF + 管理员闸门。
 
 ### 实时后端（转播酒馆控制台日志，0.8.52）
 
@@ -126,7 +130,7 @@ Windows 手动模式没有自动重启通道，响应里的 `restarting:false`�
 
 不是源码查看器：读的是酒馆控制台（开始.bat 黑框）的最近输出。云端读 supervisor 的 stdout/stderr 日志文件末尾，
 Termux 读 `TT_ST_LOG` 的合并 st.log，Windows 用 stdout/stderr.write 捕获（只能从插件加载后开始，启动最前面几行看不到）。
-只读、不轮询、每次请求重新读。**0.8.50 起整个 tavern-tools API 仅管理员账户可用**（`request.user.profile.admin === true`），
+只读、每次请求重新读；前端可选默认手动或 3 秒 / 10 秒轮询。**0.8.50 起整个 tavern-tools API 仅管理员账户可用**（`request.user.profile.admin === true`），
 单用户模式默认用户是 admin 不受影响，多人模式的普通账户会 403 `admin-only`。
 
 ## 7. 维护 API（独立 Python 服务，nginx `/tt-maintenance/`）

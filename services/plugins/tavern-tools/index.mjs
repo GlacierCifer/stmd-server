@@ -17,7 +17,7 @@
  * 仍在本文件计算，只是按段落传进去（算法没变）；注册顺序 = init() 里调用 register 的顺序。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -302,7 +302,6 @@ export async function init(router) {
     let tavernTagsCache = { at: 0, tags: [] };
     let tavernUpgradeBusy = false;
     let uninstallBusy = false;
-    let terminalBusy = false;
     const upgradeStateFile = () => path.join(ROOT, 'state', 'tavern-upgrade.json');
     /** 只读本地 git 信息；异步跑，别再让 spawnSync 卡住整个酒馆进程。 */
     const tavernCurrent = async () => {
@@ -569,11 +568,12 @@ export async function init(router) {
         }
     });
 
-    // ── 后端终端（面板里的小黑框）：在这台机器上执行输入的命令 ────────────────
-    // 这是给「能登录这个酒馆的人」开的 shell，权限等于运行酒馆的系统账号；
-    // 接口仍在酒馆的登录态 + CSRF 后面。单人自用没问题，多人酒馆 / 共享账号不要开给不信任的人。
-    const TERMINAL_TIMEOUT_MS = 120_000;
-    const TERMINAL_MAX_OUTPUT = 160_000;
+    // ── 后端终端（面板里的小黑框）：持久管道会话，交互命令可逐行应答 ─────────
+    // 这不是酒馆自己的 console stdin（那个无法从外部安全注入）；是同一机器、同一账号、cwd=ST_ROOT 的独立 shell。
+    // 普通管道会话（不是 PTY）：Y/n、行式输入 / REPL 可用；vim/nano 等全屏 TUI 不行。
+    // 接口仍在酒馆登录态 + CSRF + 管理员闸门后面。
+    const TERMINAL_MAX_OUTPUT = 200_000;
+    const TERMINAL_INPUT_MAX = 20_000;
     const terminalProfile = () => {
         const windows = process.platform === 'win32';
         const shell = windows
@@ -585,92 +585,153 @@ export async function init(router) {
         const label = windows ? 'Windows · PowerShell' : `${IS_TERMUX ? 'Termux' : 'Linux'} · ${path.basename(shell)}`;
         return { platform, label, prompt: windows ? 'PS>' : '$', shell, cwd: ST_ROOT };
     };
-    router.get('/terminal/info', (req, res) => {
-        res.json({ ok: true, available: true, admin: req.user?.profile?.admin === true, ...terminalProfile(), timeoutMs: TERMINAL_TIMEOUT_MS });
+    /** 只保留一个后端终端会话（管理员闸门内）；输入行、输出缓冲、退出状态都在这里。 */
+    let terminalSession = null;
+
+    const terminalAppend = (session, chunk) => {
+        const text = typeof chunk === 'string' ? chunk : String(chunk ?? '');
+        if (!text) return;
+        session.buffer += text;
+        if (session.buffer.length > TERMINAL_MAX_OUTPUT) {
+            const drop = session.buffer.length - TERMINAL_MAX_OUTPUT;
+            session.buffer = session.buffer.slice(drop);
+            session.baseOffset += drop;
+            session.truncated = true;
+        }
+    };
+    const terminalTotal = (session) => session.baseOffset + session.buffer.length;
+    const terminalPayload = (session) => ({
+        ok: true, exists: Boolean(session), sessionId: session?.id || null, running: Boolean(session?.running),
+        shell: session?.label, platform: session?.platform, cwd: ST_ROOT,
+        exitCode: session?.exitCode ?? null, signal: session?.signal || null,
+        startedAt: session?.startedAt || null, endedAt: session?.endedAt || null,
     });
-    router.post('/terminal/run', async (req, res) => {
-        if (terminalBusy) return res.status(409).json({ ok: false, reason: 'busy', hint: '上一条命令还在运行' });
-        const command = String(req.body?.command ?? '').trim();
-        if (!command) return res.status(400).json({ ok: false, reason: 'empty-command' });
-        if (command.length > 20000) return res.status(400).json({ ok: false, reason: 'command-too-long' });
+    const stopTerminalSession = (session) => {
+        if (!session?.child?.pid) return;
+        try {
+            if (process.platform === 'win32') {
+                spawn('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {});
+            } else {
+                try { process.kill(-session.child.pid, 'SIGTERM'); }
+                catch { try { session.child.kill('SIGTERM'); } catch { /* 已退出 */ } }
+            }
+        } catch { /* 已退出 */ }
+    };
+    const startTerminalSession = () => {
+        if (terminalSession?.running) return terminalSession;
         const profile = terminalProfile();
         const windows = profile.platform === 'windows';
-        const started = Date.now();
-        terminalBusy = true;
-        let result;
-        try {
-            result = await new Promise((resolve) => {
-                let stdout = '';
-                let stderr = '';
-                let truncated = false;
-                let timedOut = false;
-                let settled = false;
-                let child;
-                try {
-                    const args = windows
-                        ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command',
-                            '$OutputEncoding = [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); ' + command]
-                        : ['-c', command];
-                    child = spawn(profile.shell, args, {
-                        cwd: ST_ROOT,
-                        env: { ...process.env, TT_ST: ST_ROOT, TT_ROOT: ROOT },
-                        detached: !windows,
-                        windowsHide: true,
-                        stdio: ['ignore', 'pipe', 'pipe'],
-                    });
-                } catch (error) {
-                    resolve({ code: null, error: String(error?.message || error), stdout: '', stderr: '', timedOut, truncated, signal: null });
-                    return;
-                }
-                const append = (current, chunk) => {
-                    if (current.length >= TERMINAL_MAX_OUTPUT) { truncated = true; return current; }
-                    const next = current + String(chunk);
-                    if (next.length > TERMINAL_MAX_OUTPUT) truncated = true;
-                    return next.slice(0, TERMINAL_MAX_OUTPUT);
-                };
-                child.stdout?.setEncoding('utf8');
-                child.stderr?.setEncoding('utf8');
-                child.stdout?.on('data', (chunk) => { stdout = append(stdout, chunk); });
-                child.stderr?.on('data', (chunk) => { stderr = append(stderr, chunk); });
-                const finish = (extra = {}) => {
-                    if (settled) return;
-                    settled = true;
-                    clearTimeout(timer);
-                    resolve({ code: extra.code ?? null, signal: extra.signal || null, error: extra.error || '', stdout, stderr, timedOut, truncated });
-                };
-                child.on('error', (error) => finish({ error: String(error?.message || error) }));
-                child.on('close', (code, signal) => finish({ code, signal }));
-                const timer = setTimeout(() => {
-                    timedOut = true;
-                    if (windows) {
-                        try { spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => {}); } catch { /* ignore */ }
-                    } else {
-                        try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch { /* ignore */ } }
-                    }
-                    // 极端情况下进程组没被杀干净，也不能让 HTTP 一直挂着。
-                    setTimeout(() => finish({ error: 'timeout' }), 5000);
-                }, TERMINAL_TIMEOUT_MS);
-            });
-        } catch (error) {
-            result = { code: null, error: String(error?.message || error), stdout: '', stderr: '', timedOut: false, truncated: false, signal: null };
-        } finally {
-            terminalBusy = false;
-        }
-        res.json({
-            ok: result.code === 0 && !result.timedOut && !result.error,
-            command,
+        // bash 从 pipe 顺序读命令；PowerShell 的 "-Command -" 也是一行一行读、变量和 cd 会保留。
+        // WIN 的 stdin echo 要自己补；Linux bash 非交互读 stdin 不会 echo。
+        const args = windows ? ['-NoLogo', '-NoProfile', '-Command', '-'] : ['--noprofile', '--norc'];
+        const child = spawn(profile.shell, args, {
             cwd: ST_ROOT,
-            shell: profile.label,
-            platform: profile.platform,
-            exitCode: result.code,
-            signal: result.signal,
-            error: result.error || undefined,
-            timedOut: result.timedOut,
-            truncated: result.truncated,
-            durationMs: Date.now() - started,
-            stdout: result.stdout,
-            stderr: result.stderr,
+            env: { ...process.env, TT_ST: ST_ROOT, TT_ROOT: ROOT },
+            detached: !windows,
+            windowsHide: true,
+            stdio: ['pipe', 'pipe', 'pipe'],
         });
+        const session = {
+            id: randomUUID(), child, ...profile,
+            buffer: '', baseOffset: 0, running: true, exitCode: null, signal: null,
+            startedAt: Date.now(), endedAt: null, truncated: false,
+        };
+        terminalSession = session;
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        child.stdout.on('data', (chunk) => terminalAppend(session, chunk));
+        child.stderr.on('data', (chunk) => terminalAppend(session, chunk));
+        child.stdin.on('error', () => { /* 子进程刚退出时写入会 EPIPE；由 exit 事件收尾 */ });
+        child.on('error', (error) => {
+            terminalAppend(session, `\n[会话启动失败：${String(error?.message || error)}]\n`);
+            session.running = false;
+            session.endedAt = Date.now();
+        });
+        child.on('exit', (code, signal) => {
+            if (terminalSession !== session) return;
+            session.running = false;
+            session.exitCode = code;
+            session.signal = signal;
+            session.endedAt = Date.now();
+            terminalAppend(session, `\n[会话结束${code !== null && code !== undefined ? ` · 退出码 ${code}` : ''}${signal ? ` · ${signal}` : ''}]\n`);
+        });
+        if (windows) {
+            // 只设置编码，不出现在用户回显里；随后用户的每条命令都按 UTF-8 往同一会话走。
+            try { child.stdin.write("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding\n"); } catch { /* exit 事件会收尾 */ }
+        }
+        return session;
+    };
+    // 酒馆进程退出（包括 supervisor 重启）时清理我们自己的 shell 和它的子进程。
+    process.once('exit', () => {
+        const session = terminalSession;
+        if (!session?.child?.pid) return;
+        try {
+            if (process.platform === 'win32') {
+                spawnSync('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+            } else {
+                try { process.kill(-session.child.pid, 'SIGTERM'); } catch { /* 已退出 */ }
+            }
+        } catch { /* 进程正在退出，清理失败也不阻塞 */ }
+    });
+
+    router.get('/terminal/info', (req, res) => {
+        res.json({
+            ok: true, available: true, admin: req.user?.profile?.admin === true,
+            ...terminalProfile(), interactive: true, mode: 'pipe-session',
+        });
+    });
+    /** 开始会话；已有运行中的会话时直接复用（页面刷新后能接着用同一会话和已有输出）。 */
+    router.post('/terminal/session/start', (_req, res) => {
+        try {
+            const session = startTerminalSession();
+            res.json({ ...terminalPayload(session), offset: terminalTotal(session), baseOffset: session.baseOffset, truncated: session.truncated, text: session.buffer });
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: 'session-start-failed', detail: String(error?.message || error) });
+        }
+    });
+    /** 原样把一行（或多行）文本写给会话的 stdin；空发送 = 一个回车。 */
+    router.post('/terminal/input', (req, res) => {
+        const session = terminalSession;
+        if (!session || !session.running) return res.status(409).json({ ok: false, reason: 'no-session', hint: '会话已结束，重新发送命令即可开启新会话' });
+        if (req.body?.sessionId !== session.id) return res.status(409).json({ ok: false, reason: 'stale-session', hint: '会话已切换，请刷新会话' });
+        let raw = String(req.body?.data ?? '');
+        if (raw.length > TERMINAL_INPUT_MAX) return res.status(413).json({ ok: false, reason: 'input-too-long' });
+        if (raw.includes('\0')) return res.status(400).json({ ok: false, reason: 'nul-input' });
+        raw = raw.replace(/\r\n?/g, '\n');
+        if (raw === '') terminalAppend(session, '\n');
+        else terminalAppend(session, `\n${session.prompt || '$'} ${raw.replace(/\n$/, '')}\n`);
+        const data = raw.endsWith('\n') ? raw : `${raw}\n`;
+        try {
+            session.child.stdin.write(data);
+        } catch (error) {
+            return res.status(500).json({ ok: false, reason: 'write-failed', detail: String(error?.message || error) });
+        }
+        res.json({ ...terminalPayload(session), offset: terminalTotal(session), baseOffset: session.baseOffset });
+    });
+    /** 轮询增量输出：since 是上次拿到的 offset；缓冲被截断或 since 不合法时 reset=true 并给全量。 */
+    router.get('/terminal/session', (req, res) => {
+        res.set('Cache-Control', 'no-store');
+        const session = terminalSession;
+        if (!session) return res.json({ ok: true, exists: false, running: false });
+        const rawSince = Number(req.query?.since);
+        const since = Number.isFinite(rawSince) && rawSince >= 0 ? Math.floor(rawSince) : 0;
+        const total = terminalTotal(session);
+        let reset = false;
+        let text = '';
+        if (since < session.baseOffset || since > total) {
+            reset = true;
+            text = session.buffer;
+        } else {
+            text = session.buffer.slice(since - session.baseOffset);
+        }
+        res.json({ ...terminalPayload(session), text, offset: total, baseOffset: session.baseOffset, reset, truncated: session.truncated });
+    });
+    /** 结束当前会话并清掉（下次发送会重新 start）。 */
+    router.post('/terminal/session/stop', (_req, res) => {
+        const session = terminalSession;
+        terminalSession = null;
+        if (session) stopTerminalSession(session);
+        res.json({ ok: true, stopped: Boolean(session) });
     });
 
     // ── 实时后端：转播酒馆控制台（开始.bat 那个黑框）的最近输出 ────────

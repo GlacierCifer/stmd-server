@@ -1,3 +1,18 @@
+## 0.8.54 — 2026-12-15
+
+### 后端终端升级为持久管道会话（可交互）
+- 移除一次性 `POST /terminal/run`（原 120 秒超时）；新增会话接口：
+  `POST /terminal/session/start`、`POST /terminal/input`、`GET /terminal/session?since=N`、`POST /terminal/session/stop`。
+  一个全局会话（管理员闸门内）；POSIX 用 `bash --noprofile --norc`，Windows 用 `powershell.exe -NoLogo -NoProfile -Command -`，cwd=ST_ROOT、同一运行账号。
+- 输入按文本写给 stdin（空发送 = 回车）；服务端把输入回显进输出缓冲。stdout/stderr 合并进 200K 字符环形缓冲，
+  `/terminal/session?since=` 增量返回。`start` 在已有运行中会话时复用（页面刷新后可接着用）；
+  `stop` 杀进程组 / Windows taskkill；酒馆进程退出时清理自己启的 shell。
+- **普通管道会话，不是 PTY**：Y/n、行式输入、REPL 可用；vim/nano 等全屏 TUI 和需要 tty 的密码提示不行。
+  这不是酒馆自身 console 的 stdin（那个无法安全注入）；是同一主机、同账号、同 cwd 的独立 shell。
+- `/terminal/info` 增 `interactive:true, mode:"pipe-session"`，去掉一次性 timeoutMs。
+- 前端 1.17.195：黑框输出区显示会话应答与输入回显；发送后增量自动刷新（约 1 秒、仅面板可见且展开时请求）；
+  新增「刷新会话」「重开会话」按钮；实时后端日志新增手动/每3秒/每10秒刷新选择（默认手动）。
+
 ## 0.8.53 — 2026-12-15
 
 ### 调整

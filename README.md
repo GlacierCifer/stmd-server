@@ -272,21 +272,28 @@ docs/             接口契约与设计说明
 - **去重的取舍**：删 `ccv3`、留 `chara`，兼容性最好；真有 V3 专属内容（两块内容不同）的卡会被**跳过**，不会误删。
 - **自动去重默认关闭**：它在每次保存后跑、属于持续生效的动作，要不要开由你在面板里勾。
 
-## 后端终端（黑框，0.8.49 起）
+## 后端终端（黑框，0.8.54 起：持久管道会话）
 
-小美化集里的「后端终端（黑框）」折叠块会在运行酒馆的那台机器上直接执行输入的命令：
-POSIX 用当前用户的 shell / bash（如 Termux、Linux 云酒馆），Windows 用 PowerShell；工作目录是酒馆根目录。
-例如输入 `ls`、`tail -n 20 ../st.log`（Termux 日志路径按实际为准），点「发送」或 Ctrl+Enter。
+小美化集里的「后端终端（黑框）」是一个在同一台后端机器上保持的持久 shell（cwd=酒馆安装目录、运行账号与酒馆相同）。
+POSIX 用 `bash --noprofile --norc`，Windows 用 `powershell.exe -NoLogo -NoProfile -Command -`。
+输入框里的内容按行写入 stdin，空发送 = 一个回车，所以可以回答 `Y/n` 确认、行式输入或 REPL；
+输出、输入回显都显示在黑框自己的输出区（**不是**「实时后端」的酒馆主进程日志）。
+输入后前端约每 1 秒增量拉取一次（仅面板展开且可见时），也有「刷新会话」「重开会话」按钮。
 
-- 接口：`GET /api/plugins/tavern-tools/terminal/info`、`POST /api/plugins/tavern-tools/terminal/run {command}`。
-- 同一时刻只跑一条，120 秒超时并终止进程组，stdout / stderr 各最多回 160K 字符。
-- **安全边界**：这个接口在酒馆的登录态与 CSRF 之后，命令以运行酒馆的系统账号执行——权限等于把这个账号的 shell 交给能登录该酒馆的人。
+- 接口（前缀 `/api/plugins/tavern-tools`）：
+  `GET /terminal/info`、`POST /terminal/session/start`、`POST /terminal/input {sessionId,data}`、
+  `GET /terminal/session?since=offset`、`POST /terminal/session/stop`。
+- 只有一个会话；`start` 在已有运行中会话时复用。输出/错误合并进 200K 字符环形缓冲，轮询用 `offset` 增量取。
+- **是普通管道（pipe），不是 PTY**：`Y/n`、行式输入可用；`vim/nano` 等全屏 TUI、直接读 tty 的密码提示通常不行。
+  也不是酒馆自身 console 的 stdin——那个无法从外部安全注入；这是独立的 shell 子进程。
+- **安全边界**：接口在酒馆登录态 + CSRF + 管理员闸门之后，命令以运行酒馆的系统账号执行。
   单人自用没问题；**多人酒馆或共享账号不要开放给不信任的人**。
 
 ## 实时后端（0.8.52 起：转播酒馆控制台日志）
 
 小优化集里的「实时后端」折叠块只读展示 **酒馆进程控制台（Windows 点「开始.bat」弹出的那个黑框）最近输出**。
-不是 tavern-tools 自己的代码，也不是源码查看器。展开或点「刷新最新」时重新读取，不轮询。
+不是 tavern-tools 自己的代码，也不是源码查看器。前端可手动刷新或选每 3 秒 / 每 10 秒自动刷新（默认手动；
+只看展开且可见的面板）；后端 `/log` 接口本身每次请求现读，不自己轮询。
 
 - 接口：`GET /log?lines=300`（前缀 `/api/plugins/tavern-tools`）。
 - 云端 supervisor：从 `SUPERVISOR_GROUP_NAME` 对应的配置找 stdout_logfile / stderr_logfile，分别读尾部；
