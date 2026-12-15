@@ -136,6 +136,9 @@ node stmd-server\install.mjs
 
 云酒馆和 Termux 升到 0.8.46+ 后，面板的「小优化集 → 后端更新」也可以一键走这条流程。
 如果源码目录提示 `Not a git repository`（以前是拷文件装的），重新 `git clone https://github.com/GlacierCifer/stmd-server.git` 一份，改跑新仓库里的安装器即可。
+如果已经 `cd` 到酒馆根目录，却报 `fatal: cannot change to 'stmd-server': No such file or directory`：
+是这台旧机器没有 `stmd-server` 源码目录（不是目录写错）。在酒馆根目录补 `git clone https://github.com/GlacierCifer/stmd-server.git`，
+再 `node stmd-server/install.mjs`，然后继续更新。不要重装 Termux 依赖。
 
 ### 手动安装器参数 / 路径报错
 
