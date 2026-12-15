@@ -61,6 +61,10 @@ git clone https://github.com/GlacierCifer/stmd-server.git && node stmd-server/in
 先 `pkg update && pkg upgrade -y`，仍不行再 `pkg reinstall nodejs-lts libicu` 后 `node -v`。
 不要只装 `libicu` 或手造 `.so` 软链。
 
+如果 `git clone` 一直接超时或 `Failed to connect to github.com:443`，说明这台机器直连不了 GitHub；
+可改用 Git 镜像（本次安卓实测可用 `https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git`），
+命令仍是 `git clone`，**不要下载 zip 后拷贝/导入**。镜像只替换“从哪拉”，仓库的提交、更新和 `git pull` 不变。
+
 `python` / `python-pillow` 可选：只影响头像缩图、背景压缩、预模糊、去重（去重只需要 Python，不需要 Pillow）。
 请用 `pkg install python-pillow`，不要用 `pip install pillow`（Termux 上要编译，慢且可能失败）。
 如果 `pkg update` 提示 pip 安装过的包需要重装，是 Termux 升级 Python 后的正常提示。
@@ -75,6 +79,7 @@ node stmd-server\install.mjs
 ```
 
 Windows / 安卓 / macOS / 无 systemd 的 Linux 都走 `install.mjs`（macOS 同安卓命令，只是不用 `pkg install`）。
+云酒馆和 Windows 可以直接在酒馆目录打开终端（不必 `cd`）；安卓 Termux 要在 TX 里先 `cd ~/SillyTavern`（或实际酒馆目录）。
 不需要 root、systemd、nginx。`install.mjs` 会把程序装到 `~/.tavern-tools`，写酒馆插件桩，
 并在那里生成 `services.sh`（Linux/macOS/Termux）或 `services.ps1` / `services.cmd`（Windows），
 用来手动起停「维护 API / 预模糊」。
