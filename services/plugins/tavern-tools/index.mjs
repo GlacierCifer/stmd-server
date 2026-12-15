@@ -36,7 +36,8 @@ import { register as registerSelfUpdate } from './routes/self-update.mjs';
 import { register as registerSettingsCache } from './routes/settings-cache.mjs';
 import { register as registerStatus } from './routes/status.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
-import { listCodeFiles, readCodeFile } from './code-viewer.mjs';
+import { readBackendLog, startConsoleCaptureIfNeeded } from './backend-log.mjs';
+startConsoleCaptureIfNeeded();
 // boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
 // 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
 let runtimePatches = null;
@@ -672,27 +673,17 @@ export async function init(router) {
         });
     });
 
-    // ── 实时后端：只读查看当前安装目录里的源码 ───────────────────────
-    // 读的是 ROOT（正在运行/安装的那份），不是 git 仓库，也不是前端 bundle。
-    // 整个 tavern-tools 路由已有管理员闸门（单人默认用户也是 admin=true）。
-    router.get('/code/list', (_req, res) => {
+    // ── 实时后端：转播酒馆控制台（开始.bat 那个黑框）的最近输出 ────────
+    // 云上读 supervisor 的 stdout/stderr 日志文件 tail；Termux 读 TT_ST_LOG；
+    // Windows 的 开始.bat 不写日志文件，退回 tavern-tools 加载后的内存捕获。
+    // 只读、不启动子进程、不轮询；点「刷新最新」才重新读。整个路由在管理员闸门后面。
+    router.get('/log', (req, res) => {
         try {
-            res.json({
-                ok: true, version: VERSION, scope: 'sillytavern',
-                stVersion: String(safeFs.readJson(path.join(ST_ROOT, 'package.json'), {})?.version || ''),
-                files: listCodeFiles(ST_ROOT),
-            });
+            res.set('Cache-Control', 'no-store');
+            res.json(readBackendLog({ lines: Number(req.query?.lines) || 300 }));
         } catch (error) {
-            res.status(500).json({ ok: false, reason: 'list-failed', detail: String(error?.message || error) });
+            res.status(500).json({ ok: false, reason: 'log-read-failed', detail: String(error?.message || error) });
         }
-    });
-    router.get('/code/file', (req, res) => {
-        const result = readCodeFile(ST_ROOT, String(req.query?.path || ''));
-        if (!result.ok) {
-            const status = result.reason === 'not-found' ? 404 : (result.reason === 'file-too-large' ? 413 : 400);
-            return res.status(status).json(result);
-        }
-        res.json(result);
     });
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────

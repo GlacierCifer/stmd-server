@@ -118,16 +118,15 @@ Windows 手动模式没有自动重启通道，响应里的 `restarting:false`�
 同一时刻只跑一条，超时 120 秒（POSIX 杀整个进程组，Windows 用 taskkill /T），stdout / stderr 各最多 160K 字符。
 接口走酒馆登录态 + CSRF；权限等于运行酒馆账号的 shell，只适合单人自用或可信账号。
 
-### 实时后端（只读酒馆服务端源码，0.8.51）
+### 实时后端（转播酒馆控制台日志，0.8.52）
 
 | 接口 | 说明 |
 |---|---|
-| `GET /api/plugins/tavern-tools/code/list` | `{ok,version,scope:"sillytavern",stVersion,files:[{path,size,mtimeMs}]}`（SillyTavern ST_ROOT） |
-| `GET /api/plugins/tavern-tools/code/file?path=src/...` | `{ok,path,size,mtimeMs,content,truncated}`；每次请求重新读磁盘 |
+| `GET /api/plugins/tavern-tools/log?lines=300` | `{ok,mode,text,lineCount,lineLimit,truncated,fetchedAt,sources,note}`；`lines` 1–1000，默认 300 |
 
-只暴露白名单目录（`src/` + 顶层 `server.js` / `plugins.js` / `recover.js` / `package.json` / `webpack.config.js` / `index.d.ts` / `README.md` / 启动脚本），
-不含 `data/`、`config.yaml`、secrets、`public/`；
-拒绝 `..` 和符号链接逃逸。**0.8.50 起整个 tavern-tools API 仅管理员账户可用**（`request.user.profile.admin === true`），
+不是源码查看器：读的是酒馆控制台（开始.bat 黑框）的最近输出。云端读 supervisor 的 stdout/stderr 日志文件末尾，
+Termux 读 `TT_ST_LOG` 的合并 st.log，Windows 用 stdout/stderr.write 捕获（只能从插件加载后开始，启动最前面几行看不到）。
+只读、不轮询、每次请求重新读。**0.8.50 起整个 tavern-tools API 仅管理员账户可用**（`request.user.profile.admin === true`），
 单用户模式默认用户是 admin 不受影响，多人模式的普通账户会 403 `admin-only`。
 
 ## 7. 维护 API（独立 Python 服务，nginx `/tt-maintenance/`）

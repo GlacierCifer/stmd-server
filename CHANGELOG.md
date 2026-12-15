@@ -1,3 +1,17 @@
+## 0.8.52 — 2026-12-15
+
+### 更正：「实时后端」= 转播酒馆控制台（开始.bat 那个黑框）的最近输出
+- 之前 0.8.50/0.8.51 把它做成了源码查看器（先看 tavern-tools，再看酒馆服务器源码），理解错了。
+  0.8.52 删除 `/code/list`、`/code/file` 和 `code-viewer.mjs`，新增 `GET /log?lines=300`。
+- 日志来源自动识别：
+  - 云端 supervisor：按 `SUPERVISOR_GROUP_NAME` 找配置里的 stdout_logfile/stderr_logfile，
+    读 `/opt/1panel/tools/supervisord/log/st.out.log` / `st.err.log` 的尾部并分块展示；
+  - Termux：`TT_ST_LOG`（st-ctl.sh 的合并 st.log）/ `/proc/self/fd/1`；
+  - Windows：开始.bat 直接 `node server.js` 不落盘，hook stdout/stderr.write 保留加载后的内存环形缓冲
+    （启动最前面几行捕获不到）；没有找到文件时用这份捕获。
+- 只读、不启动子进程、不轮询；每次 GET /log 重新读磁盘。返回 `{ok,mode,text,lineCount,truncated,fetchedAt,sources,note}`。
+  整个路由仍在管理员闸门后面。Windows 捕获 hook 在插件模块加载时安装，不改变原本的控制台输出。
+
 ## 0.8.51 — 2026-12-15
 
 ### 修正：「实时后端」应查看酒馆本身的服务端源码

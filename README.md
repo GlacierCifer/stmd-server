@@ -283,14 +283,17 @@ POSIX 用当前用户的 shell / bash（如 Termux、Linux 云酒馆），Window
 - **安全边界**：这个接口在酒馆的登录态与 CSRF 之后，命令以运行酒馆的系统账号执行——权限等于把这个账号的 shell 交给能登录该酒馆的人。
   单人自用没问题；**多人酒馆或共享账号不要开放给不信任的人**。
 
-## 实时后端（0.8.51 起：酒馆本身的服务端源码）
+## 实时后端（0.8.52 起：转播酒馆控制台日志）
 
-小优化集里的「实时后端」折叠块以只读方式列出并查看 **SillyTavern 自身安装目录（ST_ROOT）里的服务端源码**：
-顶层 `server.js`、`plugins.js`、`recover.js`、`package.json`、`webpack.config.js`、`index.d.ts`、`README.md`、启动脚本，
-以及 `src/**`。不是 tavern-tools 插件自己的代码；不含 `data/`、`config.yaml`、secrets，也不含 `public/` 前端。
-每次打开/刷新都重新从磁盘读，不会显示未部署的 git 仓库文件。
+小优化集里的「实时后端」折叠块只读展示 **酒馆进程控制台（Windows 点「开始.bat」弹出的那个黑框）最近输出**。
+不是 tavern-tools 自己的代码，也不是源码查看器。展开或点「刷新最新」时重新读取，不轮询。
 
-- 接口：`GET /code/list`、`GET /code/file?path=…`（前缀 `/api/plugins/tavern-tools`）。
-- 只允许白名单目录（`src/` 与上面那些顶层文件），拒绝路径穿越和符号链接逃逸。
+- 接口：`GET /log?lines=300`（前缀 `/api/plugins/tavern-tools`）。
+- 云端 supervisor：从 `SUPERVISOR_GROUP_NAME` 对应的配置找 stdout_logfile / stderr_logfile，分别读尾部；
+  当前云端是 `/opt/1panel/tools/supervisord/log/st.out.log` 与 `st.err.log`，按 stdout / stderr 两块展示。
+- Termux：读 `TT_ST_LOG`（st-ctl.sh 的合并 `st.log`）或 `/proc/self/fd/1` 指向的日志。
+- Windows：开始.bat 直接 `node server.js`，没有日志文件；插件在加载时 hook stdout/stderr.write 保留最近输出到内存
+  （只从 tavern-tools 加载后开始捕获，启动最前面的几行看不到）。
+- 返回 `{ok,mode,text,lineCount,lineLimit,truncated,fetchedAt,sources,note}`；只读、不启动子进程；每次请求现读。
 - **权限（0.8.50 起）**：整个 tavern-tools API 只有**管理员账户**可用（`request.user.profile.admin === true`）。
   单人模式默认用户是 admin，不受影响；多人模式普通用户会被 403 `admin-only`，终端、一键卸载、实时后端都不可见/不可用。
