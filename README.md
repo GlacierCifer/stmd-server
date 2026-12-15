@@ -27,7 +27,7 @@
 
 ```bash
 # 安卓 Termux / 兼容安卓鸿蒙（在 Termux 原生命令行）
-curl -fsSL https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@02c3429/scripts/oneclick-install.sh | bash
+curl -fsSL https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@0bfc5cf/scripts/oneclick-install.sh | bash
 
 # Linux 云酒馆（任意目录）
 curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash
@@ -35,7 +35,7 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
 
 ```powershell
 # Windows PowerShell（可在酒馆文件夹的地址栏输入 powershell 后运行）
-$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@02c3429/scripts/oneclick-install.ps1')|iex
+$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@0bfc5cf/scripts/oneclick-install.ps1')|iex
 ```
 
 如果云酒馆直连 GitHub 超时，把上面的 `https://raw.githubusercontent.com/` 换成镜像：
