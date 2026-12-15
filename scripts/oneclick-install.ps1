@@ -23,6 +23,8 @@ $script:Step = '启动'
 $script:StepNo = 0
 $script:Log = Join-Path $HOME 'oneclick-install.log'
 $script:TranscriptOn = $false
+$script:PythonExe = $null
+$script:PillowOk = $false
 try {
     Start-Transcript -Path $script:Log -Force | Out-Null
     $script:TranscriptOn = $true
@@ -100,6 +102,56 @@ function Get-ConfigPort([string]$Root) {
         if ($line -match '^\s*port:\s*(\d+)') { return [int]$Matches[1] }
     }
     return 8000
+}
+
+function Find-PythonExe {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    foreach ($name in @('python', 'python3', 'py')) {
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        # install.mjs 用 spawnSync 直接启动 Python；.cmd/.bat 包装器在 Node 里不能直接执行，所以只收 .exe。
+        if ($cmd -and $cmd.Source -match '\.exe$') { $candidates.Add($cmd.Source) }
+    }
+    foreach ($root in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles\Python", "${env:ProgramFiles(x86)}\Python")) {
+        if (Test-Path -LiteralPath $root -PathType Container) {
+            try {
+                foreach ($exe in (Get-ChildItem -LiteralPath $root -Filter 'python.exe' -File -Recurse -Depth 3 -ErrorAction SilentlyContinue)) {
+                    $candidates.Add($exe.FullName)
+                }
+            } catch { }
+        }
+    }
+    foreach ($candidate in ($candidates | Sort-Object -Unique)) {
+        $r = Invoke-Capture -File $candidate -ArgumentList @('-c', 'import sys; print(sys.version_info[0])')
+        if ($r.Code -eq 0 -and $r.Output.Trim() -eq '3') { return $candidate }
+    }
+    return $null
+}
+
+function Ensure-Python {
+    $py = Find-PythonExe
+    if (-not $py) {
+        $winget = Get-Command winget -ErrorAction SilentlyContinue
+        if ($winget) {
+            Say '  · 没检测到可用的 Python 3，尝试用 winget 自动安装 Python 3.12（首次可能要几分钟；如弹权限请允许）…'
+            $w = Invoke-Capture -File 'winget' -ArgumentList @('install', '--id', 'Python.Python.3.12', '--exact', '--scope', 'user', '--silent', '--accept-package-agreements', '--accept-source-agreements')
+            if ($w.Code -ne 0) { Say '  ⚠ winget 安装 Python 没有成功；继续安装核心功能（图像处理可能不可用）。' }
+            $py = Find-PythonExe
+        } else {
+            Say '  ⚠ 这台 Windows 没检测到 Python，也没有 winget；继续安装核心功能（图像处理可能不可用）。'
+        }
+    }
+    if (-not $py) { return }
+    $script:PythonExe = $py
+    $pdir = Split-Path -Parent $py
+    if (($env:Path -split ';') -notcontains $pdir) { $env:Path = "$pdir;$env:Path" }
+    Say "  · Python：$py"
+    $pr = Invoke-Capture -File $py -ArgumentList @('-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', 'pillow')
+    if ($pr.Code -ne 0) {
+        Say '  ⚠ Python 可用，但 Pillow 安装失败；去重仍可用，头像缩图 / 背景压缩 / 预模糊会不可用。'
+    } else {
+        $script:PillowOk = $true
+        Say '  ✓ Pillow 已就绪（头像缩图 / 背景压缩 / 预模糊 / 去重可用）'
+    }
 }
 
 function Invoke-RepoGit {
@@ -233,6 +285,7 @@ try {
     if ($nr.Output -notmatch '^v(\d+)' -or [int]$Matches[1] -lt 20) { throw "Node 版本低于 20，酒馆 1.19.1 需要 Node ≥ 20（当前：$($nr.Output)）。" }
     if (-not (Get-Command git -ErrorAction SilentlyContinue)) { throw '找不到 git。请先安装 Git for Windows。' }
     Say "  · 已就绪：$($nr.Output.Trim()) · $((Invoke-Capture -File 'git' -ArgumentList @('--version')).Output.Trim())"
+    Ensure-Python
 
     Step '拉取/更新后端源码（stmd-server）'
     $Repo = Join-Path $ST 'stmd-server'
@@ -240,14 +293,22 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $Repo 'install.mjs'))) { throw '后端源码拉下来了，但找不到 install.mjs。请把这一屏发给发布者。' }
 
     Step '暂停旧酒馆并运行后端安装器'
+    $svc = Join-Path $HOME '.tavern-tools\services.ps1'
+    if (Test-Path -LiteralPath $svc) {
+        Say '  · 暂停旧的辅助服务（去重 / 预模糊）…'
+        $svcStop = Invoke-Capture -File 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $svc, 'stop')
+        if ($svcStop.Code -ne 0) { Say '  ⚠ 旧辅助服务停止失败（继续）' }
+    }
     Stop-RunningSt $Port
-    $install = Invoke-Capture -File 'node' -ArgumentList @((Join-Path $Repo 'install.mjs'), '--st', $ST)
+    $installArgs = @((Join-Path $Repo 'install.mjs'), '--st', $ST)
+    if ($script:PythonExe) { $installArgs += @('--python', $script:PythonExe) }
+    $install = Invoke-Capture -File 'node' -ArgumentList $installArgs
     if ($install.Code -ne 0) {
         if (Ask-ReinstallByConflict) {
             Say '  · 你已同意：先卸载旧版插件，再全量重新安装（含图像处理 / 头像优化插件）…'
             $u = Invoke-Capture -File 'node' -ArgumentList @((Join-Path $Repo 'install.mjs'), '--uninstall', '--purge', '--st', $ST)
             if ($u.Code -ne 0) { throw '卸载旧版插件失败。请把这一屏截图发给发布者。' }
-            $install = Invoke-Capture -File 'node' -ArgumentList @((Join-Path $Repo 'install.mjs'), '--st', $ST)
+            $install = Invoke-Capture -File 'node' -ArgumentList $installArgs
             if ($install.Code -ne 0) { throw '全量重装仍然失败。请把这一屏截图发给发布者。' }
             Say '  ✓ 旧版插件已卸载，并已全量重新安装（含图像处理 / 头像优化插件）'
         } else {
@@ -255,6 +316,16 @@ try {
         }
     }
     Say '  ✓ 后端安装器执行完成'
+
+    if ($script:PillowOk -and $script:PythonExe -and (Test-Path -LiteralPath $svc)) {
+        Say '  · 启动去重 / 预模糊辅助服务…'
+        $svcArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$svc`"", 'start')
+        Start-Process -FilePath 'powershell.exe' -ArgumentList $svcArgs -WindowStyle Hidden | Out-Null
+        Start-Sleep -Milliseconds 800
+        Say '  ✓ 辅助服务已启动（maintenance / blur）'
+    } elseif (-not $script:PillowOk) {
+        Say '  ⚠ 没有可用的 Python + Pillow，跳过辅助服务（头像 / 背景压缩 / 预模糊 / 去重可能不可用）'
+    }
 
     Step '更新/安装前端「小美化集」'
     Update-Or-CloneFront $ST
