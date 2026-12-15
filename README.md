@@ -19,6 +19,29 @@
 
 ## 安装
 
+### 推荐给普通用户：一键脚本（不用 cd、不用判断首次/更新）
+
+同一个脚本会自动找酒馆目录、判断首次安装或旧版更新、补齐依赖（含 Python / Pillow）、
+直连失败自动换 Git 镜像、更新前端、启动并等待 HTTP 就绪。出错时会打印步骤、命令、退出码和日志最后几行。
+安装器失败时若怀疑旧版插件冲突，会询问是否允许卸载旧版插件并全量重新装（含图像处理 / 头像优化插件）。
+
+```bash
+# 安卓 Termux / 兼容安卓鸿蒙（在 Termux 原生命令行）
+curl -fsSL https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@02c3429/scripts/oneclick-install.sh | bash
+
+# Linux 云酒馆（任意目录）
+curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash
+```
+
+```powershell
+# Windows PowerShell（可在酒馆文件夹的地址栏输入 powershell 后运行）
+$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@02c3429/scripts/oneclick-install.ps1')|iex
+```
+
+如果云酒馆直连 GitHub 超时，把上面的 `https://raw.githubusercontent.com/` 换成镜像：
+`curl -fsSL https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh | sudo bash`。
+脚本源码在 `scripts/oneclick-install.sh` / `scripts/oneclick-install.ps1`。下面的手动步骤仍然可用于排查。
+
 **酒馆版本不限、装在哪都行**：安装器认「当前目录」是不是酒馆根（有 `server.js` 和 `data/`），不看文件夹名。
 
 以下所有命令都假设你**已经进入酒馆根目录**（当前目录能看到 `server.js` 和 `data/`）。
