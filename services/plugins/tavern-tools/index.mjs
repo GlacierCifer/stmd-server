@@ -574,6 +574,7 @@ export async function init(router) {
     // 接口仍在酒馆登录态 + CSRF + 管理员闸门后面。
     const TERMINAL_MAX_OUTPUT = 200_000;
     const TERMINAL_INPUT_MAX = 20_000;
+    const TERMINAL_IDLE_MS = 30 * 60 * 1000;
     const terminalProfile = () => {
         const windows = process.platform === 'win32';
         let shell;
@@ -598,6 +599,7 @@ export async function init(router) {
         const text = typeof chunk === 'string' ? chunk : String(chunk ?? '');
         if (!text) return;
         session.buffer += text;
+        session.lastActivityAt = Date.now();
         if (session.buffer.length > TERMINAL_MAX_OUTPUT) {
             const drop = session.buffer.length - TERMINAL_MAX_OUTPUT;
             session.buffer = session.buffer.slice(drop);
@@ -623,7 +625,17 @@ export async function init(router) {
             }
         } catch { /* 已退出 */ }
     };
+    /** 30 分钟没有输入/输出就回收 shell（闲置定时回收，不依赖前端轮询）。 */
+    const reapIdleTerminalSession = () => {
+        const session = terminalSession;
+        if (!session || !session.running) return false;
+        if (Date.now() - (session.lastActivityAt || 0) <= TERMINAL_IDLE_MS) return false;
+        terminalSession = null;
+        stopTerminalSession(session);
+        return true;
+    };
     const startTerminalSession = () => {
+        reapIdleTerminalSession();
         if (terminalSession?.running) return terminalSession;
         const profile = terminalProfile();
         const windows = profile.platform === 'windows';
@@ -642,7 +654,7 @@ export async function init(router) {
         const session = {
             id: randomUUID(), child, ...profile,
             buffer: '', baseOffset: 0, running: true, exitCode: null, signal: null,
-            startedAt: Date.now(), endedAt: null, truncated: false,
+            startedAt: Date.now(), lastActivityAt: Date.now(), endedAt: null, truncated: false,
         };
         terminalSession = session;
         child.stdout.setEncoding('utf8');
@@ -690,6 +702,7 @@ export async function init(router) {
     });
     /** 原样把一行（或多行）文本写给会话的 stdin；空发送 = 一个回车。 */
     router.post('/terminal/input', (req, res) => {
+        reapIdleTerminalSession();
         const session = terminalSession;
         if (!session || !session.running) return res.status(409).json({ ok: false, reason: 'no-session', hint: '会话已结束，重新发送命令即可开启新会话' });
         if (req.body?.sessionId !== session.id) return res.status(409).json({ ok: false, reason: 'stale-session', hint: '会话已切换，请刷新会话' });
@@ -710,6 +723,7 @@ export async function init(router) {
     /** 轮询增量输出：since 是上次拿到的 offset；缓冲被截断或 since 不合法时 reset=true 并给全量。 */
     router.get('/terminal/session', (req, res) => {
         res.set('Cache-Control', 'no-store');
+        reapIdleTerminalSession();
         const session = terminalSession;
         if (!session) return res.json({ ok: true, exists: false, running: false });
         const rawSince = Number(req.query?.since);

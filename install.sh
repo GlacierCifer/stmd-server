@@ -215,6 +215,11 @@ install_files() {
     run mkdir -p "$ROOT/services" "$ROOT/backup" "$ROOT/cache" "$ROOT/state"
     if [ "$DRY" = 0 ]; then
         cp -a "$REPO_DIR/services/." "$ROOT/services/"
+        # 0.8.52 起实时后端从源码查看器改成控制台日志；cp -a 不删旧文件，升级时清掉已废弃的 code-viewer。
+        if [ -e "$ROOT/services/plugins/tavern-tools/code-viewer.mjs" ]; then
+            rm -f "$ROOT/services/plugins/tavern-tools/code-viewer.mjs"
+            log "已清理废弃文件 code-viewer.mjs"
+        fi
         # 运行时补丁引擎必须放在 <root>/boot：插件按 ../../../boot/engine.mjs 找它，
         # 启动命令也用 --import file://<root>/boot/register.mjs
         if [ -d "$REPO_DIR/services/plugins/tavern-tools/boot" ]; then
@@ -733,5 +738,4 @@ case "$MODE" in
     patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
     upgrade-tavern) do_upgrade_tavern ;;
 esac
-
 

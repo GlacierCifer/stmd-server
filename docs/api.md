@@ -121,6 +121,8 @@ Windows 手动模式没有自动重启通道，响应里的 `restarting:false`�
 一个全局会话；POSIX `bash --noprofile --norc`，Windows `powershell.exe -NoLogo -NoProfile -Command -`；cwd=ST_ROOT。
 输出/错误合并进 200K 字符环形缓冲。**普通管道会话，不是 PTY**：支持 Y/n 与行式输入，不支持 vim/nano、直接读 tty 的密码提示。
 这不是酒馆自身 console 的 stdin，而是同主机同账号的独立 shell。接口走酒馆登录态 + CSRF + 管理员闸门。
+会话 30 分钟没有输入/输出会被回收（`lastActivityAt`，在下次 start/input/session 请求时惰性判断；轮询不算活动）；
+回收后 `/terminal/session` 返回 `exists:false`，再发送会新建会话。
 
 ### 实时后端（转播酒馆控制台日志，0.8.52）
 

@@ -351,6 +351,15 @@ copyTree(path.join(HERE, 'services'), path.join(ROOT, 'services'));
 copyTree(path.join(HERE, 'patches'), path.join(ROOT, 'patches'));
 // 运行时补丁引擎必须在 <ROOT>/boot（插件按 ../../../boot/engine.mjs 找它）
 copyTree(path.join(HERE, 'services', 'plugins', 'tavern-tools', 'boot'), path.join(ROOT, 'boot'));
+// 0.8.52 起实时后端从源码查看器改成控制台日志；copyTree 不会删旧文件，升级时清掉已废弃的 code-viewer。
+const obsoleteFiles = [
+    path.join(ROOT, 'services', 'plugins', 'tavern-tools', 'code-viewer.mjs'),
+];
+for (const obsolete of obsoleteFiles) {
+    if (!fs.existsSync(obsolete)) continue;
+    if (DRY) dry(`删除已废弃文件 ${obsolete}`);
+    else fs.rmSync(obsolete, { force: true });
+}
 writeFile(path.join(ROOT, 'VERSION'), VERSION);
 // 记录安装来源：面板上的「后端更新」/ 酒馆升级靠它找到 git 仓库（手动模式没有 install.sh 写这枚 marker）
 writeFile(path.join(ROOT, '.update.json'), JSON.stringify({

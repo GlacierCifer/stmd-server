@@ -1,3 +1,12 @@
+## 0.8.57 — 2026-12-15
+
+### 清理 + 闲置回收
+- `install.sh` / `install.mjs` 升级时删除 0.8.52 已废弃的 `services/plugins/tavern-tools/code-viewer.mjs`
+  （cp 只覆盖不删旧文件，云端曾残留 4KB 死文件；非高危、无功能影响）。安装命令不变。
+- 后端终端会话：30 分钟没有输入/输出就自动回收（在 start / input / session 查询时按 lastActivityAt 惰性判断，
+  不额外起 timer）；回收会结束该会话的 shell 和前台进程；下次发送/开始会开新会话。
+  输出/输入会刷新 lastActivityAt，轮询本身不算活动。
+
 ## 0.8.56 — 2026-12-15
 
 ### Android / Termux 会话修复

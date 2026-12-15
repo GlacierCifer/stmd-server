@@ -284,6 +284,8 @@ POSIX 用 `bash --noprofile --norc`，Windows 用 `powershell.exe -NoLogo -NoPro
   `GET /terminal/info`、`POST /terminal/session/start`、`POST /terminal/input {sessionId,data}`、
   `GET /terminal/session?since=offset`、`POST /terminal/session/stop`。
 - 只有一个会话；`start` 在已有运行中会话时复用。输出/错误合并进 200K 字符环形缓冲，轮询用 `offset` 增量取。
+- **闲置回收**：30 分钟没有输入或输出时，后端在下次 start/input/session 请求会回收该 shell 和前台进程；
+  会话内按 `lastActivityAt` 惰性判断，不额外跑定时器。下次发送会开新会话。
 - **是普通管道（pipe），不是 PTY**：`Y/n`、行式输入可用；`vim/nano` 等全屏 TUI、直接读 tty 的密码提示通常不行。
   也不是酒馆自身 console 的 stdin——那个无法从外部安全注入；这是独立的 shell 子进程。
 - **安全边界**：接口在酒馆登录态 + CSRF + 管理员闸门之后，命令以运行酒馆的系统账号执行。
