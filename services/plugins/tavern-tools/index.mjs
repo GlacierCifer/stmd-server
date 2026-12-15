@@ -661,18 +661,9 @@ export async function init(router) {
         }
         return session;
     };
-    // 酒馆进程退出（包括 supervisor 重启）时清理我们自己的 shell 和它的子进程。
-    process.once('exit', () => {
-        const session = terminalSession;
-        if (!session?.child?.pid) return;
-        try {
-            if (process.platform === 'win32') {
-                spawnSync('taskkill', ['/pid', String(session.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-            } else {
-                try { process.kill(-session.child.pid, 'SIGTERM'); } catch { /* 已退出 */ }
-            }
-        } catch { /* 进程正在退出，清理失败也不阻塞 */ }
-    });
+    // 故意不在酒馆退出时 kill 会话进程组：`supervisorctl restart` 可能正在这个会话里执行，
+    // 清理进程组会把它一起杀掉，导致 supervisor 把 ST 停了却来不及启动新进程（实测会 STOPPED）。
+    // 酒馆退出后 stdin 管道关闭，空闲 shell 会自己 EOF 退出；挂起的前台命令可由用户点「重开会话」结束。
 
     router.get('/terminal/info', (req, res) => {
         res.json({
