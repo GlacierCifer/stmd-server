@@ -1,3 +1,17 @@
+## 0.8.50 — 2026-12-15
+
+### 新增：实时后端（只读源码查看器）
+- `GET /api/plugins/tavern-tools/code/list`：列出安装目录 `ROOT` 下当前在跑的后端源码文件（services / boot / patches / tools / systemd / nginx + 顶层 README/VERSION/deploy.sh）；
+  跳过备份、状态、日志、缓存、generations、telemetry 等运行数据。
+- `GET /api/plugins/tavern-tools/code/file?path=…`：每次从磁盘读最新内容，返回 size / mtimeMs / content（超过 300K 字符标 truncated）；
+  只允许白名单目录、拒绝 `..` 路径穿越和符号链接逃逸。
+
+### 安全：多人模式管理员校验
+- `tavern-tools` 的全部 API 现在要求登录用户是管理员（`request.user.profile.admin === true`）。
+  单用户 / 无账户模式使用 DEFAULT_USER（admin=true）不受影响；多人模式普通用户会收到 403 `reason:"admin-only"`。
+  因为后端固定操作默认用户目录、能改源码和执行终端，不适合普通酒馆用户。
+- 终端（`/terminal/*`）、一键卸载（`/uninstall`）和实时后端（`/code/*`）都在此闸门之后。
+
 ## 0.8.49 — 2026-12-15
 
 ### 新增：后端终端（黑框）

@@ -118,6 +118,17 @@ Windows 手动模式没有自动重启通道，响应里的 `restarting:false`�
 同一时刻只跑一条，超时 120 秒（POSIX 杀整个进程组，Windows 用 taskkill /T），stdout / stderr 各最多 160K 字符。
 接口走酒馆登录态 + CSRF；权限等于运行酒馆账号的 shell，只适合单人自用或可信账号。
 
+### 实时后端（只读源码，0.8.50）
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/plugins/tavern-tools/code/list` | `{ok,version,files:[{path,size,mtimeMs}]}`（安装目录 ROOT 当前安装副本） |
+| `GET /api/plugins/tavern-tools/code/file?path=services/...` | `{ok,path,size,mtimeMs,content,truncated}`；每次请求重新读磁盘 |
+
+只暴露白名单目录（services / boot / patches / tools / systemd / nginx + 顶层 README/VERSION/deploy.sh），
+拒绝 `..` 和符号链接逃逸。**0.8.50 起整个 tavern-tools API 仅管理员账户可用**（`request.user.profile.admin === true`），
+单用户模式默认用户是 admin 不受影响，多人模式的普通账户会 403 `admin-only`。
+
 ## 7. 维护 API（独立 Python 服务，nginx `/tt-maintenance/`）
 
 | 接口 | 说明 |

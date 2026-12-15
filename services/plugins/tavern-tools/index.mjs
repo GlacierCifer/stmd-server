@@ -36,6 +36,7 @@ import { register as registerSelfUpdate } from './routes/self-update.mjs';
 import { register as registerSettingsCache } from './routes/settings-cache.mjs';
 import { register as registerStatus } from './routes/status.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
+import { listCodeFiles, readCodeFile } from './code-viewer.mjs';
 // boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
 // 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
 let runtimePatches = null;
@@ -252,6 +253,18 @@ export async function init(router) {
         // 封存（补丁总开关关闭）后也要能一键卸载后端，否则会被闸门挡成 404。
         if (req.method === 'POST' && req.path === '/uninstall') return next();
         return res.status(404).json({ ok: false, parked: true, version: VERSION });
+    });
+
+    // 多人安全：多用户模式下只有管理员账户能用 tavern-tools。单用户 / 无账户模式里
+    // request.user.profile 是 DEFAULT_USER（admin: true），照常可用；普通多人账户直接 403。
+    // 这个后端固定操作默认用户目录、还能改酒馆源码 / 起终端，不适合给普通酒馆用户。
+    router.use((req, res, next) => {
+        if (req.user?.profile?.admin === true) return next();
+        return res.status(403).json({
+            ok: false,
+            reason: 'admin-only',
+            hint: '小优化集后端只对管理员账户开放',
+        });
     });
 
     // ── 控制面：一次探测拿到所有能力 → routes/status.mjs ─────
@@ -571,8 +584,8 @@ export async function init(router) {
         const label = windows ? 'Windows · PowerShell' : `${IS_TERMUX ? 'Termux' : 'Linux'} · ${path.basename(shell)}`;
         return { platform, label, prompt: windows ? 'PS>' : '$', shell, cwd: ST_ROOT };
     };
-    router.get('/terminal/info', (_req, res) => {
-        res.json({ ok: true, available: true, ...terminalProfile(), timeoutMs: TERMINAL_TIMEOUT_MS });
+    router.get('/terminal/info', (req, res) => {
+        res.json({ ok: true, available: true, admin: req.user?.profile?.admin === true, ...terminalProfile(), timeoutMs: TERMINAL_TIMEOUT_MS });
     });
     router.post('/terminal/run', async (req, res) => {
         if (terminalBusy) return res.status(409).json({ ok: false, reason: 'busy', hint: '上一条命令还在运行' });
@@ -657,6 +670,25 @@ export async function init(router) {
             stdout: result.stdout,
             stderr: result.stderr,
         });
+    });
+
+    // ── 实时后端：只读查看当前安装目录里的源码 ───────────────────────
+    // 读的是 ROOT（正在运行/安装的那份），不是 git 仓库，也不是前端 bundle。
+    // 整个 tavern-tools 路由已有管理员闸门（单人默认用户也是 admin=true）。
+    router.get('/code/list', (_req, res) => {
+        try {
+            res.json({ ok: true, version: VERSION, files: listCodeFiles(ROOT) });
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: 'list-failed', detail: String(error?.message || error) });
+        }
+    });
+    router.get('/code/file', (req, res) => {
+        const result = readCodeFile(ROOT, String(req.query?.path || ''));
+        if (!result.ok) {
+            const status = result.reason === 'not-found' ? 404 : (result.reason === 'file-too-large' ? 413 : 400);
+            return res.status(status).json(result);
+        }
+        res.json(result);
     });
     // ── iOS 专属修复 / 启动加速（酒馆前端与接口补丁）────────────
     // ── 运行时补丁开关（--import 挂钩子时生效；不落盘，关掉即原版）──────────

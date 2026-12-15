@@ -581,6 +581,7 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
     assert.deepEqual(result.keys.sort(), ['exit', 'info', 'init']);
     assert.deepEqual(result.routes, [
         'USE',
+        'USE',
         'GET /status',
         'GET /bg-shrink/status',
         'GET /bg-shrink/estimate',
@@ -602,6 +603,8 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         'POST /uninstall',
         'GET /terminal/info',
         'POST /terminal/run',
+        'GET /code/list',
+        'GET /code/file',
         'GET /runtime-patches',
         'POST /runtime-patches/toggle',
         'GET /patches',
