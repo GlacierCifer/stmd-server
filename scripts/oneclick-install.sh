@@ -399,13 +399,16 @@ fi
 
 # ── 8. 重启并等待 ─────────────────────────────────────────
 wait_http() {
-    local secs="$1" i code
+    local secs="$1" i code scheme
     say "  · 等待酒馆开始响应（最多 ${secs} 秒）…"
     for ((i=1; i<=secs; i++)); do
-        code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${PORT}/" 2>/dev/null || true)"
-        case "$code" in
-            2??|3??) return 0 ;;
-        esac
+        # 云酒馆可能开了 HTTPS（本机自签证书）；Termux 是 HTTP。两种都试，只打本机。
+        for scheme in https http; do
+            code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 2 "${scheme}://127.0.0.1:${PORT}/" 2>/dev/null || true)"
+            case "$code" in
+                2??|3??) return 0 ;;
+            esac
+        done
         if [ "$PLATFORM" = "termux" ] && [ -n "$SERVER_PID" ] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
             return 1
         fi
