@@ -229,7 +229,7 @@ function stateOf(full, entry) {
     if (sha1(stripped) === entry.originalSha1) return { state: 'original', raw, stripped };
     const history = new Set([entry.patchedSha1, ...(Array.isArray(entry.patchedHistory) ? entry.patchedHistory : [])].filter(Boolean));
     if (history.has(sha1(raw))) {
-        return { state: 'patched', raw, stripped, historical: sha1(raw) !== entry.patchedSha1 };
+        return { state: 'patched', raw, stripped, historical: sha1(raw) !== entry.patchedSha1, avatarBlock: hasAvatarBlock(raw) };
     }
     // 0.8.46 内置 tavern-avatar 后 index.html 可能多出一段它注入的前端脚本。
     // 补丁本身的哈希仍然对得上（去掉这段后再比）；不算外部改动，否则总开关会报坏。
@@ -395,6 +395,14 @@ function officialForWorkspace(official, currentRaw, ST_ROOT = '') {
     return withEol(official.text, workspaceEol(ST_ROOT, currentRaw));
 }
 
+/**
+ * 旧版物化可能把已经注入的 avatar 前端块一起当成了“原版基线”备份。
+ * 官方归档本身没有这段；两种形式都应能对上 journal 记录的原始哈希。
+ */
+function matchesOriginalHash(text, originalSha1) {
+    return Boolean(originalSha1) && (sha1(text) === originalSha1 || sha1(withAvatarBlock(text)) === originalSha1);
+}
+
 /** 当前磁盘内容是不是这份官方原版（忽略 CRLF/LF 与我们一起装的 avatar 注入块）。 */
 function isOfficialContent(raw, official) {
     const text = hasAvatarBlock(raw) ? stripAvatarBlock(raw) : raw;
@@ -440,9 +448,9 @@ function pickRestoreOriginal({ journal, entry, target, stVersion, officialSet, f
     if (same && backup.ok) return { ok: true, text: backup.text, source: 'backup' };
     // 同代备份丢了/坏了，但官方归档与 journal 记的原版是同一份（按工作区行尾）→ 归档可替换备份。
     if (official && same) {
-        if (sha1(archiveText) === entry.originalSha1) return { ok: true, text: archiveText, source: sourceName };
+        if (matchesOriginalHash(archiveText, entry.originalSha1)) return { ok: true, text: archiveText, source: sourceName };
     }
-    if (official && !same && !entry.baselineVersion && journal.stVersion === stVersion && sha1(archiveText) !== entry.originalSha1) {
+    if (official && !same && !entry.baselineVersion && journal.stVersion === stVersion && !matchesOriginalHash(archiveText, entry.originalSha1)) {
         // 老 journal 的顶层版本可能已被旧代码污染；同版本但无代际、官方哈希又对不上，
         // 分不清是“自定义基线”还是“旧版备份错标成新版”，不能猜着还原。
         return { ok: false, reason: 'baseline-unverified' };
@@ -626,7 +634,7 @@ export function materialize(ROOT, ST_ROOT, {
                     }
                     // 老版 journal 没有每项 baselineVersion，而顶层 stVersion 可能已被旧代码污染成当前版本。
                     // 这种“同版本但无代际”的备份只有在官方原版哈希对得上时才可信，否则不拿它当基座。
-                    if (!entry.baselineVersion && journal.stVersion === stVersion && sha1(archiveBase) !== entry.originalSha1) {
+                    if (!entry.baselineVersion && journal.stVersion === stVersion && !matchesOriginalHash(archiveBase, entry.originalSha1)) {
                         report.ok = false;
                         report.errors.push({ target, reason: 'baseline-unverified' });
                         continue;
@@ -637,7 +645,7 @@ export function materialize(ROOT, ST_ROOT, {
                     const backup = verifiedBackup(journal, entry);
                     if (backup.ok) {
                         baseText = backup.text;
-                    } else if (official && sha1(archiveBase) === entry.originalSha1) {
+                    } else if (official && matchesOriginalHash(archiveBase, entry.originalSha1)) {
                         baseText = archiveBase;
                         baselineFromArchive = true;
                     } else {

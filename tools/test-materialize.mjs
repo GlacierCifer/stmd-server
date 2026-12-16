@@ -10,6 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -504,6 +505,34 @@ test('旧代码已污染的 journal：旧备份哈希对不上当前官方原版
     assert.equal(result.ok, false, '不能把 1.18.0 备份当成 1.19.1 原版');
     assert.ok(result.errors.some((e) => e.reason === 'baseline-unverified'), JSON.stringify(result.errors));
     for (const [t, text] of before) assert.equal(fs.readFileSync(path.join(ST, t), 'utf8'), text, `${t} 不应被旧备份回盖`);
+});
+
+test('旧备份把 avatar 注入块算进原版哈希时仍能从官方归档补回', () => {
+    cleanMine();
+    writeState({});
+    const target = 'public/index.html';
+    const full = path.join(ST, target);
+    const plain = fs.readFileSync(full, 'utf8');
+    const block = '<!-- tavern-avatar frontend start -->\n'
+        + '<script src="/api/plugins/tavern-avatar/frontend/avatar-opt.js" defer></script>\n'
+        + '<!-- tavern-avatar frontend end -->';
+    const withAvatar = plain.replace('</head>', `    ${block}\n</head>`);
+    const sha1 = (text) => createHash('sha1').update(text).digest('hex');
+    fs.writeFileSync(full, withAvatar, 'utf8');
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    const entry = journal.files[target];
+    // 模拟旧版：备份是“官方原版 + avatar 注入块”，entry 没有代际字段。
+    fs.writeFileSync(path.join(journal.backupDir, entry.backup), withAvatar, 'utf8');
+    entry.originalSha1 = sha1(withAvatar);
+    delete entry.baselineVersion;
+    journal.stVersion = '1.19.1';
+    fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8');
+    const result = revertAll(ROOT, ST);
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.equal(fs.readFileSync(full, 'utf8'), withAvatar);
+    writeState({});
 });
 
 test('酒馆升级预检：只跳过“当前新版官方原版”，真正外部改动仍拦住且零写入', () => {
