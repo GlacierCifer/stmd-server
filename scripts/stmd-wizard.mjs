@@ -86,15 +86,25 @@ function statusLine(ctx) {
     return `${st} · ${backend}`;
 }
 
-function patchSummary(st) {
+export function patchSummary(st) {
     if (!st || !Array.isArray(st.files)) return '';
     const count = (name) => st.files.filter((file) => file.state === name).length;
     const patched = count('patched');
-    if (patched) return `已物化 ${patched} 个文件`;
     const modified = count('modified');
     const unmanaged = count('unmanaged');
-    if (modified || unmanaged) return `有 ${modified + unmanaged} 个文件状态异常`;
-    return '未启用';
+    const missing = count('missing');
+    const parts = [];
+    if (patched) parts.push(`已物化 ${patched} 个文件`);
+    if (modified + unmanaged) parts.push(`${modified + unmanaged} 个文件需要确认（被外部改过或来源不明）`);
+    if (missing) parts.push(`${missing} 个文件缺失`);
+    return parts.join(' · ') || '未启用';
+}
+
+export function skipReasonText(item) {
+    const code = item?.reason || item?.source || '';
+    if (code === 'upstream-original') return '已经是新版官方原版';
+    if (code === 'external-or-modified') return '被外部改过或来源不明，原样保留';
+    return code || '不是我们的当前补丁，原样保留';
 }
 
 /** `ask` 返回字符串；只接受 options 中的数字，空回车用 fallback（默认是最保守的选项）。 */
@@ -318,7 +328,7 @@ export async function runWizard(ctx, { ask, print = console.log, actions = {} } 
             print(`预检结果：可以还原 ${restored} 个属于我们的文件。`);
             if (skipped) {
                 print(`有 ${skipped} 个文件不是我们的当前补丁，卸载时会原样保留：`);
-                for (const item of preview.skippedExternal) print(`  · ${item.target}（${item.reason}）`);
+                for (const item of preview.skippedExternal) print(`  · ${item.target}（${skipReasonText(item)}）`);
             }
             print('卸载会停掉辅助服务、移除两个酒馆插件和后端程序；默认保留 ROOT 中的备份与配置，方便恢复/重装。');
             print('  1  是：继续卸载');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyPatchesInteractive, askChoice, runWizard } from '../scripts/stmd-wizard.mjs';
+import { applyPatchesInteractive, askChoice, patchSummary, runWizard, skipReasonText } from '../scripts/stmd-wizard.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -30,6 +30,14 @@ const conflictReport = (targets) => ({
 });
 
 console.log('wizard');
+
+await test('状态摘要不能只报 patched 而掩盖需要确认的文件', async () => {
+    const summary = patchSummary({ files: Array.from({ length: 9 }, () => ({ state: 'patched' })).concat([{ state: 'modified' }]) });
+    assert.match(summary, /已物化 9 个文件/);
+    assert.match(summary, /1 个文件需要确认/);
+    assert.equal(skipReasonText({ source: 'external-or-modified' }), '被外部改过或来源不明，原样保留');
+    assert.notEqual(skipReasonText({ source: 'external-or-modified' }), 'undefined');
+});
 
 await test('1=是：带着 replaceTargets 重试，不跳过', async () => {
     const answers = ['1']; const calls = []; const lines = [];
