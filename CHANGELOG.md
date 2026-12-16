@@ -1,3 +1,14 @@
+## 0.8.66 — 2026-12-16
+
+### 修复 Windows 头像插件先于 tavern-tools 加载时选错 Python
+- 酒馆在 Windows 上按目录名加载插件时，`tavern-avatar` 先于 `tavern-tools`；旧逻辑此时读不到后者插件桩设置的
+  `TT_PYTHON`，会退回 PATH 上的 `python3`。若那个解释器没有 Pillow，而安装器选中的 Python 有 Pillow，
+  就会在启动日志出现 `[tavern-avatar] optimize failed`，派生图停留在旧状态。
+- `install.mjs` / `install.sh` 现在把安装器实际选中的 Python 路径写进酒馆的
+  `plugins/tavern-avatar/python-path.txt`；头像插件在没有显式环境变量时优先读它，
+  旧安装没有此文件时则实测哪个候选解释器能 `import PIL`。`cli.mjs status` 复用同一选择逻辑。
+- 新增 `tools/test-avatar-python.mjs`。这修复的是本地 Windows/其它插件加载顺序不固定的环境，不改变安卓已正常的选择。
+
 ## 0.8.65 — 2026-12-16
 
 ### 面板的更新 / 卸载接入最新流程

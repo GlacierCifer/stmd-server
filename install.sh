@@ -310,6 +310,9 @@ PLUGIN
         log "挂载内置头像优化插件 tavern-avatar"
         run mkdir -p "$ST/plugins/tavern-avatar"
         run cp -a "$AVATAR_SRC/." "$ST/plugins/tavern-avatar/"
+        if [ "$DRY" = 0 ]; then
+            python3 -c 'import sys; print(sys.executable)' > "$ST/plugins/tavern-avatar/python-path.txt"
+        fi
         ok "头像插件：$ST/plugins/tavern-avatar"
     fi
     warn "插件要重启酒馆才生效（supervisorctl restart st:st_00 或你自己管理进程的方式）"

@@ -424,6 +424,7 @@ writeFile(path.join(ST, 'plugins', 'tavern-tools', 'index.mjs'), stubSource(pyth
 
 log('挂载内置头像优化插件');
 copyTree(path.join(HERE, 'services', 'plugins', 'tavern-avatar'), path.join(ST, 'plugins', 'tavern-avatar'));
+if (python?.cmd) writeFile(path.join(ST, 'plugins', 'tavern-avatar', 'python-path.txt'), `${python.cmd}\n`);
 
 log('写辅助服务脚本');
 writeFile(path.join(ROOT, 'services.sh'), posixServicesScript(python ? python.cmd : ''));

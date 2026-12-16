@@ -15,7 +15,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 
 export const info = {
     id: 'tavern-avatar',
@@ -44,8 +44,27 @@ let pending = false;
 let lastRun = { at: 0, code: null, output: '' };
 let watcher = null;
 
-function python() {
-    return process.env.TT_AVATAR_PY || process.env.TT_PYTHON || 'python3';
+let discoveredPython = '';
+/**
+ * 选 Python 不能依赖 tavern-tools 先加载：酒馆在 Windows 上会先加载本插件，
+ * 此时 process.env.TT_PYTHON 还没被设置，会退回 PATH 里的另一个没有 Pillow 的 python。
+ * 安装器把实际选中的解释器写到 python-path.txt；没有该文件时再实测哪个能 import PIL。
+ */
+export function python() {
+    const explicit = process.env.TT_AVATAR_PY || process.env.TT_PYTHON;
+    if (explicit) return explicit;
+    if (discoveredPython) return discoveredPython;
+    try {
+        const hinted = fs.readFileSync(path.join(HERE, 'python-path.txt'), 'utf8').trim();
+        if (hinted) { discoveredPython = hinted; return hinted; }
+    } catch { /* 旧版安装器没有写这个文件 */ }
+    const candidates = process.platform === 'win32' ? ['py', 'python', 'python3'] : ['python3', 'python'];
+    for (const cmd of candidates) {
+        const probe = spawnSync(cmd, ['-c', 'import PIL'], { encoding: 'utf8', timeout: 8000 });
+        if (probe.status === 0) { discoveredPython = cmd; return cmd; }
+    }
+    discoveredPython = process.platform === 'win32' ? 'python' : 'python3';
+    return discoveredPython;
 }
 
 /** 生成一次（单飞：并发调用会合并成一次后补跑） */
