@@ -132,7 +132,12 @@ detect_st() {
 # ── 源码物化（--patches）────────────────────────────────────
 # 酒馆源码被改过时，直接 git pull 升级会冲突，所以 --check 要提醒；--patches 负责真的写/还原。
 patch_tool() {
-    printf '%s/services/plugins/tavern-tools/materialize.mjs' "$ROOT"
+    # 优先用当前源码库里的最新规则；不能只换安装器外壳却执行 ROOT 里的旧引擎。
+    if [ -f "$REPO_DIR/services/plugins/tavern-tools/materialize.mjs" ]; then
+        printf '%s/services/plugins/tavern-tools/materialize.mjs' "$REPO_DIR"
+    else
+        printf '%s/services/plugins/tavern-tools/materialize.mjs' "$ROOT"
+    fi
 }
 
 run_patches() {
@@ -141,6 +146,7 @@ run_patches() {
     tool=$(patch_tool)
     [ -f "$tool" ] || die "找不到物化工具 $tool（先跑一次不带 --patches 的安装）"
     local args=(--patches "$mode" --root "$ROOT" --st "$ST")
+    [ -d "$REPO_DIR/upstream" ] && args+=(--originals-dir "$REPO_DIR/upstream")
     [ "$DRY" = 1 ] && args+=(--dry-run)
     [ "$#" -gt 0 ] && args+=("$@")
     log "源码物化：$mode"

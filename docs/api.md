@@ -89,17 +89,23 @@
 不是当前版本官方原版、也不是我们补丁版的文件时返回 409，并带
 `conflicts:[{target,action:"required"}]`；此时预检失败、没有写任何源码。只有请求体显式带
 `replaceExternal:[目标]` 才先另存 `ROOT/backup/conflicts/` 快照，再从校验过的官方原版生成补丁版。
-前端会列出路径询问用户，取消则不重试。
+`skipExternal:[目标]` 让这些冲突文件原样保留、其它正常文件继续物化。前端逐文件询问 **1 是 / 2 否 / 3 跳过并继续**；
+选 2 不重试、本轮不写任何补丁源码。
+
+`POST /patches/reconcile` `{dryRun?,replaceExternal?,skipExternal?}`：更新后按当前已启用的补丁重新对账；
+返回与物化接口相同的 `changed` / `skippedExternal` / `conflicts` / `errors`，成功 200、需确认或真错误 409。
 
 ## 6. 后端自更新
 
 | 接口 | 说明 |
 |---|---|
 | `GET /update/check` | `{ok,local,repo,repoFrom,repoVersion,head,originHead,behindCommits,needsUpdate,needsBootstrap}` |
-| `POST /update` `{dryRun,restart}` | `{ok,before,after,steps:[...],needsRestart,restarting?,hint}` |
+| `POST /update` `{dryRun,restart}` | `{ok,before,after,steps:[...],frontends:{found,failed},needsRestart,restarting?,hint}` |
 
 - 找仓库：`TT_REPO_DIR` → `/opt/tavern-tools/.update.json` 的 `repoDir` → `/opt/stmd-server` 等常见位置；找不到就克隆到 `/opt/stmd-server`。
-- 更新动作：`git pull --ff-only` + `install.sh --update --no-nginx --no-config`。
+- 更新动作：`git pull --ff-only`（网络超时 30 秒）+ `install.sh --update --no-nginx --no-config`（Termux 手动模式用 `install.mjs`）
+  + 同时快进已用 Git 安装的小美化集前端扩展；非 Git 的前端留给酒馆扩展管理器更新。
+- 更新重启后，前端仅在更新前已有物化补丁时调用 `POST /patches/reconcile`，冲突按 1/2/3 逐文件处理。
 - `restart:true` 时**先回响应**再重启酒馆（supervisord / systemd，识别不到就只给提示）。
 
 ### 一键卸载后端（0.8.48）
@@ -107,10 +113,16 @@
 | 接口 | 说明 |
 |---|---|
 | `POST /api/plugins/tavern-tools/uninstall` `{purge?:true}` | 成功后 `{ok:true,uninstalled:true,restarting,purged,version}`；失败 500 `{ok:false,reason:"uninstall-failed",output}` |
+| `POST /api/plugins/tavern-tools/uninstall/preflight` `{}` | 只读预检，返回 `{ok,preflight:true,dryRun:true,restored,skippedExternal,installerReady,controlSync,version}`；失败或需处理返回 409 |
 
 服务端会等待清理脚本完成后才响应：先 `materialize.revertAll(...,{allowExternal:true})` 还原我们的物化补丁，
 已是当前版本官方原版或被外部修改的文件原样跳过并报告，再调用对应平台的
 `install.sh --uninstall`（systemd/云酒馆）或 `install.mjs --uninstall`（Termux/Windows）。
+
+调用卸载前会先 `refreshControlRepo`：比较本地与远端 Git 提交，干净且落后就快进，再用最新仓库里的卸载器；
+离线或拉取超时（30 秒）则继续用现有本地脚本并带 `controlSync.offline:true`；本地脏改动或分叉时返回 409，不覆盖。
+2026-12-16 起两个安装器卸载时优先使用仓库中的最新 `materialize.mjs` 与 `upstream/` 归档。
+面板「一键卸载后端」先调预检、列出将保留的文件，确认后默认发送 `{purge:false}` 保留备份；彻底删除还要再确认一次。
 传 `purge:false` 会保留安装数据目录；面板默认发 `purge:true`。Termux 与 systemd 在响应后自动重启；
 Windows 手动模式没有自动重启通道，响应里的 `restarting:false`，需要用户手动重启酒馆。
 前端小美化集所在的 `data/<user>/extensions` 不归安装器管理，不会被删除。

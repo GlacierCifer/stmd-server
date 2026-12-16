@@ -17,6 +17,7 @@ import { spawn } from 'node:child_process';
 
 const REPO_URL = process.env.TT_REPO_URL || 'https://github.com/GlacierCifer/stmd-server.git';
 const TIMEOUT_MS = 5 * 60 * 1000;
+const NETWORK_TIMEOUT_MS = 30 * 1000;
 const CANDIDATES = ['/opt/stmd-server', '/root/stmd-server', '/srv/stmd-server'];
 
 let busy = false;
@@ -58,6 +59,102 @@ export function findRepo(ROOT) {
         if (fs.existsSync(path.join(dir, 'install.sh'))) return { dir, from: 'candidate' };
     }
     return null;
+}
+
+/** 找到现有小美化集前端扩展（仅更新已用 git 克隆的副本；其它安装方式交给扩展管理器）。 */
+export function findFrontRepos(stRoot) {
+    const out = [];
+    const global = path.join(stRoot, 'public', 'scripts', 'extensions', 'third-party', 'ST-Model-Display');
+    if (fs.existsSync(path.join(global, '.git'))) out.push(global);
+    let entries = [];
+    try { entries = fs.readdirSync(path.join(stRoot, 'data'), { withFileTypes: true }); } catch { /* 没 data 也正常 */ }
+    for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const dir = path.join(stRoot, 'data', entry.name, 'extensions', 'ST-Model-Display');
+        if (fs.existsSync(path.join(dir, '.git'))) out.push(dir);
+    }
+    return out;
+}
+
+const CONTROL_SYNC_TTL = 15_000;
+const CONTROL_SYNC_TIMEOUT = 30_000;
+const controlSyncCache = new Map();
+
+/**
+ * 更新/卸载前先确保控制脚本来自最新提交：
+ *   - 本地干净且落后 → 快进到 origin 的最新提交，再用新脚本；
+ *   - 已经最新 → 直接用；
+ *   - 离线/超时 → 返回 ok:true+offline:true，调用方继续用现有本地脚本；
+ *   - 有未提交改动/分叉 → ok:false，不覆盖、不执行被改过的“控制脚本”。
+ * 比较的是 Git 提交，VERSION 只用于展示——文档/小修复也可能没升版本号。
+ */
+export async function refreshControlRepo(ROOT, { force = false, timeoutMs = CONTROL_SYNC_TIMEOUT } = {}) {
+    const repo = findRepo(ROOT);
+    if (!repo?.dir) return { ok: false, reason: 'no-repo', hint: '找不到 stmd-server 源码目录，无法使用最新安装器' };
+    const key = path.resolve(repo.dir);
+    const hit = controlSyncCache.get(key);
+    if (!force && hit && Date.now() - hit.at < CONTROL_SYNC_TTL) return hit.result;
+
+    const result = {
+        ok: true, repo: repo.dir, from: repo.from, updated: false, offline: false,
+        localVersion: repoVersion(repo.dir), remoteVersion: '', localHead: '', remoteHead: '',
+    };
+    const remember = () => { controlSyncCache.set(key, { at: Date.now(), result: { ...result } }); return result; };
+    try {
+        const porcelain = await run('git', ['status', '--porcelain', '--untracked-files=no'], repo.dir, 5000);
+        if (porcelain.code !== 0) {
+            Object.assign(result, { ok: false, reason: 'repo-check-failed', detail: porcelain.out.slice(-300) });
+            return remember();
+        }
+        if (porcelain.out.trim()) {
+            Object.assign(result, { ok: false, reason: 'repo-dirty', hint: 'stmd-server 有未提交改动；不会覆盖，也不会执行被改过的更新/卸载脚本' });
+            return remember();
+        }
+
+        const upstream = await run('git', ['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], repo.dir, 5000);
+        if (upstream.code !== 0 || !upstream.out.trim()) {
+            Object.assign(result, { ok: false, reason: 'no-upstream', hint: '当前分支没有关联远端，无法确认最新脚本' });
+            return remember();
+        }
+        const up = upstream.out.trim();
+        const localHead = await run('git', ['rev-parse', 'HEAD'], repo.dir, 5000);
+        result.localHead = localHead.out.trim();
+        const fetched = await run('git', ['fetch', '--quiet'], repo.dir, timeoutMs);
+        if (fetched.code !== 0) {
+            Object.assign(result, { ok: true, offline: true, updated: false, reason: 'fetch-failed', detail: fetched.out.slice(-300) });
+            return remember();
+        }
+        const remote = await run('git', ['rev-parse', up], repo.dir, 5000);
+        result.remoteHead = remote.out.trim();
+        const remoteVer = await run('git', ['show', `${up}:VERSION`], repo.dir, 5000);
+        if (remoteVer.code === 0) result.remoteVersion = remoteVer.out.trim();
+        const counts = await run('git', ['rev-list', '--left-right', '--count', `HEAD...${up}`], repo.dir, 5000);
+        const [aheadRaw, behindRaw] = counts.out.trim().split(/\s+/);
+        const ahead = Number(aheadRaw || 0);
+        const behind = Number(behindRaw || 0);
+        if (counts.code !== 0 || !Number.isFinite(ahead) || !Number.isFinite(behind)) {
+            Object.assign(result, { ok: false, reason: 'compare-failed', detail: counts.out.slice(-300) });
+            return remember();
+        }
+        if (ahead > 0) {
+            Object.assign(result, { ok: false, reason: ahead && behind ? 'repo-diverged' : 'repo-ahead', hint: '本地仓库有分叉或未推送的提交，不会自动覆盖；请先人工处理' });
+            return remember();
+        }
+        if (behind > 0) {
+            const pulled = await run('git', ['pull', '--ff-only', '--quiet'], repo.dir, timeoutMs);
+            if (pulled.code !== 0) {
+                Object.assign(result, { ok: true, offline: true, updated: false, reason: 'pull-failed', detail: pulled.out.slice(-300) });
+                return remember();
+            }
+            result.updated = true;
+            result.localVersion = repoVersion(repo.dir);
+            result.localHead = result.remoteHead;
+        }
+        return remember();
+    } catch (error) {
+        Object.assign(result, { ok: true, offline: true, updated: false, reason: 'sync-failed', detail: String(error?.message || error) });
+        return remember();
+    }
 }
 
 /** 仓库里的 VERSION（不动工作区，直接读 HEAD）。 */
@@ -218,10 +315,13 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
                     manual
                         ? { action: 'install', detail: '会跑 node install.mjs（手动模式；只更新程序与插件）' }
                         : { action: 'install', detail: '会跑 install.sh --update --no-nginx --no-config' },
+                    { action: 'frontend', detail: findFrontRepos(ST_ROOT).length
+                        ? `会更新 ${findFrontRepos(ST_ROOT).length} 份小美化集前端扩展（git pull --ff-only）`
+                        : '没找到 git 安装的小美化集前端；前端请在酒馆扩展管理器里更新' },
                 ],
             };
         }
-        const pull = await run('git', ['pull', '--ff-only', '--quiet'], repo.dir, TIMEOUT_MS);
+        const pull = await run('git', ['pull', '--ff-only', '--quiet'], repo.dir, NETWORK_TIMEOUT_MS);
         steps.push({ action: 'pull', ok: pull.code === 0, detail: pull.code === 0 ? 'git pull 完成' : pull.out.slice(-800) });
         if (pull.code !== 0) {
             return { ok: false, reason: 'pull-failed', steps, hint: '仓库有本地改动或分叉，需要手动处理' };
@@ -248,6 +348,17 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
         }
         steps.push({ action: 'install', ok: install.code === 0, detail: install.out.slice(-1500) });
 
+        // 前端扩展若也是 git 克隆，一起快进更新；不是 git 的副本不碰，交给酒馆扩展管理器。
+        const fronts = findFrontRepos(ST_ROOT);
+        let frontFailures = 0;
+        for (const dir of fronts) {
+            const fp = await run('git', ['pull', '--ff-only', '--quiet'], dir, NETWORK_TIMEOUT_MS);
+            if (fp.code !== 0) frontFailures += 1;
+            steps.push({
+                action: 'frontend', ok: fp.code === 0, target: dir,
+                detail: fp.code === 0 ? '小美化集前端已快进更新' : fp.out.slice(-800),
+            });
+        }
         const after = repoVersion(ROOT);
         lastRun = { at: Date.now(), ok: install.code === 0, before, after, bootstrapped };
         return {
@@ -257,6 +368,7 @@ export async function applyUpdate(ROOT, ST_ROOT, USER_DIR = 'default-user', { dr
             after,
             bootstrapped,
             needsRestart: true,
+            frontends: { found: fronts.length, failed: frontFailures },
             steps,
             hint: '程序与服务已更新；插件代码在酒馆进程里，需要重启酒馆才生效',
         };

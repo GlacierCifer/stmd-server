@@ -32,7 +32,7 @@
 
 ```bash
 # 安卓 Termux / 兼容安卓鸿蒙（在 Termux 原生命令行）
-f=$HOME/oneclick.sh; ok=0; for u in 'https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh?v=d63463d' 'https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@d63463d/scripts/oneclick-install.sh' 'https://gcore.jsdelivr.net/gh/GlacierCifer/stmd-server@d63463d/scripts/oneclick-install.sh' 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh'; do echo "尝试下载：$u"; if curl -fSL --connect-timeout 15 --max-time 60 --retry 1 -o "$f" "$u"; then bash "$f"; ok=1; break; fi; done; [ "$ok" = 1 ] || echo '一键脚本下载失败：4 个地址都不通，请把这一行截图发给发布者'
+f=$HOME/oneclick.sh; ok=0; for u in 'https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh' 'https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@main/scripts/oneclick-install.sh' 'https://gcore.jsdelivr.net/gh/GlacierCifer/stmd-server@main/scripts/oneclick-install.sh' 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh'; do echo "尝试下载：$u"; if curl -fSL --connect-timeout 15 --max-time 60 --retry 1 -o "$f" "$u"; then bash "$f"; ok=1; break; fi; done; [ "$ok" = 1 ] || echo '一键脚本下载失败：4 个地址都不通，请把这一行截图发给发布者'
 
 # Linux 云酒馆（任意目录）
 curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash
@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
 
 ```powershell
 # Windows PowerShell（可在酒馆文件夹的地址栏输入 powershell 后运行）
-$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://fastly.jsdelivr.net/gh/GlacierCifer/stmd-server@d63463d/scripts/oneclick-install.ps1')|iex
+$wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadString('https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.ps1')|iex
 ```
 
 如果云酒馆直连 GitHub 超时，把上面的 `https://raw.githubusercontent.com/` 换成镜像：
@@ -75,6 +75,22 @@ node stmd-server/scripts/stmd-wizard.mjs
 直接回车采用最保守的默认（菜单 0、确认 2、冲突 2）。缺备份且归档也补不回等无法安全跳过的问题只显示原因，
 不会给“强行继续”的选项。向导的卸载只做普通卸载，**默认保留备份和归档**；要删除整个 ROOT 请按提示另行加 `--purge`。
 如果机器还没有 Node，先运行上面的一键安装脚本补齐环境和后端。
+
+面板里可见的「更新后端与前端」和「一键卸载后端」也已经接入同一套核心：
+
+- **更新后端与前端**：把 stmd-server 与已用 Git 安装的小美化集前端一起快进到最新提交，运行最新安装脚本并重启。
+  重启后按现有开关重新对账源码补丁；有冲突时在网页里逐个输入 **1 是 / 2 否 / 3 跳过并继续**。
+  选 2 停止的是本次补丁应用，已经完成的更新保留。
+- **一键卸载后端**：先只读预检，展示能还原多少文件以及哪些文件会原样保留；
+  只有确认后才卸载，且默认保留 ROOT 备份。要在同一次卸载中彻底删除备份，需要再明确确认一次。
+- 两个按钮都会先看自己的 Git 仓库：本地干净且落后就快进到最新提交，再用新拉下来的控制脚本；
+  已经最新就直接用。比较以 Git 提交为准（版本号只用于展示，没升版本的小修复也不会漏）。
+  网络不可用或拉取超时（30 秒）时，卸载继续使用手机上现有脚本并明确提示；更新需要新代码，会在超时后报错而不会卡死。
+  仓库有未提交改动或历史分叉时不会覆盖，会停下来提示。
+- 卸载使用的补丁引擎和原版归档也来自最新控制脚本所在仓库，不会只换安装器外壳却执行 ROOT 里的旧规则。
+
+> 首次迁移：0.8.64 及以前的后端进程仍是旧代码。请先更新前端扩展到 1.17.202（酒馆扩展管理器），
+> 再用一键脚本或终端向导升到 0.8.65；之后面板里的更新/卸载按钮才会走这套完整流程。
 
 ### 出问题先跑：一键体检（只读，不改任何东西）
 
@@ -208,7 +224,7 @@ node stmd-server\install.mjs
 # 然后关掉酒馆窗口，用原来的方式重启
 ```
 
-云酒馆和 Termux 升到 0.8.46+ 后，面板的「小优化集 → 后端更新」也可以一键走这条流程。
+云酒馆和 Termux 升到 0.8.65+ 后，面板的「小美化集 → 更新后端与前端」会一并更新前端、重启后对账源码补丁，并在冲突时逐文件询问 1/2/3。
 如果源码目录提示 `Not a git repository`（以前是拷文件装的），重新 `git clone https://github.com/GlacierCifer/stmd-server.git` 一份，改跑新仓库里的安装器即可。
 如果已经 `cd` 到酒馆根目录，却报 `fatal: cannot change to 'stmd-server': No such file or directory`：
 是这台旧机器没有 `stmd-server` 源码目录（不是目录写错）。在酒馆根目录补 `git clone https://github.com/GlacierCifer/stmd-server.git`，
@@ -246,7 +262,8 @@ node stmd-server/install.mjs --uninstall --purge
 node stmd-server\install.mjs --uninstall --purge
 ```
 
-也可以直接在小美化集面板顶端点「**一键卸载后端**」：Termux / systemd 会自动重启酒馆，Windows 需要手动重启一次。
+也可以直接在小美化集面板顶端点「**一键卸载后端**」：先只读预检并列出将保留的文件，默认保留 ROOT 备份和归档；
+要彻底删除需再次确认。Termux / systemd 会自动重启酒馆，Windows 需要手动重启一次。
 
 卸载的基础流程不再要求“源码必须全部回到原版才允许退场”：
 
@@ -395,7 +412,7 @@ docs/             接口契约与设计说明
 - **Linux + systemd**：完整支持（开机自启、定时压缩、可选的 nginx 片段）。
 - **Windows / macOS / 安卓 Termux / 无 systemd 的 Linux**：走 `node install.mjs` 手动模式；插件与手动起停的辅助服务可用，
   但没有开机自启、定时压缩、nginx 片段。运行时补丁需要自己改酒馆启动参数（见上文）。
-- **Termux 手动模式的后端更新与酒馆本体升级可用**（后端更新：git pull → `install.mjs` → 自动重启，
+- **Termux 手动模式的后端更新与酒馆本体升级可用**（后端更新：git pull → 同时快进 Git 安装的前端 → `install.mjs` → 自动重启 → 对账补丁，
   需要后端仓库有 `.git`；酒馆升级需要酒馆目录是 git checkout）。「服务控制」仍只给 systemd / supervisord 部署。
 - 酒馆插件机制要求 `enableServerPlugins: true`。**ST 1.19.1 的默认 config 是 `false`；`install.mjs` / `install.sh`（不带 `--no-config`）会把这一项改成 `true` 并备份原 config。** 如果用了 `--no-config` 或改过配置，请确认 `config.yaml` 里是 `true` 再重启。
 - 头像优化 `tavern-avatar` 自 **v0.8.46** 起内置在本仓库的 `services/plugins/tavern-avatar`，

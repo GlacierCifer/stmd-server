@@ -25,7 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scanBackups, planPrune, applyPrune } from './backups.mjs';
 import { listExtensions, scan as scanExtension, clean as cleanExtension } from './extensions.mjs';
-import { checkUpdate, applyUpdate, maybeRestart, findRepo } from './selfupdate.mjs';
+import { checkUpdate, applyUpdate, maybeRestart, findRepo, refreshControlRepo } from './selfupdate.mjs';
 import { register as registerBackups } from './routes/backups.mjs';
 import { register as registerBgShrink, reset as resetBgShrink } from './routes/bg-shrink.mjs';
 import { register as registerExtensions } from './routes/extensions.mjs';
@@ -253,6 +253,7 @@ export async function init(router) {
         if (req.method === 'POST' && req.path === '/patches/unpark') return next();
         // 封存（补丁总开关关闭）后也要能一键卸载后端，否则会被闸门挡成 404。
         if (req.method === 'POST' && req.path === '/uninstall') return next();
+        if (req.method === 'POST' && req.path === '/uninstall/preflight') return next();
         return res.status(404).json({ ok: false, parked: true, version: VERSION });
     });
 
@@ -522,11 +523,51 @@ export async function init(router) {
      * `purge:true` 时再清空安装目录。前端小美化集（data/default-user/extensions）不在这里，不会被碰。
      * 成功响应发出去之后才重启酒馆（Termux 手动重启 / systemd 由 restartTavern 处理；Windows 让用户重启）。
      */
+    // 只读预检：让面板先列出“将还原哪些、将保留哪些文件”，用户确认后才真卸载。
+    // 新接口独立于旧 /uninstall；旧后端不认识它只会 404，不会因为带 dryRun 就误卸载。
+    router.post('/uninstall/preflight', async (req, res) => {
+        try {
+            const sync = await refreshControlRepo(ROOT);
+            if (!sync.ok) {
+                return res.status(409).json({
+                    ok: false, preflight: true, reason: sync.reason, hint: sync.hint, controlSync: sync, version: VERSION,
+                });
+            }
+            const tool = path.join(sync.repo, 'services', 'plugins', 'tavern-tools', 'materialize.mjs');
+            if (!fs.existsSync(tool)) return res.status(409).json({ ok: false, preflight: true, reason: 'no-control-engine', controlSync: sync, version: VERSION });
+            const args = ['--patches', 'off', '--dry-run', '--allow-external', '--root', ROOT, '--st', ST_ROOT];
+            const originalsDir = path.join(sync.repo, 'upstream');
+            if (fs.existsSync(originalsDir)) args.push('--originals-dir', originalsDir);
+            const result = await new Promise((resolve) => {
+                let stdout = ''; let stderr = '';
+                const child = spawn(process.execPath, [tool, ...args], { cwd: sync.repo, env: process.env, stdio: ['ignore', 'pipe', 'pipe'] });
+                child.stdout.on('data', (chunk) => { stdout += String(chunk); });
+                child.stderr.on('data', (chunk) => { stderr += String(chunk); });
+                child.on('error', (error) => resolve({ code: -1, stdout, stderr: `${stderr}\n${error.message}` }));
+                child.on('close', (code) => resolve({ code, stdout, stderr }));
+            });
+            let report;
+            try { report = JSON.parse(result.stdout); } catch { report = null; }
+            if (!report) return res.status(500).json({ ok: false, preflight: true, reason: 'preflight-failed', output: (result.stdout + result.stderr).slice(-1200), controlSync: sync, version: VERSION });
+            const installer = sync.repo ? path.join(sync.repo, CAN_MANAGE_SERVICES ? 'install.sh' : 'install.mjs') : '';
+            const installerReady = Boolean(installer) && fs.existsSync(installer);
+            const ok = report.ok === true && installerReady;
+            res.status(ok ? 200 : 409).json({
+                ...report, ok, preflight: true, installerReady, controlSync: sync, version: VERSION,
+            });
+        } catch (error) {
+            res.status(500).json({ ok: false, preflight: true, reason: String(error?.message || error), version: VERSION });
+        }
+    });
+
     router.post('/uninstall', async (req, res) => {
         if (uninstallBusy) return res.status(409).json({ ok: false, reason: 'already-running' });
-        const repo = findRepo(ROOT);
-        if (!repo?.dir) return res.status(409).json({ ok: false, reason: 'no-installer-repo', hint: '找不到 stmd-server 源码目录；可以在终端手动卸载' });
-        const installer = path.join(repo.dir, CAN_MANAGE_SERVICES ? 'install.sh' : 'install.mjs');
+        // 先尝试取最新控制脚本；离线则沿用本地最新那份，不阻塞卸载。
+        const sync = await refreshControlRepo(ROOT);
+        if (!sync.ok) return res.status(409).json({ ok: false, reason: sync.reason, hint: sync.hint, controlSync: sync });
+        const repoDir = sync.repo;
+        if (!repoDir) return res.status(409).json({ ok: false, reason: 'no-installer-repo', hint: '找不到 stmd-server 源码目录；可以在终端手动卸载' });
+        const installer = path.join(repoDir, CAN_MANAGE_SERVICES ? 'install.sh' : 'install.mjs');
         if (!fs.existsSync(installer)) return res.status(409).json({ ok: false, reason: 'no-uninstaller' });
         const purge = req.body?.purge !== false;
         const args = CAN_MANAGE_SERVICES
@@ -539,7 +580,7 @@ export async function init(router) {
             let child;
             try {
                 child = spawn(CAN_MANAGE_SERVICES ? 'bash' : process.execPath, args, {
-                    cwd: repo.dir, env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
+                    cwd: repoDir, env: process.env, stdio: ['ignore', 'pipe', 'pipe'],
                 });
             } catch (error) {
                 resolve({ code: -1, out: String(error?.message || error) });
@@ -558,7 +599,11 @@ export async function init(router) {
         }
         // Termux 手动重启 / 系统级 systemd 可以由插件自己拉起来；Windows 没有自动重启通道。
         const restarting = CAN_SELF_UPDATE;
-        res.json({ ok: true, uninstalled: true, restarting, purged: purge, version: VERSION });
+        res.json({
+            ok: true, uninstalled: true, restarting, purged: purge,
+            controlSync: { updated: sync.updated, offline: sync.offline, localVersion: sync.localVersion, remoteVersion: sync.remoteVersion },
+            version: VERSION,
+        });
         if (restarting) {
             setTimeout(() => {
                 maybeRestart(true, { stRoot: ST_ROOT, root: ROOT, manual: IS_TERMUX })
@@ -888,6 +933,24 @@ export async function init(router) {
         }
     });
 
+    // 更新后端/前端之后，让新进程按当前补丁开关重新对账源码。
+    // 与终端向导使用同一个 materialize.mjs：1 是→replaceTargets，3 跳过→skipTargets。
+    router.post('/patches/reconcile', (req, res) => {
+        try {
+            const dryRun = req.body?.dryRun === true;
+            const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+            const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
+            const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets });
+            res.status(report.ok ? 200 : 409).json({
+                ...report, reconcile: true, dryRun,
+                needsReload: true, needsRestart: true, version: VERSION,
+            });
+        } catch (error) {
+            res.status(500).json({ ok: false, reason: String(error?.message || error) });
+        }
+    });
+
     // ── 分组总开关（启动加速补丁 / iOS 修复各一个）──────────
     // 面板上那一组只需要一个「总开/总关」，逐个补丁的细项收进折叠里。
     router.post('/patches/group', (req, res) => {
@@ -903,8 +966,9 @@ export async function init(router) {
         }
         const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
         const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
+        const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
         const report = enabled
-            ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets })
+            ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets })
             : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
         rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
         res.status(report.ok ? 200 : 409).json({
@@ -950,7 +1014,8 @@ export async function init(router) {
             if (rematerialize) {
                 const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
                 const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
-                report = materialize.materialize(ROOT, ST_ROOT, { viaProxy, replaceTargets });
+                const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
+                report = materialize.materialize(ROOT, ST_ROOT, { viaProxy, replaceTargets, skipTargets });
                 if (!report.ok) {
                     return res.status(409).json({
                         ...report, ok: false, parked: isParked(), rematerialized: report, version: VERSION,
@@ -974,8 +1039,9 @@ export async function init(router) {
         try {
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
             const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
+            const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
             const report = mode === 'materialized'
-                ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets })
+                ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets })
                 : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
             res.status(report.ok ? 200 : 409).json({
                 ...report,
@@ -1003,7 +1069,8 @@ export async function init(router) {
             if (!dryRun) materialize.setEnabled(ROOT, id, true);
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
             const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
-            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets });
+            const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets });
             rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
             return res.status(report.ok ? 200 : 409).json({
                 ...report, id, direction: 'apply', materialized: true, dryRun,
@@ -1029,7 +1096,8 @@ export async function init(router) {
             if (!dryRun) materialize.setEnabled(ROOT, id, false);
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
             const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
-            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets });
+            const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets });
             rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
             return res.status(report.ok ? 200 : 409).json({
                 ...report, id, direction: 'revert', materialized: true, dryRun,

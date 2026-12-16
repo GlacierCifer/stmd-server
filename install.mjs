@@ -324,13 +324,22 @@ if (UNINSTALL) {
     // 先把物化进酒馆源码的补丁还原，再删插件。顺序不能反：还原要用 ROOT 里的 journal 和备份。
     // 卸载是清场：能证明不是我们的文件（新版原版/外部改动）原样跳过；真错误（缺原件/缺目标等）
     // 由 revertAll 先整体预检、零写入中止，不能留下半改过的酒馆源码。
-    const materializePath = path.join(ROOT, 'services', 'plugins', 'tavern-tools', 'materialize.mjs');
+    // 卸载器从最新源码库运行时，补丁引擎和原版归档也优先取源码库中的版本，
+    // 不能只换外壳却仍执行 ROOT 里可能较旧的规则。
+    const repoMaterializePath = path.join(HERE, 'services', 'plugins', 'tavern-tools', 'materialize.mjs');
+    const materializePath = fs.existsSync(repoMaterializePath)
+        ? repoMaterializePath
+        : path.join(ROOT, 'services', 'plugins', 'tavern-tools', 'materialize.mjs');
     if (fs.existsSync(materializePath)) {
         log('还原物化补丁');
         let report;
         try {
             const mod = await import(`${pathToFileURL(materializePath).href}?uninstall=${Date.now()}`);
-            report = mod.revertAll(ROOT, ST, { dryRun: DRY, allowExternal: true });
+            const repoOriginals = path.join(HERE, 'upstream');
+            report = mod.revertAll(ROOT, ST, {
+                dryRun: DRY, allowExternal: true,
+                ...(fs.existsSync(repoOriginals) ? { originalsDir: repoOriginals } : {}),
+            });
         } catch (error) {
             fail(`还原酒馆源码时中断（插件与目录尚未删除；可能有文件已还原，重试会按 journal 继续）：${error?.message || error}`);
         }

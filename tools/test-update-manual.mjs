@@ -20,8 +20,11 @@ const work = path.join(tmp, 'work');
 const local = path.join(tmp, 'local');
 const root = path.join(tmp, 'tools-root');
 const stRoot = path.join(tmp, 'SillyTavern');
+const frontRemote = path.join(tmp, 'front-remote.git');
+const frontWork = path.join(tmp, 'front-work');
+const frontLocal = path.join(stRoot, 'data', 'default-user', 'extensions', 'ST-Model-Display');
 fs.mkdirSync(root, { recursive: true });
-fs.mkdirSync(stRoot, { recursive: true });
+fs.mkdirSync(frontLocal, { recursive: true });
 
 function git(cwd, ...args) {
     return execFileSync('git', args, {
@@ -59,9 +62,21 @@ try {
     fs.writeFileSync(path.join(work, 'VERSION'), '0.8.46\n');
     commit(work, 'bump 0.8.46');
     git(work, 'push', 'origin', 'HEAD:main');
+    // 前端扩展也是 git 安装：更新时一起快进。
+    git(tmp, 'init', '--bare', '--initial-branch=main', frontRemote);
+    git(tmp, 'clone', frontRemote, frontWork);
+    fs.writeFileSync(path.join(frontWork, 'manifest.json'), JSON.stringify({ version: '1.17.201' }));
+    commit(frontWork, 'front 1.17.201');
+    git(frontWork, 'push', 'origin', 'HEAD:main');
+    git(tmp, 'clone', frontRemote, frontLocal);
+    fs.writeFileSync(path.join(frontWork, 'manifest.json'), JSON.stringify({ version: '1.17.202' }));
+    commit(frontWork, 'front 1.17.202');
+    git(frontWork, 'push', 'origin', 'HEAD:main');
     fs.writeFileSync(path.join(root, '.update.json'), JSON.stringify({ repoDir: local, version: '0.8.45' }));
     fs.writeFileSync(path.join(root, 'VERSION'), '0.8.45\n');
 
+    const preview = await applyUpdate(root, stRoot, 'tester', { dryRun: true, manual: true });
+    assert.ok(preview.steps.some((step) => step.action === 'frontend'), '预览应说明前端也会一起更新');
     const result = await applyUpdate(root, stRoot, 'tester', { dryRun: false, manual: true });
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.after, '0.8.46');
@@ -71,6 +86,9 @@ try {
     assert.ok(installed.args.includes('--st') && installed.args.includes(stRoot));
     assert.ok(installed.args.includes('--user') && installed.args.includes('tester'));
     assert.ok(installed.args.includes('--root') && installed.args.includes(root));
+    assert.equal(result.frontends.found, 1);
+    assert.equal(result.frontends.failed, 0);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(frontLocal, 'manifest.json'), 'utf8')).version, '1.17.202');
     console.log('update manual\n  ok   git pull --ff-only + install.mjs 手动更新链通过');
 } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
