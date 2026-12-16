@@ -55,7 +55,7 @@ await test('2=否：停止，不再调用引擎、不写任何文件', async () 
     const result = await applyPatchesInteractive({ engine, root: 'R', st: 'S', ask: asker(['2']), print: (x) => lines.push(x) });
     assert.equal(calls.length, 1, '选否后不能重试');
     assert.equal(result.cancelledByUser, true);
-    assert.ok(lines.some((line) => line.includes('没有写入任何源码')));
+    assert.ok(lines.some((line) => line.includes('已停止本次补丁应用') && line.includes('已完成的安装/更新保留')));
 });
 
 await test('3=跳过并继续：只跳过冲突目标，其它目标继续物化', async () => {

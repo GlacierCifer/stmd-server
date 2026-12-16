@@ -141,7 +141,7 @@ function printMaterializeResult(report, print) {
 /**
  * 交互式应用补丁。遇到外部冲突逐文件询问：
  *   1 = 是（先备份再替换这个文件）
- *   2 = 否（停止本次操作，之前没写任何文件）
+ *   2 = 否（停止本次补丁应用；本轮不写补丁源码，已完成的安装/更新保留）
  *   3 = 跳过并继续（保留这个文件，其它文件照常处理）
  *
  * `engine` 是 ROOT/services/plugins/tavern-tools/materialize.mjs（已加载的模块对象）。
@@ -167,11 +167,11 @@ export async function applyPatchesInteractive({ engine, root, st, ask, print }) 
         print(`发现需要确认的文件：${conflict.target}`);
         print('它不是当前酒馆版本的官方原版，可能被其他插件或手工修改过。');
         print('  1  是：先把这份原文件另存到 ROOT/backup/conflicts/，再用官方基线和我们的补丁替换它。');
-        print('  2  否：不替换，并停止本次操作；目前没有写入任何源码。');
+        print('  2  否：不替换，停止本次补丁应用。本轮不写补丁源码；已完成的安装/更新保留。');
         print('  3  跳过并继续：这个文件原样保留，继续处理其它文件。');
         const choice = await askChoice(ask, print, '请选择 [1=是 / 2=否 / 3=跳过并继续]：', ['1', '2', '3'], '2');
         if (choice === '2') {
-            print('已停止本次操作，没有写入任何源码。');
+            print('已停止本次补丁应用：本轮没有写入任何补丁源码（之前冲突上的选择也不会应用）；已完成的安装/更新保留。');
             return { ...report, cancelledByUser: true };
         }
         if (choice === '1') replaceTargets.push(conflict.target);
