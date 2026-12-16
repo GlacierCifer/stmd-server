@@ -476,14 +476,22 @@ export function materialize(ROOT, ST_ROOT, {
     viaProxy = false,
     originalsDir = '',
     replaceTargets = [],
+    skipTargets = [],
 } = {}) {
     const report = {
         ok: true, dryRun, changed: [], restored: [], skipped: [], errors: [],
-        skippedUnsupported: [], skippedProxy: [], conflicts: [], conflictBackups: [],
+        skippedUnsupported: [], skippedProxy: [], skippedExternal: [], conflicts: [], conflictBackups: [],
     };
     const stVersion = stVersionOf(ST_ROOT);
     if (!stVersion) return { ...report, ok: false, reason: 'st-version-unknown' };
     const replaced = new Set(Array.isArray(replaceTargets) ? replaceTargets : (replaceTargets ? [replaceTargets] : []));
+    const skipConflicts = new Set(Array.isArray(skipTargets) ? skipTargets : (skipTargets ? [skipTargets] : []));
+    const skippedConflict = (target, kind) => {
+        report.conflicts.push({ target, kind, action: 'skip' });
+        report.skipped.push(target);
+        report.skippedExternal.push({ target, reason: 'modified-externally' });
+        return true;
+    };
     const officialSet = readOfficialSet(ROOT, stVersion, originalsDir);
     const gitCache = new Map();
     report.originals = officialSet.ok
@@ -602,6 +610,9 @@ export function materialize(ROOT, ST_ROOT, {
                     conflictText = raw;
                     baselineFromArchive = true;
                     report.conflicts.push({ target, kind: 'external-or-mixed', action: 'replace' });
+                } else if (skipConflicts.has(target)) {
+                    skippedConflict(target, 'external-or-mixed');
+                    continue;
                 } else {
                     report.ok = false;
                     report.conflicts.push({ target, kind: 'external-or-mixed', action: 'required' });
@@ -618,6 +629,9 @@ export function materialize(ROOT, ST_ROOT, {
                     conflictText = raw;
                     baselineFromArchive = true;
                     report.conflicts.push({ target, kind: 'stale-previous-original', action: 'replace' });
+                } else if (skipConflicts.has(target)) {
+                    skippedConflict(target, 'stale-previous-original');
+                    continue;
                 } else {
                     report.ok = false;
                     report.conflicts.push({ target, kind: 'stale-previous-original', action: 'required' });
@@ -677,6 +691,9 @@ export function materialize(ROOT, ST_ROOT, {
                     conflictText = raw;
                     baselineFromArchive = true;
                     report.conflicts.push({ target, kind: 'external-or-mixed', action: 'replace' });
+                } else if (skipConflicts.has(target)) {
+                    skippedConflict(target, 'external-or-mixed');
+                    continue;
                 } else {
                     report.ok = false;
                     report.conflicts.push({ target, kind: 'external-or-mixed', action: 'required' });
@@ -1140,6 +1157,7 @@ function cli() {
             viaProxy: has('via-proxy'),
             originalsDir,
             replaceTargets: flag('replace-external', '') ? flag('replace-external', '').split(',').map((s) => s.trim()).filter(Boolean) : [],
+            skipTargets: flag('skip-external', '') ? flag('skip-external', '').split(',').map((s) => s.trim()).filter(Boolean) : [],
         });
         console.log(JSON.stringify(result, null, 2));
         if (!result.ok) process.exitCode = 1;

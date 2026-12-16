@@ -334,6 +334,33 @@ test('外部把目标截成空文件后同意替换：空冲突也必须有快�
     assert.equal(gitClean(), true);
 });
 
+test('冲突选择跳过并继续：保留冲突文件，其余补丁照常应用', () => {
+    cleanMine();
+    writeState({});
+    const targets = ['public/scripts/openai.js', 'public/scripts/world-info.js'];
+    const foreign = new Map();
+    for (const target of targets) {
+        const text = fs.readFileSync(path.join(ST, target), 'utf8') + '\n// other plugin\n';
+        foreign.set(target, text);
+        fs.writeFileSync(path.join(ST, target), text, 'utf8');
+    }
+    const skipped = materialize(ROOT, ST, { skipTargets: targets });
+    assert.equal(skipped.ok, true, JSON.stringify(skipped.errors));
+    assert.equal(skipped.changed.length, 8, JSON.stringify(skipped.changed));
+    assert.equal(skipped.conflicts.length, 2);
+    assert.ok(skipped.conflicts.every((c) => c.action === 'skip'));
+    assert.equal(skipped.skippedExternal.length, 2);
+    for (const target of targets) assert.equal(fs.readFileSync(path.join(ST, target), 'utf8'), foreign.get(target));
+    assert.equal(status(ROOT, ST).files.filter((f) => f.state === 'patched').length, 8);
+
+    const rest = materialize(ROOT, ST, { replaceTargets: targets });
+    assert.equal(rest.ok, true, JSON.stringify(rest.errors));
+    assert.equal(rest.conflictBackups.length, 2);
+    assert.equal(status(ROOT, ST).files.filter((f) => f.state === 'patched').length, 10);
+    assert.equal(revertAll(ROOT, ST).ok, true);
+    assert.equal(gitClean(), true);
+});
+
 test('历史补丁指纹：补丁集变化后，旧产物仍能被认成我们的并还原', () => {
     cleanMine();
     writeState({});

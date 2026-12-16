@@ -47,6 +47,35 @@ $wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadStri
 `curl -fsSL https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh | sudo bash`。
 脚本源码在 `scripts/oneclick-install.sh` / `scripts/oneclick-install.ps1`。下面的手动步骤仍然可用于排查。
 
+### 交互式：小美化集助手（安装 / 更新 / 卸载 菜单）
+
+已装过、有 Node 的机器（安卓 Termux 在酒馆目录输入；Windows 把 `node` 后面的斜杠改成 `\`）：
+
+```bash
+cd ~/SillyTavern
+node stmd-server/scripts/stmd-wizard.mjs
+# Linux 云酒馆从源码目录运行时：sudo node /opt/stmd-server/scripts/stmd-wizard.mjs --st /path/to/SillyTavern
+```
+
+它会显示当前酒馆版本、后端版本、补丁状态，然后让你输入数字选择：
+
+```text
+1  安装        （有旧版时先确认，再覆盖安装；保留补丁/备份）
+2  更新        （拉取最新后端和前端后重启）
+3  卸载        （先只读预检，列出要还原和将保留的文件）
+0  退出
+```
+
+应用补丁时遇到不是官方原版、可能被其他插件改过的文件，会逐个询问，输入数字而不是 y/n：
+
+- **1 = 是**：先另存冲突快照，再用官方基线和我们的补丁替换；
+- **2 = 否**：停止本次补丁操作，**不写入任何源码**；
+- **3 = 跳过并继续**：保留这个文件，继续处理其它正常文件。
+
+直接回车采用最保守的默认（菜单 0、确认 2、冲突 2）。缺备份且归档也补不回等无法安全跳过的问题只显示原因，
+不会给“强行继续”的选项。向导的卸载只做普通卸载，**默认保留备份和归档**；要删除整个 ROOT 请按提示另行加 `--purge`。
+如果机器还没有 Node，先运行上面的一键安装脚本补齐环境和后端。
+
 ### 出问题先跑：一键体检（只读，不改任何东西）
 
 检测：设备/系统型号、Node/Git/curl/npm/Python/Pillow、酒馆根目录与关键文件、`tavern-tools` / `tavern-avatar` 两个插件、前端扩展、补丁目标、酒馆端口与后端 capabilities、Termux 软件源；最后给结论。报告会保存到 `$HOME/tavern-health-report.txt`（Windows 同时在桌面），也可以直接截图。
