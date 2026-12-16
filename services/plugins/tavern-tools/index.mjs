@@ -775,6 +775,19 @@ export async function init(router) {
             return { status: null, active: false };
         }
     };
+    // 写开关之前先留原文。物化预检失败（典型是外部修改待确认）时没有写源码，
+    // 必须把“已启用/已停用”的开关也回滚，否则面板会把没写成功的补丁误报为已应用。
+    const patchStatePath = () => path.join(ROOT, 'state', 'patches.json');
+    const snapshotPatchState = () => {
+        try { return fs.existsSync(patchStatePath()) ? fs.readFileSync(patchStatePath(), 'utf8') : null; } catch { return null; }
+    };
+    const rollbackSwitchIfNoWrite = (before, report, dryRun) => {
+        if (dryRun || !report || report.ok || report.changed?.length || report.restored?.length) return;
+        try {
+            if (before === null) fs.rmSync(patchStatePath(), { force: true });
+            else fs.writeFileSync(patchStatePath(), before, 'utf8');
+        } catch { /* 开关回滚失败时保留物化报告；下一次操作会按实际状态重试 */ }
+    };
     const isServerTarget = (id) => {
         if (!runtimePatches) return false;
         const patch = runtimePatches.patches().find((p) => p.id === id);
@@ -884,13 +897,16 @@ export async function init(router) {
         if (!['perf', 'ios'].includes(group)) return res.status(400).json({ ok: false, reason: 'bad-group' });
         const list = listPatches(ROOT, ST_ROOT, { group });
         if (!list.length) return res.status(409).json({ ok: false, reason: 'no-patches' });
+        const switchBefore = snapshotPatchState();
         if (!dryRun) {
             for (const patch of list) materialize.setEnabled(ROOT, patch.id, enabled);
         }
         const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+        const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
         const report = enabled
-            ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy })
+            ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets })
             : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
+        rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
         res.status(report.ok ? 200 : 409).json({
             ...report, group, enabled, materialized: true, dryRun,
             needsReload: true, needsRestart: true, version: VERSION,
@@ -929,14 +945,20 @@ export async function init(router) {
     // 显式开机：清掉封存标记、把辅助服务起回来；body.rematerialize=true 时顺手重新物化。
     router.post('/patches/unpark', (req, res) => {
         try {
-            try { fs.rmSync(parkedFile(), { force: true }); } catch { /* ignore */ }
-            if (CAN_MANAGE_SERVICES) controlAuxServices('start');
             const rematerialize = req.body?.rematerialize === true;
             let report = null;
             if (rematerialize) {
                 const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
-                report = materialize.materialize(ROOT, ST_ROOT, { viaProxy });
+                const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
+                report = materialize.materialize(ROOT, ST_ROOT, { viaProxy, replaceTargets });
+                if (!report.ok) {
+                    return res.status(409).json({
+                        ...report, ok: false, parked: isParked(), rematerialized: report, version: VERSION,
+                    });
+                }
             }
+            try { fs.rmSync(parkedFile(), { force: true }); } catch { /* ignore */ }
+            if (CAN_MANAGE_SERVICES) controlAuxServices('start');
             res.json({ ok: true, parked: false, rematerialized: report, version: VERSION });
         } catch (error) {
             res.status(500).json({ ok: false, reason: String(error?.message || error), version: VERSION });
@@ -951,8 +973,9 @@ export async function init(router) {
         }
         try {
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
+            const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
             const report = mode === 'materialized'
-                ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy })
+                ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets })
                 : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
             res.status(report.ok ? 200 : 409).json({
                 ...report,
@@ -976,9 +999,12 @@ export async function init(router) {
         }
         const mat = materializedState(req);
         if (mat.active) {
+            const switchBefore = snapshotPatchState();
             if (!dryRun) materialize.setEnabled(ROOT, id, true);
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
-            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy });
+            const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets });
+            rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
             return res.status(report.ok ? 200 : 409).json({
                 ...report, id, direction: 'apply', materialized: true, dryRun,
                 needsReload: true, needsRestart: true, version: VERSION,
@@ -999,9 +1025,12 @@ export async function init(router) {
         const mat = materializedState(req);
         if (mat.active) {
             // 关掉一个补丁 = 还原原版 → 按当前开关全量重放（同一文件上的其它补丁不能丢）
+            const switchBefore = snapshotPatchState();
             if (!dryRun) materialize.setEnabled(ROOT, id, false);
             const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
-            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy });
+            const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
+            const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets });
+            rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
             return res.status(report.ok ? 200 : 409).json({
                 ...report, id, direction: 'revert', materialized: true, dryRun,
                 needsReload: true, needsRestart: true, version: VERSION,

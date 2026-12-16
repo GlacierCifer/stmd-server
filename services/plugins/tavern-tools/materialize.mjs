@@ -30,8 +30,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as safeFs from './safeFs.mjs';
+import * as originals from './originals.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -225,12 +227,17 @@ function stateOf(full, entry) {
         return { state: marked ? 'unmanaged' : 'original', raw, stripped, marked };
     }
     if (sha1(stripped) === entry.originalSha1) return { state: 'original', raw, stripped };
-    if (sha1(raw) === entry.patchedSha1) return { state: 'patched', raw, stripped };
+    const history = new Set([entry.patchedSha1, ...(Array.isArray(entry.patchedHistory) ? entry.patchedHistory : [])].filter(Boolean));
+    if (history.has(sha1(raw))) {
+        return { state: 'patched', raw, stripped, historical: sha1(raw) !== entry.patchedSha1 };
+    }
     // 0.8.46 内置 tavern-avatar 后 index.html 可能多出一段它注入的前端脚本。
     // 补丁本身的哈希仍然对得上（去掉这段后再比）；不算外部改动，否则总开关会报坏。
     if (hasAvatarBlock(raw)) {
         const plain = stripAvatarBlock(raw);
-        if (sha1(plain) === entry.patchedSha1) return { state: 'patched', raw, stripped, avatarBlock: true };
+        if (history.has(sha1(plain))) {
+            return { state: 'patched', raw, stripped, avatarBlock: true, historical: sha1(plain) !== entry.patchedSha1 };
+        }
         if (sha1(stripAvatarBlock(stripped)) === entry.originalSha1) return { state: 'original', raw, stripped, avatarBlock: true };
     }
     return { state: 'modified', raw, stripped };
@@ -239,11 +246,13 @@ function stateOf(full, entry) {
 /**
  * 当前状态。
  */
-export function status(ROOT, ST_ROOT, { viaProxy = false } = {}) {
+export function status(ROOT, ST_ROOT, { viaProxy = false, originalsDir = '' } = {}) {
     const stVersion = stVersionOf(ST_ROOT);
     const patches = loadPatches(ROOT);
     const isEnabled = enabledIds(ROOT);
     const journal = readJournal(ROOT);
+    const officialSet = readOfficialSet(ROOT, stVersion, originalsDir);
+    const gitCache = new Map();
     // 和 materialize() 用同一套过滤：没审计的、只在反代下生效的补丁不参与，
     // 否则「状态」和「实际会打什么」两套口径，升到新版后会把干净文件报成被外部改过。
     const enabled = patches.filter((p) => isEnabled(p.id));
@@ -271,9 +280,23 @@ export function status(ROOT, ST_ROOT, { viaProxy = false } = {}) {
             item.patchedSha1 = entry.patchedSha1;
         }
         if (info.state === 'original' && !entry) {
-            // 没有备份可对照：能干净套上、且文件里还没有任何补丁的改后文本，才算还是原版
-            const tries = applyStrict(info.raw, byTarget.get(target) || []);
-            if (!tries.ok || looksAlreadyPatched(info.raw, byTarget.get(target) || [])) item.state = 'modified';
+            const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+            if (official && isOfficialContent(info.raw, official)) {
+                // 官方归档或干净 git HEAD 已证明是当前版本原版；即使新版本锚点尚未适配，也不该报“被改过”。
+                item.state = 'original';
+            } else {
+                // 没有官方对照：能干净套上、且文件里还没有任何补丁的改后文本，才算还是原版
+                const tries = applyStrict(info.raw, byTarget.get(target) || []);
+                if (!tries.ok || looksAlreadyPatched(info.raw, byTarget.get(target) || [])) item.state = 'modified';
+            }
+        }
+        if (item.state === 'modified' && entry) {
+            const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+            if (official && isOfficialContent(info.raw, official)) {
+                // 用户绕过我们直接升级了酒馆：旧 journal 只是过期记录，当前文件是新的官方原版。
+                item.state = 'original';
+                item.upstreamOriginal = true;
+            }
         }
         files.push(item);
     }
@@ -295,14 +318,169 @@ function stamp() {
     return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
+/** 归档用 LF 文本记指纹；Windows 工作区可能是 CRLF，比较时归一化，写回时再跟随工作区。 */
+function lfSha1(text) {
+    return sha1(String(text).replace(/\r\n/g, '\n'));
+}
+
+/** 读官方原版集合；失败只返回原因，不抛裸异常。 */
+function readOfficialSet(ROOT, stVersion, originalsDir) {
+    try {
+        return originals.loadVersion(ROOT || '', stVersion, originalsDir);
+    } catch (error) {
+        return { ok: false, reason: 'originals-load-failed', message: String(error?.message || error) };
+    }
+}
+
+/**
+ * 归档还没跟上新 ST 版本时的只读本地证据：`git show HEAD:<target>` 的官方基线内容。
+ * 它只能说明“工作区等于当前提交”，不证明提交来自官方；所以只用于“没有归档时的保守识别与降级”，
+ * 仍校验内容，不写仓库、不 checkout，也不把本地提交冒充官方哈希清单。
+ */
+function gitHeadFile(ST_ROOT, target, stVersion, cache = null) {
+    if (cache?.has(target)) return cache.get(target);
+    let result = null;
+    try {
+        const shown = spawnSync('git', ['-C', ST_ROOT, 'show', `HEAD:${target}`], {
+            encoding: 'utf8', maxBuffer: 32 * 1024 * 1024, timeout: 5000,
+        });
+        if (shown.status === 0 && !shown.error && typeof shown.stdout === 'string') {
+            const rev = spawnSync('git', ['-C', ST_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 5000 });
+            const tag = spawnSync('git', ['-C', ST_ROOT, 'describe', '--tags', '--exact-match', 'HEAD'], { encoding: 'utf8', timeout: 5000 });
+            const tags = tag.status === 0 ? String(tag.stdout || '').split(/\r?\n/).map((s) => s.trim()) : [];
+            // 本地 HEAD 只有在“正好是当前版本号对应的官方标签”时才能当受信基线；
+            // 分支/本地提交不是官方原版证明，不能凭它免确认覆盖。
+            const trusted = Boolean(stVersion) && tags.includes(stVersion);
+            const text = shown.stdout;
+            result = {
+                text,
+                sha1: lfSha1(text),
+                size: Buffer.byteLength(text, 'utf8'),
+                commit: rev.status === 0 ? rev.stdout.trim() : '',
+                source: 'git-head',
+                tag: trusted ? stVersion : '',
+                trusted,
+            };
+        }
+    } catch { /* 不是 git 检出：没有这个回退来源 */ }
+    if (cache) cache.set(target, result);
+    return result;
+}
+
+/** 官方归档优先；没有该版本归档时，退回只读的本地 Git HEAD。 */
+function baselineForTarget(officialSet, ST_ROOT, target, stVersion, cache = null) {
+    if (officialSet.ok && officialSet.files?.[target]) {
+        return { ...officialSet.files[target], commit: officialSet.commit || '', source: 'archive' };
+    }
+    const fallback = gitHeadFile(ST_ROOT, target, stVersion, cache);
+    return fallback?.trusted ? fallback : null;
+}
+
+/** 目标被截成空文件时没有行尾线索，就参考同仓 package.json/工作区，别在 Windows 检出里写 LF。 */
+function workspaceEol(ST_ROOT, currentRaw) {
+    if (currentRaw.includes('\r\n')) return '\r\n';
+    if (currentRaw.includes('\n')) return '\n';
+    for (const sample of ['package.json', 'server.js']) {
+        try {
+            const text = fs.readFileSync(path.join(ST_ROOT, sample), 'utf8');
+            if (text.includes('\r\n')) return '\r\n';
+            if (text.includes('\n')) return '\n';
+        } catch { /* 试下一个 */ }
+    }
+    return '\n';
+}
+
+/** 原版文本按当前工作区的行尾写，避免把 Windows 的 CRLF 换掉。 */
+function officialForWorkspace(official, currentRaw, ST_ROOT = '') {
+    return withEol(official.text, workspaceEol(ST_ROOT, currentRaw));
+}
+
+/** 当前磁盘内容是不是这份官方原版（忽略 CRLF/LF 与我们一起装的 avatar 注入块）。 */
+function isOfficialContent(raw, official) {
+    const text = hasAvatarBlock(raw) ? stripAvatarBlock(raw) : raw;
+    return lfSha1(text) === official.sha1;
+}
+
+function verifiedBackup(journal, entry) {
+    const backupFile = backupFileOf(journal, entry);
+    if (!backupFile || !fs.existsSync(backupFile)) return { ok: false, reason: 'missing-backup' };
+    let text;
+    try {
+        text = fs.readFileSync(backupFile, 'utf8');
+    } catch {
+        return { ok: false, reason: 'missing-backup' };
+    }
+    if (sha1(text) !== entry.originalSha1) return { ok: false, reason: 'backup-sha-mismatch' };
+    return { ok: true, text, path: backupFile };
+}
+
+function sameRecordedVersion(journal, entry, stVersion) {
+    const recorded = entry?.baselineVersion;
+    // 老版 journal 没有 entry 自己的代际；不能拿可能已被旧代码污染的顶层 stVersion 冒充证明。
+    return Boolean(recorded) && recorded === stVersion;
+}
+
+/** 一份备份属于哪一代：同代才允许拿旧备份当恢复源，跨代必须走当前版本归档。 */
+function sameGeneration(journal, entry, stVersion, officialSet) {
+    if (!sameRecordedVersion(journal, entry, stVersion)) return false;
+    return true;
+}
+
+/**
+ * 为一个“当前仍是我们的”文件选恢复源。返回 {ok,text,source} 或 {ok:false, reason}。
+ * 这是只取字节的函数；是否允许还原由调用方先按 stateOf / 当前版本归档判断。
+ */
+function pickRestoreOriginal({ journal, entry, target, stVersion, officialSet, fallbackOfficial = null, currentRaw, ST_ROOT = '' }) {
+    const backup = verifiedBackup(journal, entry);
+    const official = officialSet?.ok ? (officialSet.files?.[target] || fallbackOfficial) : fallbackOfficial;
+    const archiveText = official ? officialForWorkspace(official, currentRaw, ST_ROOT) : '';
+    const sourceName = official?.source === 'git-head' ? 'git-head' : 'archive';
+    const same = sameGeneration(journal, entry, stVersion, officialSet);
+
+    if (same && backup.ok) return { ok: true, text: backup.text, source: 'backup' };
+    // 同代备份丢了/坏了，但官方归档与 journal 记的原版是同一份（按工作区行尾）→ 归档可替换备份。
+    if (official && same) {
+        if (sha1(archiveText) === entry.originalSha1) return { ok: true, text: archiveText, source: sourceName };
+    }
+    if (official && !same && !entry.baselineVersion && journal.stVersion === stVersion && sha1(archiveText) !== entry.originalSha1) {
+        // 老 journal 的顶层版本可能已被旧代码污染；同版本但无代际、官方哈希又对不上，
+        // 分不清是“自定义基线”还是“旧版备份错标成新版”，不能猜着还原。
+        return { ok: false, reason: 'baseline-unverified' };
+    }
+    if (official && !same) {
+        // ST 已换代：恢复目标应是“当前新版官方原版”，不是把旧备份盖回新版。
+        return { ok: true, text: archiveText, source: `${sourceName}-current-version` };
+    }
+    if (backup.ok && !sameRecordedVersion(journal, entry, stVersion)) {
+        return { ok: false, reason: 'no-current-original' };
+    }
+    return { ok: false, reason: backup.ok ? 'baseline-unverified' : backup.reason };
+}
+
 /**
  * 全量物化：还原不该存在的 → 按当前开关重放 → 写盘。
  * 两阶段：先算完整计划（任何冲突都不写），再统一落盘。
  */
-export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict = false, viaProxy = false } = {}) {
-    const report = { ok: true, dryRun, changed: [], restored: [], skipped: [], errors: [], skippedUnsupported: [], skippedProxy: [] };
+export function materialize(ROOT, ST_ROOT, {
+    dryRun = false,
+    only = null,
+    strict = false,
+    viaProxy = false,
+    originalsDir = '',
+    replaceTargets = [],
+} = {}) {
+    const report = {
+        ok: true, dryRun, changed: [], restored: [], skipped: [], errors: [],
+        skippedUnsupported: [], skippedProxy: [], conflicts: [], conflictBackups: [],
+    };
     const stVersion = stVersionOf(ST_ROOT);
     if (!stVersion) return { ...report, ok: false, reason: 'st-version-unknown' };
+    const replaced = new Set(Array.isArray(replaceTargets) ? replaceTargets : (replaceTargets ? [replaceTargets] : []));
+    const officialSet = readOfficialSet(ROOT, stVersion, originalsDir);
+    const gitCache = new Map();
+    report.originals = officialSet.ok
+        ? { version: stVersion, commit: officialSet.commit || '', files: Object.keys(officialSet.files || {}).length }
+        : { version: stVersion, error: officialSet.reason || 'originals-unavailable' };
 
     const patches = loadPatches(ROOT);
     const isEnabled = enabledIds(ROOT);
@@ -348,20 +526,8 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
         if (only && !only.includes(target)) continue; // 只处理指定文件时，别动其它
         const entry = journal.files[target];
         const full = path.join(ST_ROOT, target);
-        const backupFile = backupFileOf(journal, entry);
         if (!fs.existsSync(full)) {
             plan.push({ target, kind: 'skip', entry, why: 'target-missing' });
-            continue;
-        }
-        if (!backupFile || !fs.existsSync(backupFile)) {
-            report.ok = false;
-            report.errors.push({ target, reason: 'missing-backup' });
-            continue;
-        }
-        const backupText = fs.readFileSync(backupFile, 'utf8');
-        if (sha1(backupText) !== entry.originalSha1) {
-            report.ok = false;
-            report.errors.push({ target, reason: 'backup-sha-mismatch' });
             continue;
         }
         const info = stateOf(full, entry);
@@ -370,11 +536,30 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
             continue;
         }
         if (info.state === 'modified') {
+            const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+            if (official && isOfficialContent(info.raw, official)) {
+                // 用户直接升级了酒馆；旧补丁已被新版原版覆盖，没有“我们的改动”可还了。
+                plan.push({ target, kind: 'skip', entry, why: 'already-original' });
+                continue;
+            }
             report.ok = false;
             report.errors.push({ target, reason: 'modified-externally' });
             continue;
         }
-        plan.push({ target, kind: 'revert', entry, text: info.avatarBlock ? withAvatarBlock(backupText) : backupText });
+        const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+        const restore = pickRestoreOriginal({
+            journal, entry, target, stVersion, officialSet, fallbackOfficial: official, currentRaw: info.raw, ST_ROOT,
+        });
+        if (!restore.ok) {
+            report.ok = false;
+            report.errors.push({ target, reason: restore.reason });
+            continue;
+        }
+        plan.push({
+            target, kind: 'revert', entry,
+            text: info.avatarBlock ? withAvatarBlock(restore.text) : restore.text,
+            source: restore.source,
+        });
     }
 
     // 1b) 需要物化的目标
@@ -386,34 +571,110 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
             report.errors.push({ target, reason: 'target-missing' });
             continue;
         }
+        const raw = fs.readFileSync(full, 'utf8');
+        const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+        const archiveBase = official ? officialForWorkspace(official, raw, ST_ROOT) : '';
         let baseText;
+        let conflictText = null;
+        let baselineFromArchive = false;
         if (entry) {
-            const backupFile = backupFileOf(journal, entry);
-            if (!backupFile || !fs.existsSync(backupFile)) {
-                report.ok = false;
-                report.errors.push({ target, reason: 'missing-backup' });
-                continue;
-            }
-            baseText = fs.readFileSync(backupFile, 'utf8');
-            if (sha1(baseText) !== entry.originalSha1) {
-                report.ok = false;
-                report.errors.push({ target, reason: 'backup-sha-mismatch' });
-                continue;
-            }
             const info = stateOf(full, entry);
             if (info.state === 'modified') {
-                report.ok = false;
-                report.errors.push({ target, reason: 'modified-externally' });
-                continue;
+                if (official && isOfficialContent(raw, official)) {
+                    // 新版酒馆官方原版覆盖了旧补丁：这是干净的新基线，不是外部乱改。
+                    baseText = archiveBase;
+                    baselineFromArchive = true;
+                } else if (replaced.has(target)) {
+                    if (!official) {
+                        report.ok = false;
+                        report.errors.push({ target, reason: 'no-trusted-original' });
+                        continue;
+                    }
+                    baseText = archiveBase;
+                    conflictText = raw;
+                    baselineFromArchive = true;
+                    report.conflicts.push({ target, kind: 'external-or-mixed', action: 'replace' });
+                } else {
+                    report.ok = false;
+                    report.conflicts.push({ target, kind: 'external-or-mixed', action: 'required' });
+                    report.errors.push({ target, reason: 'modified-externally' });
+                    continue;
+                }
+            } else if (info.state === 'original') {
+                if (sameRecordedVersion(journal, entry, stVersion) || (official && isOfficialContent(raw, official))) {
+                    baseText = official && isOfficialContent(raw, official) ? archiveBase : raw;
+                    if (official && isOfficialContent(raw, official)) baselineFromArchive = true;
+                } else if (official && replaced.has(target)) {
+                    // 旧版本原版还没来得及被 git 覆盖：用户确认后可换到当前版本官方基线。
+                    baseText = archiveBase;
+                    conflictText = raw;
+                    baselineFromArchive = true;
+                    report.conflicts.push({ target, kind: 'stale-previous-original', action: 'replace' });
+                } else {
+                    report.ok = false;
+                    report.conflicts.push({ target, kind: 'stale-previous-original', action: 'required' });
+                    report.errors.push({ target, reason: 'modified-externally' });
+                    continue;
+                }
+            } else {
+                // 当前仍是我们的补丁版：同代优先用原备份，备份缺失/损坏再由匹配的官方归档补位。
+                if (!sameRecordedVersion(journal, entry, stVersion)) {
+                    if (!official) {
+                        report.ok = false;
+                        report.errors.push({ target, reason: 'no-current-original' });
+                        continue;
+                    }
+                    // 老版 journal 没有每项 baselineVersion，而顶层 stVersion 可能已被旧代码污染成当前版本。
+                    // 这种“同版本但无代际”的备份只有在官方原版哈希对得上时才可信，否则不拿它当基座。
+                    if (!entry.baselineVersion && journal.stVersion === stVersion && sha1(archiveBase) !== entry.originalSha1) {
+                        report.ok = false;
+                        report.errors.push({ target, reason: 'baseline-unverified' });
+                        continue;
+                    }
+                    baseText = archiveBase;
+                    baselineFromArchive = true;
+                } else {
+                    const backup = verifiedBackup(journal, entry);
+                    if (backup.ok) {
+                        baseText = backup.text;
+                    } else if (official && sha1(archiveBase) === entry.originalSha1) {
+                        baseText = archiveBase;
+                        baselineFromArchive = true;
+                    } else {
+                        report.ok = false;
+                        report.errors.push({ target, reason: backup.reason || 'baseline-unverified' });
+                        continue;
+                    }
+                }
             }
         } else {
-            baseText = fs.readFileSync(full, 'utf8');
-            // 磁盘上已经有我们的标记，或者已经有某个补丁的改后文本（旧的文件补丁模式留下的），
-            // 但 journal 里没有记录：不知道原版是什么，拒绝猜
-            if (MARKER_RE.test(baseText) || looksAlreadyPatched(baseText, list)) {
+            if (!official) {
                 report.ok = false;
-                report.errors.push({ target, reason: 'already-materialized-without-journal' });
+                report.errors.push({ target, reason: 'no-trusted-original' });
                 continue;
+            }
+            if (isOfficialContent(raw, official)) {
+                baseText = archiveBase;
+                baselineFromArchive = true;
+            } else {
+                // journal 丢了也能认：从官方原版重算一次，哈希一模一样才是我们的产物。
+                const probe = applyStrict(archiveBase, list);
+                let expected = probe.ok ? applyText(archiveBase, probe.text, list) : '';
+                if (expected && hasAvatarBlock(raw)) expected = withAvatarBlock(expected);
+                if (expected && sha1(raw) === sha1(expected)) {
+                    baseText = archiveBase;
+                    baselineFromArchive = true;
+                } else if (replaced.has(target)) {
+                    baseText = archiveBase;
+                    conflictText = raw;
+                    baselineFromArchive = true;
+                    report.conflicts.push({ target, kind: 'external-or-mixed', action: 'replace' });
+                } else {
+                    report.ok = false;
+                    report.conflicts.push({ target, kind: 'external-or-mixed', action: 'required' });
+                    report.errors.push({ target, reason: 'modified-externally' });
+                    continue;
+                }
             }
         }
 
@@ -423,16 +684,21 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
             report.errors.push({ target, reason: 'anchor-missing', patches: applied.failed });
             continue;
         }
-        const currentRaw = fs.readFileSync(full, 'utf8');
         // 当前文件若有 avatar 注入块而补丁基线里没有（本文件是后装的），重放时把它带回来。
         // 若备份基线本身就包含这段（在装 avatar 之后才开始物化），withAvatarBlock 是幂等的。
         let patchedText = applyText(baseText, applied.text, list);
-        if (hasAvatarBlock(currentRaw)) patchedText = withAvatarBlock(patchedText);
-        if (sha1(currentRaw) === sha1(patchedText)) {
+        if (hasAvatarBlock(raw)) patchedText = withAvatarBlock(patchedText);
+        if (sha1(raw) === sha1(patchedText) && entry && conflictText === null) {
             plan.push({ target, kind: 'skip', entry, why: 'already-materialized' });
             continue;
         }
-        plan.push({ target, kind: 'write', entry, text: patchedText, baseText, list });
+        plan.push({
+            target, kind: 'write', entry, text: patchedText, baseText, list,
+            conflictText, baselineFromArchive,
+            baselineVersion: baselineFromArchive ? stVersion : '',
+            baselineCommit: baselineFromArchive ? (official?.commit || officialSet.commit || '') : '',
+            baselineSource: baselineFromArchive ? (official?.source === 'git-head' ? 'git-head' : 'archive') : '',
+        });
     }
 
     if (!report.ok) return { ...report, plan: plan.map((p) => `${p.kind}:${p.target}`) };
@@ -461,7 +727,7 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
         try {
             fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
             // journal 自己也走原子写：写坏了就等于 8 个文件失去对照，直接掉进 unmanaged
-            safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, stVersion, version: 1 }, null, 2), {
+            safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, stVersion, version: 2 }, null, 2), {
                 backup: true,
                 label: 'materialize-journal',
             });
@@ -473,6 +739,7 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
         }
     };
 
+    let conflictDir = '';
     try {
         for (const step of plan) {
             if (step.kind === 'skip') {
@@ -489,10 +756,29 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
                 continue;
             }
             if (!dryRun) {
+                // 外部文件只有在用户明确同意后才替换；先留一份永不自动删除的冲突快照。
+                let conflictBackup = '';
+                if (step.conflictText !== null) {
+                    if (!conflictDir) conflictDir = path.join(ROOT, 'backup', 'conflicts', stamp());
+                    const conflictFull = path.join(conflictDir, step.target);
+                    fs.mkdirSync(path.dirname(conflictFull), { recursive: true });
+                    fs.writeFileSync(conflictFull, step.conflictText, 'utf8');
+                    if (sha1(fs.readFileSync(conflictFull, 'utf8')) !== sha1(step.conflictText)) {
+                        report.ok = false;
+                        report.errors.push({ target: step.target, reason: 'conflict-backup-verify-failed' });
+                        break;
+                    }
+                    conflictBackup = path.relative(ROOT, conflictFull);
+                    report.conflictBackups.push({
+                        target: step.target, path: conflictFull, backup: conflictBackup, sha1: sha1(step.conflictText),
+                    });
+                }
                 const backupRel = `${sha1(step.baseText).slice(0, 8)}/${step.target}`;
                 const backupFile = path.join(backupDir, backupRel);
-                if (!fs.existsSync(backupFile)) {
-                    fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+                fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+                let existingBackupOk = false;
+                try { existingBackupOk = fs.existsSync(backupFile) && sha1(fs.readFileSync(backupFile, 'utf8')) === sha1(step.baseText); } catch { /* 当坏档重修 */ }
+                if (!existingBackupOk) {
                     fs.writeFileSync(backupFile, step.baseText, 'utf8');
                     if (sha1(fs.readFileSync(backupFile, 'utf8')) !== sha1(step.baseText)) {
                         report.ok = false;
@@ -501,11 +787,20 @@ export function materialize(ROOT, ST_ROOT, { dryRun = false, only = null, strict
                     }
                 }
                 // 写前先记：万一写目标文件时挂了，journal 里已经有这条，重跑能自愈
+                const old = journal.files[step.target] || step.entry || null;
+                const history = [...(Array.isArray(old?.patchedHistory) ? old.patchedHistory : [])];
+                if (old?.patchedSha1 && old.patchedSha1 !== sha1(step.text)) history.push(old.patchedSha1);
                 journal.files[step.target] = {
                     originalSha1: sha1(step.baseText),
                     patchedSha1: sha1(step.text),
+                    patchedHistory: [...new Set(history)].filter((h) => h && h !== sha1(step.text)),
                     patches: step.list.map((p) => p.id),
                     backup: backupRel,
+                    // 这次写盘依据的是当前版本的官方基线或同代原备份，代际标记跟着当前 ST 走。
+                    baselineVersion: stVersion,
+                    baselineCommit: step.baselineCommit || old?.baselineCommit || '',
+                    originalSource: step.baselineFromArchive ? (step.baselineSource || 'archive') : (old?.originalSource || 'local'),
+                    conflictBackup,
                     bytes: Buffer.byteLength(step.text),
                     at: Date.now(),
                 };
@@ -554,12 +849,21 @@ function findUnmanaged(ROOT, ST_ROOT, journal) {
     }
     const targets = new Set(patches.map((p) => p.target));
     for (const target of Object.keys(journal.files)) targets.add(target);
+    // 卸载时已经判定“不是我们的、原样保留”并销账的文件，可能仍留着旧标记。
+    // 只豁免“磁盘内容仍等于销账时那份”的情况：之后若被重装/其它方式改成了新的无记录文件，仍需报警。
+    const retiredHashes = new Map();
+    for (const item of Array.isArray(journal.retired) ? journal.retired : []) {
+        if (!item?.target || !item.retiredFileSha1) continue;
+        if (!retiredHashes.has(item.target)) retiredHashes.set(item.target, new Set());
+        retiredHashes.get(item.target).add(item.retiredFileSha1);
+    }
     const unmanaged = [];
     for (const target of targets) {
         if (journal.files[target]) continue;
         const full = path.join(ST_ROOT, target);
         if (!fs.existsSync(full)) continue;
         const raw = fs.readFileSync(full, 'utf8');
+        if (retiredHashes.get(target)?.has(sha1(raw))) continue;
         // 带标记 = 我们改的；或者文件里已经出现某个补丁的 after（旧「文件补丁模式」留下的改动）
         // —— 两种都还原不了，必须报出来，不能让 off 假装成功
         if (MARKER_RE.test(raw) || looksAlreadyPatched(raw, byTarget.get(target) || [])) unmanaged.push(target);
@@ -587,69 +891,201 @@ export function setEnabled(ROOT, id, on) {
     return { ok: true, id, enabled: Boolean(on) };
 }
 
-/** 全量还原：备份复制回原位 + 校验 sha1。 */
-export function revertAll(ROOT, ST_ROOT, { dryRun = false } = {}) {
-    const report = { ok: true, dryRun, restored: [], skipped: [], errors: [] };
-    if (!stVersionOf(ST_ROOT)) {
+/**
+ * 全量还原 / 清理退出。
+ *
+ * 默认严格：当前文件不是“原版/我们的补丁版”就整次拒绝，且先检查全部文件再写第一个字节。
+ * allowExternal=true 只给卸载/清场用：能证明不是我们的（新版原版、外部修改）原样跳过并销账，
+ * 不覆盖、不再让这些文件阻塞基础卸载。缺备份且无法从同版归档补回、目标缺失、来源不明的旧标记
+ * 仍然按真错误中止；预检有错时一个文件都不写。
+ */
+export function revertAll(ROOT, ST_ROOT, {
+    dryRun = false,
+    allowExternal = false,
+    onlyUpstreamOriginal = false,
+    originalsDir = '',
+    salvage = true,
+} = {}) {
+    const report = {
+        ok: true, dryRun, restored: [], skipped: [], skippedExternal: [], retired: [],
+        errors: [], restoreSources: [],
+    };
+    const stVersion = stVersionOf(ST_ROOT);
+    if (!stVersion) {
         // 路径指错了就别往里写
         return { ...report, ok: false, reason: 'st-version-unknown' };
     }
     const journal = readJournal(ROOT);
-    const prevDryRun = safeFs.isDryRun();
-    safeFs.configure({ root: ROOT, dryRun });
+    const officialSet = readOfficialSet(ROOT, stVersion, originalsDir);
+    report.originals = officialSet.ok
+        ? { version: stVersion, commit: officialSet.commit || '', files: Object.keys(officialSet.files || {}).length }
+        : { version: stVersion, error: officialSet.reason || 'originals-unavailable' };
+    const gitCache = new Map();
+    const plans = [];
+
+    // ── 阶段 1：只读预检，决定每个文件的命运 ─────────────────
     for (const [target, entry] of Object.entries(journal.files)) {
         const full = path.join(ST_ROOT, target);
-        const backupFile = backupFileOf(journal, entry);
-        if (!backupFile || !fs.existsSync(backupFile)) {
-            report.ok = false;
-            report.errors.push({ target, reason: 'missing-backup' });
-            continue;
-        }
-        const backupText = fs.readFileSync(backupFile, 'utf8');
-        if (sha1(backupText) !== entry.originalSha1) {
-            report.ok = false;
-            report.errors.push({ target, reason: 'backup-sha-mismatch' });
-            continue;
-        }
         if (!fs.existsSync(full)) {
-            report.ok = false;
             report.errors.push({ target, reason: 'target-missing' });
             continue;
         }
+        const raw = fs.readFileSync(full, 'utf8');
         const info = stateOf(full, entry);
         if (info.state === 'original') {
-            report.skipped.push(target);
-            delete journal.files[target];
+            plans.push({ kind: 'retire', target, entry, reason: 'already-original' });
             continue;
         }
-        if (info.state !== 'patched') {
-            report.ok = false;
-            report.errors.push({ target, reason: 'modified-externally' });
+        if (info.state === 'patched') {
+            const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+            const restore = pickRestoreOriginal({
+                journal, entry, target, stVersion, officialSet, fallbackOfficial: official, currentRaw: raw, ST_ROOT,
+            });
+            if (!restore.ok) {
+                report.errors.push({ target, reason: restore.reason });
+                continue;
+            }
+            plans.push({
+                kind: 'restore', target, entry, source: restore.source, expectedRawSha1: sha1(raw),
+                text: info.avatarBlock ? withAvatarBlock(restore.text) : restore.text,
+            });
             continue;
         }
-        if (!dryRun) {
-            const nextText = info.avatarBlock ? withAvatarBlock(backupText) : backupText;
-            safeFs.writeFileSync(full, nextText, { backup: false, label: `materialize-revert:${target}` });
+        if (info.state === 'modified') {
+            const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+            const upstream = Boolean(official && isOfficialContent(info.raw, official));
+            // 官方原版（含未归档版本的只读 git HEAD）已经被新版覆盖，所有关闭/卸载入口都直接销账。
+            if (upstream) {
+                plans.push({ kind: 'retire', target, entry, reason: 'upstream-original' });
+                continue;
+            }
+            if (!allowExternal || onlyUpstreamOriginal) {
+                report.errors.push({ target, reason: 'modified-externally' });
+                continue;
+            }
+            plans.push({ kind: 'retire', target, entry, reason: 'external-or-modified' });
+            continue;
         }
-        report.restored.push(target);
+        report.errors.push({ target, reason: info.state === 'missing' ? 'target-missing' : 'unknown-state' });
     }
-    // journal 之外还带着标记的文件：还原不了，必须说出来
-    const unmanaged = findUnmanaged(ROOT, ST_ROOT, journal);
-    if (unmanaged.length) {
+
+    // 没有 journal、但能由当前官方原版 + 当前补丁重算出我们产物的情况（journal 丢了）：
+    // 只有卸载清场的 allowExternal 才尝试 salvage；普通 off 仍严格报警。
+    if (salvage && allowExternal) {
+        const unmanaged = findUnmanaged(ROOT, ST_ROOT, journal);
+        const survivors = [];
+        for (const target of unmanaged) {
+            const full = path.join(ST_ROOT, target);
+            const raw = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : '';
+            const official = baselineForTarget(officialSet, ST_ROOT, target, stVersion, gitCache);
+            let expected = '';
+            let base = '';
+            if (raw && official) {
+                base = officialForWorkspace(official, raw, ST_ROOT);
+                const list = loadPatches(ROOT).filter((p) => p.target === target && isEnabled(ROOT, p.id) && supportedBy(p, stVersion));
+                const applied = list.length ? applyStrict(base, list) : { ok: false };
+                if (applied.ok) {
+                    expected = applyText(base, applied.text, list);
+                    if (hasAvatarBlock(raw)) expected = withAvatarBlock(expected);
+                }
+            }
+            if (raw && official && expected && sha1(expected) === sha1(raw)) {
+                plans.push({
+                    kind: 'salvage', target, reason: 'own-patch-without-journal',
+                    source: 'archive', expectedRawSha1: sha1(raw),
+                    text: hasAvatarBlock(raw) ? withAvatarBlock(base) : base,
+                    originalSha1: sha1(base), patchedSha1: sha1(raw),
+                });
+            } else {
+                survivors.push(target);
+            }
+        }
+        if (survivors.length) {
+            report.unmanaged = survivors;
+            report.errors.push({ reason: 'unmanaged-files', targets: survivors });
+            report.hint = '这些文件被改过，但既没有 journal，也无法证明是当前补丁的完整产物；未自动还原。';
+        }
+    } else if (salvage) {
+        const unmanaged = findUnmanaged(ROOT, ST_ROOT, journal);
+        if (unmanaged.length) {
+            report.unmanaged = unmanaged;
+            report.errors.push({ reason: 'unmanaged-files', targets: unmanaged });
+            report.hint = '这些文件被改过但找不到 journal 对照；请手工还原或使用卸载清场尝试从官方归档恢复。';
+        }
+    }
+
+    // 有任何一个真错误：零写入、journal 不动。避免“前面已还原、后面报错却说啥也没干”。
+    if (report.errors.length) {
         report.ok = false;
-        report.unmanaged = unmanaged;
-        report.errors.push({ reason: 'unmanaged-files', targets: unmanaged });
-        report.hint = '这些文件被改过但找不到备份：手工 `git checkout -- <文件>`，或从 backup/materialized/<时间戳>/ 复制回去';
+        report.plan = plans.map((p) => `${p.kind}:${p.target}`);
+        return report;
     }
-    if (!dryRun && report.ok) {
+
+    // ── 阶段 2：落盘（只有上面全通过才会到这里）────────────────
+    const prevDryRun = safeFs.isDryRun();
+    safeFs.configure({ root: ROOT, dryRun });
+    const now = Date.now();
+    const rememberRetired = (entry, target, reason, retiredFileSha1 = '') => {
+        const list = Array.isArray(journal.retired) ? journal.retired : [];
+        list.push({
+            ...entry, target, retiredAt: now, retireReason: reason, retiredFileSha1,
+        });
+        // 审计线索留最多 500 条；再老的手工看 journal 备份/归档。
+        journal.retired = list.slice(-500);
+    };
+    let dirty = false;
+    try {
+        for (const step of plans) {
+            const full = path.join(ST_ROOT, step.target);
+            if (step.kind === 'restore' || step.kind === 'salvage') {
+                if (!dryRun) {
+                    const still = fs.readFileSync(full, 'utf8');
+                    if (sha1(still) !== step.expectedRawSha1) {
+                        report.ok = false;
+                        report.errors.push({ target: step.target, reason: 'changed-during-restore' });
+                        break;
+                    }
+                    safeFs.writeFileSync(full, step.text, { backup: false, label: `materialize-revert:${step.target}` });
+                    dirty = true;
+                }
+                if (step.entry) rememberRetired(step.entry, step.target, step.kind === 'salvage' ? step.reason : 'restored', sha1(step.text));
+                else rememberRetired({
+                    originalSha1: step.originalSha1, patchedSha1: step.patchedSha1,
+                }, step.target, step.reason, sha1(step.text));
+                delete journal.files[step.target];
+                report.restored.push(step.target);
+                report.restoreSources.push({ target: step.target, source: step.source });
+                report.retired.push(step.target);
+                continue;
+            }
+            if (step.kind === 'retire') {
+                const observed = fs.existsSync(full) ? fs.readFileSync(full, 'utf8') : '';
+                rememberRetired(step.entry, step.target, step.reason, sha1(observed));
+                delete journal.files[step.target];
+                dirty = true;
+                report.retired.push(step.target);
+                if (step.reason === 'already-original') report.skipped.push(step.target);
+                else {
+                    report.skippedExternal.push({ target: step.target, source: step.reason });
+                    report.skipped.push(step.target);
+                }
+            }
+        }
+    } catch (error) {
+        report.ok = false;
+        report.errors.push({ reason: 'write-failed', message: String(error?.message || error) });
+    }
+
+    if (!dryRun && dirty) {
         try {
             fs.mkdirSync(path.dirname(journalPath(ROOT)), { recursive: true });
-            safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({ ...journal, files: {}, restoredAt: Date.now(), version: 1 }, null, 2), {
+            safeFs.writeFileSync(journalPath(ROOT), JSON.stringify({
+                ...journal, restoredAt: now, version: 2,
+            }, null, 2), {
                 backup: true,
                 label: 'materialize-journal',
             });
         } catch (error) {
-            // 和 materialize() 的约定一致：不往上抛裸异常，把失败写进 errors
             report.ok = false;
             report.errors.push({ reason: 'journal-write-failed', message: String(error?.message || error) });
         }
@@ -671,6 +1107,7 @@ function cli() {
     const ST_ROOT = path.resolve(flag('st', process.env.TT_ST || process.cwd()));
     const dryRun = has('dry-run');
     const only = flag('only') ? flag('only').split(',').map((s) => s.trim()) : null;
+    const originalsDir = flag('originals-dir', '');
 
     if (mode === 'status') {
         const result = status(ROOT, ST_ROOT, { viaProxy: has('via-proxy') });
@@ -679,25 +1116,33 @@ function cli() {
             return;
         }
         console.log(`酒馆 ${result.stVersion || '(未知)'}：${result.gate.ok ? '版本闸门通过' : '闸门拦截 ' + result.gate.unsupported.join(',')}`);
-        const label = { original: '原版', patched: '已物化', modified: '被外部改过', missing: '文件缺失' };
+        const label = { original: '原版', patched: '已物化', modified: '被外部改过', missing: '文件缺失', unmanaged: '无记录' };
         for (const file of result.files) {
             console.log(`  ${(label[file.state] || file.state).padEnd(6)} ${file.target}  (${file.patches.join(',') || '无补丁'})`);
         }
         return;
     }
     if (mode === 'materialized') {
-        console.log(JSON.stringify(materialize(ROOT, ST_ROOT, {
+        const result = materialize(ROOT, ST_ROOT, {
             dryRun,
             only,
             // --strict：任何一个启用中的补丁不在审计区间就整次拒绝。
             // install.sh 的升级流程靠它判断「新版本还在不在已审计区间」（非 strict 时闸门跳过也是 ok:true）
             strict: has('strict'),
             viaProxy: has('via-proxy'),
-        }), null, 2));
+            originalsDir,
+            replaceTargets: flag('replace-external', '') ? flag('replace-external', '').split(',').map((s) => s.trim()).filter(Boolean) : [],
+        });
+        console.log(JSON.stringify(result, null, 2));
+        if (!result.ok) process.exitCode = 1;
         return;
     }
     if (mode === 'off') {
-        console.log(JSON.stringify(revertAll(ROOT, ST_ROOT, { dryRun }), null, 2));
+        const result = revertAll(ROOT, ST_ROOT, {
+            dryRun, originalsDir, allowExternal: has('allow-external'), onlyUpstreamOriginal: has('only-upstream-original'),
+        });
+        console.log(JSON.stringify(result, null, 2));
+        if (!result.ok) process.exitCode = 1;
         return;
     }
     console.log(JSON.stringify({ ok: false, reason: 'unknown-mode', mode }, null, 2));
@@ -718,11 +1163,3 @@ const isMain = (() => {
 if (isMain) {
     cli();
 }
-
-
-
-
-
-
-
-

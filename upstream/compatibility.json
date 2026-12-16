@@ -1,0 +1,387 @@
+{
+  "schema": 1,
+  "note": "按精确官方版本的归档原版验证；compatibility 只说明锚点可命中，不替代功能测试。",
+  "source": "https://github.com/SillyTavern/SillyTavern",
+  "versions": {
+    "1.12.14": {
+      "commit": "689637b36c178478545b46a4bec0f25ae3b97471",
+      "promisedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.13.0": {
+      "commit": "90eb74545c5071ddc614d838d163c0a164f73382",
+      "promisedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.13.1": {
+      "commit": "a2efd8792c1cd0791c63bf6fa39ab03dada5d4bd",
+      "promisedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.13.2": {
+      "commit": "9a191c41e8b8fa7d203974c0b0debdfe1146a7a0",
+      "promisedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.13.3": {
+      "commit": "1a1f57e00ead3b7e4a30269caf4b1c756310206b",
+      "promisedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.13.4": {
+      "commit": "6dabf12ed785087cfe50b8027c582b16faa2ac4d",
+      "promisedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.13.5": {
+      "commit": "74c158bd2e98b8b4dc54d2bb0d088c5a5e918826",
+      "promisedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.14.0": {
+      "commit": "9c9be90821ffd6132b40b5f04982522a61d7ad30",
+      "promisedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.15.0": {
+      "commit": "1c0e7ea9556afcc3ae55c888287dff67a6aa42fc",
+      "promisedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.16.0": {
+      "commit": "e3b866b5d2bcc7fbaa889bb926fbb567cd1ed25b",
+      "promisedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-system-extensions",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.17.0": {
+      "commit": "e3f41666c69db032e17e079fcddcf40cf47e8593",
+      "promisedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "ext-js-cache-bust",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "ext-js-cache-bust",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.18.0": {
+      "commit": "51ad27fb86d39a3daca3adaa970375c9670c12df",
+      "promisedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "ext-js-cache-bust",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "ext-js-cache-bust",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.19.0": {
+      "commit": "7e8663cd9c184a550b37238218bdd32c6efc68e9",
+      "promisedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "early-bridge",
+        "ext-js-cache-bust",
+        "lazy-character-avatars",
+        "modulepreload-core",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "template-preload",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "early-bridge",
+        "ext-js-cache-bust",
+        "lazy-character-avatars",
+        "modulepreload-core",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "template-preload",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.19.1": {
+      "commit": "82b64a45c34facbc98ff4b9f33c067d3ccab6a17",
+      "promisedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "early-bridge",
+        "ext-js-cache-bust",
+        "lazy-character-avatars",
+        "modulepreload-core",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "persona-avatar-lazy",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "template-preload",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "verifiedPatches": [
+        "defer-heavy-init",
+        "defer-system-extensions",
+        "early-bridge",
+        "ext-js-cache-bust",
+        "lazy-character-avatars",
+        "modulepreload-core",
+        "openai-presets-lazy-client",
+        "openai-presets-lazy-server",
+        "parallel-activate-extensions",
+        "parallel-startup-init",
+        "persona-avatar-lazy",
+        "quick-reply-reuse",
+        "settings-payload-cache",
+        "st-6250-card-replace",
+        "st-wallpaper-mobile-menu",
+        "template-preload",
+        "themes-lazy-client",
+        "themes-lazy-server",
+        "world-info-reuse"
+      ],
+      "missing": []
+    }
+  }
+}

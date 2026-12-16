@@ -85,6 +85,12 @@
 `status`：`applied` / `pending` / `partial` / `conflict` / `missing`（目标文件不存在）。
 匹配是「精确文本块 + 行尾无关」；找不到原文只报冲突，不改文件；改前备份到 `backup/patches/`。
 
+源码物化模式（`/patches/group`、`/patches/mode`、`/patches/apply`、`/patches/unpark` 等）遇到
+不是当前版本官方原版、也不是我们补丁版的文件时返回 409，并带
+`conflicts:[{target,action:"required"}]`；此时预检失败、没有写任何源码。只有请求体显式带
+`replaceExternal:[目标]` 才先另存 `ROOT/backup/conflicts/` 快照，再从校验过的官方原版生成补丁版。
+前端会列出路径询问用户，取消则不重试。
+
 ## 6. 后端自更新
 
 | 接口 | 说明 |
@@ -102,7 +108,8 @@
 |---|---|
 | `POST /api/plugins/tavern-tools/uninstall` `{purge?:true}` | 成功后 `{ok:true,uninstalled:true,restarting,purged,version}`；失败 500 `{ok:false,reason:"uninstall-failed",output}` |
 
-服务端会等待清理脚本完成后才响应：先 `materialize.revertAll` 还原物化补丁，再调用对应平台的
+服务端会等待清理脚本完成后才响应：先 `materialize.revertAll(...,{allowExternal:true})` 还原我们的物化补丁，
+已是当前版本官方原版或被外部修改的文件原样跳过并报告，再调用对应平台的
 `install.sh --uninstall`（systemd/云酒馆）或 `install.mjs --uninstall`（Termux/Windows）。
 传 `purge:false` 会保留安装数据目录；面板默认发 `purge:true`。Termux 与 systemd 在响应后自动重启；
 Windows 手动模式没有自动重启通道，响应里的 `restarting:false`，需要用户手动重启酒馆。

@@ -31,6 +31,7 @@ NO_NGINX=0
 NO_CONFIG=0
 PURGE=0
 PATCHES_MODE=""
+REPLACE_EXTERNAL=""
 ASSUME_YES=0
 TAVERN_TARGET=""
 NO_RESTART=0
@@ -69,6 +70,7 @@ while [ $# -gt 0 ]; do
         --blur-token) BLUR_TOKEN="${2:?--blur-token 需要值}"; shift ;;
         --root)       ROOT="${2:?--root 需要路径}"; shift ;;
         --patches)    PATCHES_MODE="${2:?--patches 需要 status/materialized/off}"; MODE=patches; shift ;;
+        --replace-external) REPLACE_EXTERNAL="${2:?--replace-external 需要逗号分隔的目标路径}"; shift ;;
         --upgrade-tavern) MODE=upgrade-tavern ;;
         --tag)        TAVERN_TARGET="tag:$2"; shift ;;
         --branch)     TAVERN_TARGET="branch:$2"; shift ;;
@@ -135,15 +137,17 @@ patch_tool() {
 
 run_patches() {
     local mode="$1" tool
+    shift
     tool=$(patch_tool)
     [ -f "$tool" ] || die "找不到物化工具 $tool（先跑一次不带 --patches 的安装）"
     local args=(--patches "$mode" --root "$ROOT" --st "$ST")
     [ "$DRY" = 1 ] && args+=(--dry-run)
+    [ "$#" -gt 0 ] && args+=("$@")
     log "源码物化：$mode"
     if node "$tool" "${args[@]}"; then
         case "$mode" in
             materialized) ok "已写进酒馆源码（前端刷新页面生效；src/** 需要重启酒馆）" ;;
-            off)          ok "已还原成原版（刷新页面；src/** 需要重启酒馆）" ;;
+            off)          ok "源码还原流程完成（跳过项看上面报告；刷新页面，src/** 要重启酒馆）" ;;
             *)            ok "状态见上" ;;
         esac
     else
@@ -230,6 +234,11 @@ install_files() {
         if [ -d "$REPO_DIR/patches" ]; then
             mkdir -p "$ROOT/patches"
             cp -a "$REPO_DIR/patches/." "$ROOT/patches/"
+        fi
+        # 受信官方原版快照：备份损坏/丢失时按精确版本校验恢复。
+        if [ -d "$REPO_DIR/upstream" ]; then
+            mkdir -p "$ROOT/upstream"
+            cp -a "$REPO_DIR/upstream/." "$ROOT/upstream/"
         fi
         cp -a "$REPO_DIR/VERSION" "$ROOT/VERSION"
         [ -f "$REPO_DIR/README.md" ] && cp -a "$REPO_DIR/README.md" "$ROOT/README.md"
@@ -526,7 +535,7 @@ do_uninstall() {
     # 先还原物化过的酒馆源码，再删安装目录（还原要读 ROOT 里的 journal 和备份）。
     # 还原失败就中止卸载，不把改了一半的源码留在酒馆里。
     if [ -f "$(patch_tool)" ]; then
-        if ! run_patches off; then
+        if ! run_patches off --allow-external; then
             die "源码还原失败，已停止卸载（插件与数据未删）；按上面的提示处理后再试"
         fi
     else
@@ -638,9 +647,15 @@ do_upgrade_tavern() {
     dirty=$((patched + unmanaged + modified))
     if [ "$dirty" -gt 0 ]; then
         log "有 $dirty 个文件不是原版（已物化 $patched · 找不到备份 $unmanaged · 被外部改过 $modified），先还原"
-        run_patches off || die "还原失败，先别升级（看上面输出；找不到备份的文件要手工 git checkout）"
     else
         ok "没有物化残留，源码是原版"
+    fi
+    # 即使 status 把“已经是新版原版”的旧记录看成原版（dirty=0），也要跑一次对账销掉过期 journal。
+    # 只允许跳过“内容等于当前 git HEAD 官方基线”的记录；真正的外部改动仍中止升级。
+    # 未收录官方归档的新版由只读 git show HEAD:<target> 取证，不再因归档没跟上而永久挡住升级。
+    if [ -f "$tool" ]; then
+        run_patches off --allow-external --only-upstream-original \
+            || die "还原失败，先别升级（看上面输出；找不到备份/文件不明的改动先手工处理）"
     fi
 
     # 2) 确定目标
@@ -745,6 +760,14 @@ case "$MODE" in
     check)     do_check ;;
     uninstall) do_uninstall ;;
     update)    do_update ;;
-    patches)   need_root; detect_st; run_patches "$PATCHES_MODE" ;;
+    patches)
+        need_root;
+        detect_st;
+        if [ -n "$REPLACE_EXTERNAL" ]; then
+            run_patches "$PATCHES_MODE" --replace-external "$REPLACE_EXTERNAL"
+        else
+            run_patches "$PATCHES_MODE"
+        fi
+        ;;
     upgrade-tavern) do_upgrade_tavern ;;
 esac

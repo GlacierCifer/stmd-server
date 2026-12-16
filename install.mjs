@@ -322,19 +322,27 @@ if (!fs.existsSync(path.join(ST, 'data', USER))) {
 
 if (UNINSTALL) {
     // 先把物化进酒馆源码的补丁还原，再删插件。顺序不能反：还原要用 ROOT 里的 journal 和备份。
-    // 如果还原失败（文件被外部改过 / 备份缺失），宁可中止卸载，也不能留下半改过的酒馆源码。
+    // 卸载是清场：能证明不是我们的文件（新版原版/外部改动）原样跳过；真错误（缺原件/缺目标等）
+    // 由 revertAll 先整体预检、零写入中止，不能留下半改过的酒馆源码。
     const materializePath = path.join(ROOT, 'services', 'plugins', 'tavern-tools', 'materialize.mjs');
     if (fs.existsSync(materializePath)) {
         log('还原物化补丁');
         let report;
         try {
             const mod = await import(`${pathToFileURL(materializePath).href}?uninstall=${Date.now()}`);
-            report = mod.revertAll(ROOT, ST, { dryRun: DRY });
+            report = mod.revertAll(ROOT, ST, { dryRun: DRY, allowExternal: true });
         } catch (error) {
-            fail(`还原酒馆源码失败（未卸载任何东西）：${error?.message || error}`);
+            fail(`还原酒馆源码时中断（插件与目录尚未删除；可能有文件已还原，重试会按 journal 继续）：${error?.message || error}`);
         }
         if (!report?.ok) {
-            fail(`还原酒馆源码失败（未卸载任何东西）：${JSON.stringify(report?.errors || [])}`);
+            const done = report?.restored?.length || 0;
+            fail(`还原酒馆源码未完成（插件与目录尚未删除；本次已还原 ${done} 个文件，重试会继续）：${JSON.stringify(report?.errors || [])}`);
+        }
+        if (report.skippedExternal?.length) {
+            const detail = report.skippedExternal
+                .map((item) => `${item.target}（${item.source === 'upstream-original' ? '已经是新版官方原版' : '外部修改/无法证明属于我们'}）`)
+                .join('；');
+            warn(`跳过 ${report.skippedExternal.length} 个不是我们当前补丁的文件，原样保留：${detail}`);
         }
         if (report.restored?.length) ok(`已还原 ${report.restored.length} 个物化文件`);
         else ok('没有需要还原的物化文件');
@@ -381,6 +389,8 @@ if (!DRY) {
 }
 copyTree(path.join(HERE, 'services'), path.join(ROOT, 'services'));
 copyTree(path.join(HERE, 'patches'), path.join(ROOT, 'patches'));
+// 受信的官方原版快照：恢复/对账时即使本机备份坏了也能按精确版本校验回原版。
+copyTree(path.join(HERE, 'upstream'), path.join(ROOT, 'upstream'));
 // 运行时补丁引擎必须在 <ROOT>/boot（插件按 ../../../boot/engine.mjs 找它）
 copyTree(path.join(HERE, 'services', 'plugins', 'tavern-tools', 'boot'), path.join(ROOT, 'boot'));
 // 0.8.52 起实时后端从源码查看器改成控制台日志；copyTree 不会删旧文件，升级时清掉已废弃的 code-viewer。

@@ -5,7 +5,7 @@
  *   node tools/test-materialize.mjs --st D:/AI/Work/st-sandbox/SillyTavern
  *
  * 覆盖：状态三态 / dry-run 不落盘 / 物化 / 幂等 / 标记 / 行尾 / 全量还原 → git 干净 /
- *       被外部改过不覆盖 / 版本闸门拦截 / 备份缺失拒绝还原 / 关一个补丁只重放该文件。
+ *       被外部改过不覆盖 / 版本闸门拦截 / 备份损坏时从官方归档补回 / 关一个补丁只重放该文件。
  * 结束时会把源码目录还原到 git 干净状态。
  */
 import assert from 'node:assert/strict';
@@ -16,6 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { materialize, revertAll, status } from '../services/plugins/tavern-tools/materialize.mjs';
 import { applyPatch } from '../services/plugins/tavern-tools/boot/engine.mjs';
+import { loadVersion } from '../services/plugins/tavern-tools/originals.mjs';
 import * as safeFs from '../services/plugins/tavern-tools/safeFs.mjs';
 
 const argv = process.argv.slice(2);
@@ -58,11 +59,11 @@ const test = (name, fn) => queue.push({ name, fn });
 
 console.log('materialize');
 
-test('初始状态：8 个文件全是原版，版本闸门通过', () => {
+test('初始状态：全部目标文件是原版，版本闸门通过', () => {
     cleanMine();
     const result = status(ROOT, ST);
     assert.equal(result.gate.ok, true);
-    assert.equal(result.files.length, 9);
+    assert.equal(result.files.length, 10);
     assert.ok(result.files.every((f) => f.state === 'original'), JSON.stringify(result.files.map((f) => [f.target, f.state])));
 });
 
@@ -72,18 +73,18 @@ test('dry-run：只出计划，一个字节都不写', () => {
     const before = fs.readFileSync(sample, 'utf8');
     const result = materialize(ROOT, ST, { dryRun: true });
     assert.equal(result.ok, true);
-    assert.equal(result.changed.length, 9);
+    assert.equal(result.changed.length, 10);
     assert.equal(fs.readFileSync(sample, 'utf8'), before);
     assert.equal(gitClean(), true);
 });
 
-test('物化：8 个文件全改，diff 只有这 8 个文件', () => {
+test('物化：全部目标文件全改，diff 只有这些文件', () => {
     cleanMine();
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.changed.length, 9);
+    assert.equal(result.changed.length, 10);
     const diff = sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim().split('\n').filter(Boolean);
-    assert.equal(diff.length, 9, diff.join(','));
+    assert.equal(diff.length, 10, diff.join(','));
     const st = status(ROOT, ST);
     assert.ok(st.files.every((f) => f.state === 'patched'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
 });
@@ -110,7 +111,7 @@ test('幂等：再物化一次什么都不改', () => {
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true);
     assert.equal(result.changed.length, 0, JSON.stringify(result.changed));
-    assert.equal(result.skipped.length, 9);
+    assert.equal(result.skipped.length, 10);
     for (const [target, mtime] of before) {
         assert.equal(fs.statSync(path.join(ST, target)).mtimeMs, mtime, target);
     }
@@ -130,18 +131,17 @@ test('被外部改过：拒绝覆盖，文件原样不动', () => {
     fs.writeFileSync(full, backup, 'utf8');
 });
 
-test('备份缺失：拒绝还原/替换，不许"先替换再说"', () => {
+test('备份损坏：原版同名归档能补位，不阻塞卸载', () => {
     const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
     const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
     const entry = journal.files['public/script.js'];
     const backupPath = path.join(journal.backupDir, entry.backup);
     fs.rmSync(backupPath);
     const result = materialize(ROOT, ST);
-    assert.equal(result.ok, false);
-    assert.ok(result.errors.some((e) => e.reason === 'missing-backup'));
     const reverted = revertAll(ROOT, ST);
-    assert.equal(reverted.ok, false);
-    assert.ok(reverted.errors.some((e) => e.reason === 'missing-backup'));
+    assert.equal(reverted.ok, true, JSON.stringify(reverted.errors));
+    assert.equal(gitClean(), true, '官方归档与同代原版一致时应恢复干净');
+    assert.ok(reverted.restoreSources.some((x) => x.target === 'public/script.js' && x.source === 'archive'), JSON.stringify(reverted.restoreSources));
 });
 
 test('全量还原：git 必须干净、状态回到原版', () => {
@@ -149,7 +149,7 @@ test('全量还原：git 必须干净、状态回到原版', () => {
     materialize(ROOT, ST);
     const result = revertAll(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.restored.length, 9);
+    assert.equal(result.restored.length, 10);
     assert.equal(gitClean(), true, sh('git', ['-C', ST, 'status', '--porcelain'], ST));
     const st = status(ROOT, ST);
     assert.ok(st.files.every((f) => f.state === 'original'));
@@ -269,7 +269,8 @@ test('旧文件补丁模式留下的改动（无标记、无 journal）：不能
 
     const res = materialize(ROOT, ST);
     assert.equal(res.ok, false, '不能把已改过的文件当原版备份下来');
-    assert.ok(res.errors.some((e) => e.reason === 'already-materialized-without-journal' && e.target === target), JSON.stringify(res.errors));
+    assert.ok(res.errors.some((e) => e.reason === 'modified-externally' && e.target === target), JSON.stringify(res.errors));
+    assert.ok(res.conflicts.some((c) => c.target === target && c.action === 'required'), JSON.stringify(res.conflicts));
 
     // off 也不能假装成功：这种文件同样还原不了，必须列进 unmanaged 并给出处理提示
     const off = revertAll(ROOT, ST);
@@ -289,6 +290,310 @@ test('补丁替换文本含 $：不能被当成替换模式展开', () => {
     assert.equal(result.text, 'head\nconst dollar = "$& $1 $$ $`";\ntail');
 });
 
+test('安装遇到其他插件改过的文件：先报冲突；明确同意后才备份替换', () => {
+    cleanMine();
+    const target = 'public/scripts/openai.js';
+    const full = path.join(ST, target);
+    const foreign = fs.readFileSync(full, 'utf8') + '\n// 另一个插件的改动\n';
+    fs.writeFileSync(full, foreign, 'utf8');
+
+    const blocked = materialize(ROOT, ST);
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.errors.some((e) => e.target === target && e.reason === 'modified-externally'), JSON.stringify(blocked.errors));
+    assert.ok(blocked.conflicts.some((c) => c.target === target && c.action === 'required'), JSON.stringify(blocked.conflicts));
+    assert.equal(fs.readFileSync(full, 'utf8'), foreign, '没同意前不允许动冲突文件');
+    assert.equal(sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim(), target, '预检发现冲突时其它文件也不能先写');
+
+    const accepted = materialize(ROOT, ST, { replaceTargets: [target] });
+    assert.equal(accepted.ok, true, JSON.stringify(accepted.errors));
+    assert.ok(accepted.conflictBackups.some((b) => b.target === target), JSON.stringify(accepted.conflictBackups));
+    const snapshot = accepted.conflictBackups.find((b) => b.target === target);
+    assert.equal(fs.readFileSync(snapshot.path, 'utf8'), foreign, '必须保留被替换的外部版本');
+    assert.match(fs.readFileSync(full, 'utf8'), /\[stmd-patched:/);
+
+    const restored = revertAll(ROOT, ST);
+    assert.equal(restored.ok, true, JSON.stringify(restored.errors));
+    assert.equal(gitClean(), true, '卸载回官方原版；外部版本留在冲突快照中');
+    assert.equal(fs.readFileSync(snapshot.path, 'utf8'), foreign);
+});
+
+test('外部把目标截成空文件后同意替换：空冲突也必须有快照', () => {
+    cleanMine();
+    const target = 'public/scripts/openai.js';
+    fs.writeFileSync(path.join(ST, target), '', 'utf8');
+    const blocked = materialize(ROOT, ST);
+    assert.equal(blocked.ok, false);
+    assert.ok(blocked.conflicts.some((c) => c.target === target));
+    const accepted = materialize(ROOT, ST, { replaceTargets: [target] });
+    assert.equal(accepted.ok, true, JSON.stringify(accepted.errors));
+    const snapshot = accepted.conflictBackups.find((b) => b.target === target);
+    assert.ok(snapshot, '0 字节外部版本也必须留冲突快照');
+    assert.equal(fs.readFileSync(snapshot.path, 'utf8'), '');
+    assert.equal(revertAll(ROOT, ST).ok, true);
+    assert.equal(gitClean(), true);
+});
+
+test('历史补丁指纹：补丁集变化后，旧产物仍能被认成我们的并还原', () => {
+    cleanMine();
+    writeState({});
+    try {
+        assert.equal(materialize(ROOT, ST).ok, true);
+        const target = 'public/script.js';
+        const full = path.join(ST, target);
+        const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+        const oldPatched = fs.readFileSync(full, 'utf8');
+        const oldHash = JSON.parse(fs.readFileSync(journalFile, 'utf8')).files[target].patchedSha1;
+
+        writeState({ 'st-6250-card-replace': false });
+        const changed = materialize(ROOT, ST);
+        assert.equal(changed.ok, true, JSON.stringify(changed.errors));
+        const entry = JSON.parse(fs.readFileSync(journalFile, 'utf8')).files[target];
+        assert.notEqual(entry.patchedSha1, oldHash);
+        assert.ok(entry.patchedHistory.includes(oldHash), '换补丁集时必须记住旧补丁产物哈希');
+
+        // 模拟某处仍留着一份上一版我们的补丁产物（磁盘内容等于历史哈希）。
+        fs.writeFileSync(full, oldPatched, 'utf8');
+        const st = status(ROOT, ST).files.find((f) => f.target === target);
+        assert.equal(st.state, 'patched');
+        const restored = revertAll(ROOT, ST);
+        assert.equal(restored.ok, true, JSON.stringify(restored.errors));
+        assert.ok(restored.restored.includes(target));
+        assert.equal(gitClean(), true);
+    } finally {
+        writeState({});
+    }
+});
+
+test('安装后文件又被外部改写：允许卸载清场，但原样跳过且可重复执行', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const target = 'public/scripts/openai.js';
+    const full = path.join(ST, target);
+    const changed = fs.readFileSync(full, 'utf8') + '\n// 被其他来源继续改过\n';
+    fs.writeFileSync(full, changed, 'utf8');
+
+    const first = revertAll(ROOT, ST, { allowExternal: true });
+    assert.equal(first.ok, true, JSON.stringify(first.errors));
+    assert.equal(fs.readFileSync(full, 'utf8'), changed, '外部文件必须一个字节都不动');
+    assert.ok(first.skippedExternal.some((x) => x.target === target), JSON.stringify(first.skippedExternal));
+    assert.equal(first.restored.length, 9, JSON.stringify(first.restored));
+    assert.equal(sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim(), target);
+
+    const second = revertAll(ROOT, ST, { allowExternal: true });
+    assert.equal(second.ok, true, JSON.stringify(second.errors));
+    assert.equal(second.restored.length, 0);
+    assert.equal(fs.readFileSync(full, 'utf8'), changed);
+});
+
+test('正常升级把补丁覆盖成新版官方原版：卸载跳过且不拿旧备份回盖', () => {
+    cleanMine();
+    const prev = process.env.TT_ST_VERSION;
+    // 1.18.0 -> 1.19.1 有 6 个目标文件内容真的变了，才能模拟“旧补丁被新版原版覆盖”。
+    const oldSet = loadVersion(ROOT, '1.18.0');
+    assert.equal(oldSet.ok, true, oldSet.reason);
+    for (const [target, item] of Object.entries(oldSet.files)) {
+        fs.writeFileSync(path.join(ST, target), item.text, 'utf8');
+    }
+    process.env.TT_ST_VERSION = '1.18.0';
+    try {
+        const old = materialize(ROOT, ST);
+        assert.equal(old.ok, true, JSON.stringify(old.errors));
+    } finally {
+        if (prev === undefined) delete process.env.TT_ST_VERSION; else process.env.TT_ST_VERSION = prev;
+    }
+    // 用户绕过 stmd 的升级流程直接让 git 覆盖了酒馆源码；文件回到 1.19.1 官方原版。
+    sh('git', ['-C', ST, 'checkout', '--', '.'], ST);
+    assert.equal(gitClean(), true, '模拟 git 升级到 1.19.1 的干净工作区');
+
+    // 严格 off 路径（面板总开关关闭）同样应该把“已被新版官方原版覆盖”的旧记录销掉，而不是报冲突。
+    const result = revertAll(ROOT, ST);
+    assert.equal(result.ok, true, JSON.stringify({ errors: result.errors, originals: result.originals, skipped: result.skipped }));
+    assert.equal(result.restored.length, 0);
+    assert.ok(result.skippedExternal.length > 0);
+    assert.ok(result.skippedExternal.every((x) => x.source === 'upstream-original'), JSON.stringify(result.skippedExternal));
+    assert.equal(gitClean(), true, '旧备份绝不能把文件降回 1.18.0');
+});
+
+test('用户直接 git 升级后：旧记录不吓人，可直接在新版原版上重建补丁', () => {
+    cleanMine();
+    const prev = process.env.TT_ST_VERSION;
+    const oldSet = loadVersion(ROOT, '1.18.0');
+    assert.equal(oldSet.ok, true, oldSet.reason);
+    for (const [target, item] of Object.entries(oldSet.files)) {
+        fs.writeFileSync(path.join(ST, target), item.text, 'utf8');
+    }
+    process.env.TT_ST_VERSION = '1.18.0';
+    try {
+        assert.equal(materialize(ROOT, ST).ok, true);
+    } finally {
+        if (prev === undefined) delete process.env.TT_ST_VERSION; else process.env.TT_ST_VERSION = prev;
+    }
+    sh('git', ['-C', ST, 'checkout', '--', '.'], ST);
+    const st = status(ROOT, ST);
+    assert.ok(st.files.every((f) => f.state === 'original'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
+
+    const again = materialize(ROOT, ST);
+    assert.equal(again.ok, true, JSON.stringify(again.errors));
+    assert.equal(again.conflicts.length, 0);
+    assert.equal(gitClean(), false);
+    const rev = revertAll(ROOT, ST);
+    assert.equal(rev.ok, true, JSON.stringify(rev.errors));
+    assert.equal(gitClean(), true);
+});
+
+test('备份区整个丢失/损坏：由官方归档重算认领自己的产物并恢复', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    fs.rmSync(path.join(ROOT, 'backup'), { recursive: true, force: true });
+    const result = revertAll(ROOT, ST, { allowExternal: true });
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.equal(result.restored.length, 10, JSON.stringify(result.restored));
+    assert.ok(result.restoreSources.every((x) => x.source === 'archive'), JSON.stringify(result.restoreSources));
+    assert.equal(gitClean(), true);
+});
+
+test('journal 本身损坏：仍能由官方原版精确重算并找回我们的产物', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    fs.writeFileSync(path.join(ROOT, 'backup', 'materialized', 'journal.json'), '{ 这不是 JSON', 'utf8');
+    const result = revertAll(ROOT, ST, { allowExternal: true });
+    assert.equal(result.ok, true, JSON.stringify(result.errors));
+    assert.equal(result.restored.length, 10);
+    assert.equal(gitClean(), true);
+});
+
+test('旧 journal 无代际字段的 entry 不会被顶层新版本伪造为同代', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    for (const entry of Object.values(journal.files)) delete entry.baselineVersion;
+    journal.stVersion = '1.18.0'; // 模拟老版本 0.8.59 写出的、entry 没有代际字段的 v1 journal
+    fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8');
+
+    const skipped = materialize(ROOT, ST, { only: ['public/index.html'] });
+    assert.equal(skipped.ok, true, JSON.stringify(skipped.errors));
+    const after = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    assert.equal(after.stVersion, '1.19.1');
+    assert.ok(Object.values(after.files).every((entry) => entry.baselineVersion === undefined), '不能把缺代际的旧 entry 固化成新版本');
+    const restored = revertAll(ROOT, ST);
+    assert.equal(restored.ok, true, JSON.stringify(restored.errors));
+    assert.equal(gitClean(), true);
+});
+
+test('旧代码已污染的 journal：旧备份哈希对不上当前官方原版时拒绝降级回盖', () => {
+    cleanMine();
+    const oldSet = loadVersion(ROOT, '1.18.0');
+    for (const [target, item] of Object.entries(oldSet.files)) {
+        fs.writeFileSync(path.join(ST, target), item.text, 'utf8');
+    }
+    const prev = process.env.TT_ST_VERSION;
+    process.env.TT_ST_VERSION = '1.18.0';
+    try {
+        assert.equal(materialize(ROOT, ST).ok, true);
+    } finally {
+        if (prev === undefined) delete process.env.TT_ST_VERSION; else process.env.TT_ST_VERSION = prev;
+    }
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    for (const entry of Object.values(journal.files)) delete entry.baselineVersion;
+    journal.stVersion = '1.19.1'; // 旧代码把顶层写成了新版本，但每项原备份还是 1.18.0 的
+    fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8');
+    const before = new Map(Object.keys(journal.files).map((t) => [t, fs.readFileSync(path.join(ST, t), 'utf8')]));
+    const result = revertAll(ROOT, ST);
+    assert.equal(result.ok, false, '不能把 1.18.0 备份当成 1.19.1 原版');
+    assert.ok(result.errors.some((e) => e.reason === 'baseline-unverified'), JSON.stringify(result.errors));
+    for (const [t, text] of before) assert.equal(fs.readFileSync(path.join(ST, t), 'utf8'), text, `${t} 不应被旧备份回盖`);
+});
+
+test('酒馆升级预检：只跳过“当前新版官方原版”，真正外部改动仍拦住且零写入', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const target = 'public/scripts/openai.js';
+    const full = path.join(ST, target);
+    const changed = fs.readFileSync(full, 'utf8') + '\n// external before upgrade\n';
+    fs.writeFileSync(full, changed, 'utf8');
+    const result = revertAll(ROOT, ST, { allowExternal: true, onlyUpstreamOriginal: true });
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((e) => e.target === target && e.reason === 'modified-externally'), JSON.stringify(result.errors));
+    assert.equal(fs.readFileSync(full, 'utf8'), changed);
+    const after = status(ROOT, ST).files;
+    assert.equal(after.filter((f) => f.state === 'patched').length, 9, '有真冲突时不能先把其它文件还原');
+    assert.equal(after.find((f) => f.target === target).state, 'modified');
+});
+
+test('归档不可用但 HEAD 是当前版本官方标签：只读 git HEAD 仍能识别原版，升级预检不误挡', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    // 模拟旧 journal 记录的是旧版另一组哈希，当前文件已经是新提交里的干净内容。
+    for (const entry of Object.values(journal.files)) {
+        entry.originalSha1 = '0'.repeat(40);
+        entry.patchedSha1 = '1'.repeat(40);
+        entry.patchedHistory = [];
+    }
+    fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8');
+    // 新版本的工作区内容来自另一个提交，不等于旧 journal 的补丁输出。
+    sh('git', ['-C', ST, 'checkout', '--', '.'], ST);
+    fs.mkdirSync(path.join(ROOT, 'upstream'), { recursive: true });
+    fs.writeFileSync(path.join(ROOT, 'upstream', 'index.json'), '{}', 'utf8');
+    try {
+        const st = status(ROOT, ST);
+        assert.ok(st.files.every((f) => f.state === 'original' && f.upstreamOriginal), JSON.stringify(st.files.map((f) => [f.target, f.state])));
+        const result = revertAll(ROOT, ST, { allowExternal: true, onlyUpstreamOriginal: true });
+        assert.equal(result.ok, true, JSON.stringify(result.errors));
+        assert.equal(result.restored.length, 0);
+        assert.equal(result.skippedExternal.length, 10, JSON.stringify(result.skippedExternal));
+        assert.ok(result.skippedExternal.every((x) => x.source === 'upstream-original'));
+    } finally {
+        fs.rmSync(path.join(ROOT, 'upstream'), { recursive: true, force: true });
+    }
+});
+
+test('归档缺失时，干净工作区可用只读 git HEAD 作为安装基线', () => {
+    cleanMine();
+    fs.mkdirSync(path.join(ROOT, 'upstream'), { recursive: true });
+    fs.writeFileSync(path.join(ROOT, 'upstream', 'index.json'), '{}', 'utf8');
+    try {
+        const result = materialize(ROOT, ST);
+        assert.equal(result.ok, true, JSON.stringify(result.errors));
+        assert.ok(result.originals.error, '应报告归档不可用而改用 Git 基线');
+        assert.equal(gitClean(), false);
+    } finally {
+        fs.rmSync(path.join(ROOT, 'upstream'), { recursive: true, force: true });
+    }
+});
+
+test('预检有真错误时一个文件也不还原（不再半还原后报失败）', () => {
+    cleanMine();
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    const target = 'public/script.js';
+    fs.rmSync(path.join(journal.backupDir, journal.files[target].backup));
+    fs.mkdirSync(path.join(ROOT, 'upstream'), { recursive: true });
+    fs.writeFileSync(path.join(ROOT, 'upstream', 'index.json'), '{}', { encoding: 'utf8' });
+    const before = new Map(Object.keys(journal.files).map((t) => [t, fs.readFileSync(path.join(ST, t), 'utf8')]));
+    const gitDir = path.join(ST, '.git');
+    const hiddenGit = path.join(ST, '.git-hidden-for-test');
+    fs.renameSync(gitDir, hiddenGit);
+    let result;
+    try {
+        result = revertAll(ROOT, ST, { allowExternal: true });
+    } finally {
+        fs.renameSync(hiddenGit, gitDir);
+    }
+    try {
+        assert.equal(result.ok, false);
+        assert.ok(result.errors.some((e) => e.target === target && e.reason === 'missing-backup'), JSON.stringify(result.errors));
+        for (const [t, text] of before) assert.equal(fs.readFileSync(path.join(ST, t), 'utf8'), text, `${t} 不应被预先还原`);
+        assert.equal(status(ROOT, ST).files.find((f) => f.target === target).state, 'patched');
+    } finally {
+        fs.rmSync(path.join(ROOT, 'upstream'), { recursive: true, force: true });
+    }
+});
+
 for (const item of queue) {
     try {
         await item.fn();
@@ -303,5 +608,3 @@ for (const item of queue) {
 cleanMine();
 fs.rmSync(ROOT, { recursive: true, force: true });
 console.log(`\n${passed}/${queue.length} 项通过`);
-
-
