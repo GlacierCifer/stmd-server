@@ -238,6 +238,8 @@ node stmd-server\install.mjs
   先 `cd` 到酒馆根目录，或 `node /path/to/stmd-server/install.mjs --st /path/to/SillyTavern`。
 - `git clone` 失败时不要接着跑安装器；用 `git clone ... && node ...` 让后一步只在 clone 成功后才执行。
   如果 `stmd-server` 已存在且非空，不要往里面重复 clone：检查它是不是旧仓库，或者换目录 clone 后用 `--st` 指路。
+- 如果 `stmd-server` 目录存在且带 `.git`，但缺少 `VERSION` / `install.mjs`（首次克隆被中断），
+  最新一键脚本会自动把它改名为 `stmd-server.old-<时间戳>` 后重新克隆；体检报告也会把这种半成品标成错误，不再误报正常。
 - 更新前端时不要硬编码 `git -C data/default-user/extensions/...`：全局安装位于
   `<ST>/public/scripts/extensions/third-party/ST-Model-Display`，多用户安装位于各自的 `data/<用户>/extensions/`，
   直接让酒馆扩展管理器判断路径最稳。

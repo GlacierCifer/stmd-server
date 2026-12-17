@@ -377,8 +377,12 @@ clone_repo() {
     fi
     say "  · 直连 GitHub 没成功，自动换 Git 镜像重试（可能还需等一会）…"
     rm -rf "$dest"
-    timeout -k 5 180 git clone --depth 1 "$url2" "$dest" >>"$LOG" 2>&1
-    say "  ✓ ${label} 已从镜像获取"
+    if timeout -k 5 180 git clone --depth 1 "$url2" "$dest" >>"$LOG" 2>&1; then
+        say "  ✓ ${label} 已从镜像获取"
+        return 0
+    fi
+    rm -rf "$dest"
+    fail "${label} 从 GitHub 和镜像都没拉下来（网络中断或超时）。请看日志：$LOG" 1 "git clone"
 }
 
 pull_repo() {
@@ -389,16 +393,23 @@ pull_repo() {
         return 0
     fi
     say "  · 直连更新没成功，自动换 Git 镜像重试（可能还需等一会）…"
-    timeout -k 5 180 git -C "$dir" -c "remote.origin.url=$mirror" pull --ff-only >>"$LOG" 2>&1
-    say "  ✓ ${label} 已从镜像更新"
+    if timeout -k 5 180 git -C "$dir" -c "remote.origin.url=$mirror" pull --ff-only >>"$LOG" 2>&1; then
+        say "  ✓ ${label} 已从镜像更新"
+        return 0
+    fi
+    fail "${label} 直连和镜像都没更新成功（旧版本没有动）。请看日志：$LOG" 1 "git pull --ff-only"
 }
 
 step "拉取/更新后端源码（stmd-server）"
-if [ -d "$REPO/.git" ]; then
+if [ -d "$REPO/.git" ] && [ -f "$REPO/install.mjs" ] && [ -f "$REPO/VERSION" ]; then
     pull_repo "$REPO" "$STMD_MIRROR" "后端源码"
-elif [ -d "$REPO" ]; then
+elif [ -e "$REPO" ]; then
     BACKUP="${REPO}.old-$(date +%Y%m%d-%H%M%S)"
-    say "  · 发现旧源码目录但不是 git 仓库，先改名保留：$BACKUP"
+    if [ -d "$REPO/.git" ]; then
+        say "  · 发现源码仓库不完整（缺少 install.mjs 或 VERSION，可能是上次克隆被中断），先改名保留：$BACKUP"
+    else
+        say "  · 发现旧源码目录但不是 git 仓库，先改名保留：$BACKUP"
+    fi
     mv "$REPO" "$BACKUP"
     clone_repo "$STMD_GITHUB" "$STMD_MIRROR" "$REPO" "后端源码"
 else

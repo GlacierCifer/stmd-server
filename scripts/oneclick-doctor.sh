@@ -243,9 +243,13 @@ fi
 
 if [ -d "$REPO/.git" ]; then
     rrepo="$(tr -d '[:space:]' < "$REPO/VERSION" 2>/dev/null || true)"
-    ok "后端源码仓库：$REPO（VERSION ${rrepo:-?}）"
-    if [ -n "${rver:-}" ] && [ -n "$rrepo" ] && [ "$rver" != "$rrepo" ]; then
-        warn "已装后端版本 $rver 与源码 VERSION $rrepo 不一致 → 重跑一键脚本"
+    if [ -n "$rrepo" ] && [ -f "$REPO/install.mjs" ]; then
+        ok "后端源码仓库：$REPO（VERSION $rrepo）"
+        if [ -n "${rver:-}" ] && [ "$rver" != "$rrepo" ]; then
+            warn "已装后端版本 $rver 与源码 VERSION $rrepo 不一致 → 重跑一键脚本"
+        fi
+    else
+        bad "后端源码仓库不完整（有 .git 但缺少 VERSION 或 install.mjs，通常是首次拉取中断）；重跑最新一键脚本会自动备份旧目录并重新克隆"
     fi
 elif [ -d "$REPO" ]; then
     warn "后端源码目录存在但不是 git 仓库：$REPO（更新会卡住）"
