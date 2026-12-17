@@ -194,28 +194,67 @@ function Test-RepoComplete {
     return $true
 }
 
+function Remove-OldRepoBackups {
+    param([string]$Repo, [int]$Keep = 3)
+    $parent = Split-Path -Parent $Repo
+    $leaf = Split-Path -Leaf $Repo
+    $backups = @(Get-ChildItem -LiteralPath $parent -Directory -Filter "$leaf.old-*" -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+    if ($backups.Count -le $Keep) { return }
+    foreach ($old in ($backups | Select-Object -Skip $Keep)) {
+        Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        Say "  · 清理更旧的仓库备份（只保留最新 $Keep 份）：$($old.FullName)"
+    }
+}
+
+function Backup-RepoDirectory {
+    param([string]$Repo)
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $bak = "$Repo.old-$stamp"
+    $n = 1
+    while (Test-Path -LiteralPath $bak) { $bak = "$Repo.old-$stamp-$n"; $n++ }
+    Move-Item -LiteralPath $Repo -Destination $bak
+    Remove-OldRepoBackups -Repo $Repo -Keep 3
+    return $bak
+}
+
+function Test-RepoPullSafe {
+    param([string]$Repo)
+    $dirty = Invoke-Capture -File 'git' -ArgumentList @('-C', $Repo, 'status', '--porcelain')
+    if ($dirty.Code -ne 0 -or $dirty.Output.Trim()) { return $false }
+    $ahead = Invoke-Capture -File 'git' -ArgumentList @('-C', $Repo, 'rev-list', '--count', '@{u}..HEAD')
+    if ($ahead.Code -ne 0 -or $ahead.Output.Trim() -ne '0') { return $false }
+    return $true
+}
+
 function Install-FrontClone([string]$Dest) {
     Invoke-RepoGit '前端小美化集' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/ST-Model-Display.git', $Dest) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', $Dest) -CleanupPath $Dest
 }
 
 function Update-Or-CloneBackend([string]$Root, [string]$Repo) {
     $required = @('install.mjs', 'install.sh', 'VERSION', 'services\plugins\tavern-tools\index.mjs', 'services\plugins\tavern-avatar\index.mjs')
-    if ((Test-Path -LiteralPath $Repo) -and -not (Test-RepoComplete $Repo $required)) {
-        $bak = "$Repo.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-        if (Test-Path -LiteralPath (Join-Path $Repo '.git')) {
-            Say "  · 源码仓库不完整（Git 损坏或缺少关键文件，可能是上次克隆被中断），先改名保留：$bak"
-        } else {
-            Say "  · 旧源码目录不是 git 仓库，先改名保留：$bak"
+    Remove-OldRepoBackups -Repo $Repo -Keep 3
+    if (Test-Path -LiteralPath $Repo) {
+        $problem = ''
+        if (-not (Test-RepoComplete $Repo $required)) {
+            if (Test-Path -LiteralPath (Join-Path $Repo '.git')) {
+                $problem = '后端源码仓库不完整（Git 损坏或缺少关键文件，可能是上次克隆被中断）'
+            } else {
+                $problem = '旧源码目录不是 git 仓库'
+            }
+        } elseif (-not (Test-RepoPullSafe $Repo)) {
+            $problem = '后端源码有本地改动或未推送提交'
         }
-        Move-Item -LiteralPath $Repo -Destination $bak
+        if ($problem) {
+            $bak = Backup-RepoDirectory $Repo
+            Say "  · $problem，已备份原目录并准备重新拉取最新版本：$bak（同一目录只保留最新 3 份备份）"
+        }
     }
     if (Test-Path -LiteralPath $Repo) {
         Say '  · 检测到旧后端源码，直接更新（不会重新 clone）…'
         Invoke-RepoGit '后端源码' @('-C', $Repo, 'pull', '--ff-only') @('-C', $Repo, '-c', 'remote.origin.url=https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', 'pull', '--ff-only')
         if (-not (Test-RepoComplete $Repo $required)) {
-            $bak = "$Repo.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-            Say "  · 更新后源码仍不完整（缺关键文件或 Git 检出损坏），先改名保留再重新克隆：$bak"
-            Move-Item -LiteralPath $Repo -Destination $bak
+            $bak = Backup-RepoDirectory $Repo
+            Say "  · 更新后源码仍不完整（缺关键文件或 Git 检出损坏），已备份并重新克隆：$bak"
             Invoke-RepoGit '后端源码' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/stmd-server.git', $Repo) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', $Repo) -CleanupPath $Repo
         }
     } else {
@@ -252,8 +291,19 @@ function Update-Or-CloneFront([string]$Root) {
         }
         return
     }
+    foreach ($existing in $uniq) { Remove-OldRepoBackups -Repo $existing -Keep 3 }
     foreach ($d in $uniq) {
-        if (Test-RepoComplete $d $required) {
+        $complete = Test-RepoComplete $d $required
+        if ($complete -and -not (Test-RepoPullSafe $d)) {
+            $bak = Backup-RepoDirectory $d
+            Say "  · 前端有本地改动或未推送提交，已备份原目录并重新拉取最新版本：$bak（同一目录只保留最新 3 份备份）"
+            Install-FrontClone $d
+            if (-not (Test-RepoComplete $d $required)) {
+                throw '前端源码已拉取，但仍缺少 manifest.json / bundle.js / style.css。请把日志发给发布者。'
+            }
+            continue
+        }
+        if ($complete) {
             Say '  · 检测到旧前端小美化集，直接更新…'
             Invoke-RepoGit '前端小美化集' @('-C', $d, 'pull', '--ff-only') @('-C', $d, '-c', 'remote.origin.url=https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', 'pull', '--ff-only')
         }
@@ -263,13 +313,13 @@ function Update-Or-CloneFront([string]$Root) {
             if (-not (Test-Path -LiteralPath (Join-Path $d $rel) -PathType Leaf)) { $fileComplete = $false }
         }
         if ((Test-Path -LiteralPath (Join-Path $d '.git')) -or -not $fileComplete) {
-            $bak = "$d.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
             if (Test-Path -LiteralPath (Join-Path $d '.git')) {
-                Say "  · 前端源码仓库不完整（Git 损坏或缺少关键文件），先改名保留再重新克隆：$bak"
+                $why = '前端源码仓库不完整（Git 损坏或缺少关键文件）'
             } else {
-                Say "  · 前端目录不完整且不是 git 安装，先改名保留再重新克隆：$bak"
+                $why = '前端目录不完整且不是 git 安装'
             }
-            Move-Item -LiteralPath $d -Destination $bak
+            $bak = Backup-RepoDirectory $d
+            Say "  · $why，已备份并重新拉取最新版本：$bak（同一目录只保留最新 3 份备份）"
             Install-FrontClone $d
             if (-not (Test-RepoComplete $d $required)) {
                 throw '前端源码已拉取，但仍缺少 manifest.json / bundle.js / style.css。请把日志发给发布者。'

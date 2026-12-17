@@ -243,6 +243,8 @@ node stmd-server\install.mjs
   `stmd-server.old-<时间戳>` 后重新克隆；体检报告也会把这种半成品标成错误，不再误报正常。
 - 一键脚本也检查前端扩展的 `manifest.json` / `bundle.js` / `style.css`：Git 安装或非 Git 目录残缺时会备份旧目录并重拉最新；
   文件完整的非 Git 旧前端不擅自动，只提示去扩展管理器更新。
+- 本地源码有手工修改、未跟踪文件、未推送提交或分支异常时，也先整目录备份再重拉最新，不直接覆盖；
+  同一路径只保留最新 3 份 `.old-<时间戳>` 自动备份（后端和各份前端分别计数），更旧的自动清理。
 - 更新前端时不要硬编码 `git -C data/default-user/extensions/...`：全局安装位于
   `<ST>/public/scripts/extensions/third-party/ST-Model-Display`，多用户安装位于各自的 `data/<用户>/extensions/`，
   直接让酒馆扩展管理器判断路径最稳。

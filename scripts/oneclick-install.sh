@@ -414,24 +414,63 @@ repo_worktree_ok() {
     return 0
 }
 
+prune_repo_backups() {
+    local base="$1" keep="${2:-3}" remove i
+    local -a backups=()
+    shopt -s nullglob
+    backups=("${base}.old-"*)
+    shopt -u nullglob
+    remove=$(( ${#backups[@]} - keep ))
+    [ "$remove" -gt 0 ] || return 0
+    for ((i=0; i<remove; i++)); do
+        [ -e "${backups[$i]}" ] || continue
+        rm -rf -- "${backups[$i]}"
+        say "  · 清理更旧的仓库备份（只保留最新 $keep 份）：${backups[$i]}"
+    done
+}
+
+repo_backup_dir() {
+    local dir="$1"
+    REPO_BACKUP="${dir}.old-$(date +%Y%m%d-%H%M%S)"
+    if [ -e "$REPO_BACKUP" ]; then
+        REPO_BACKUP="${REPO_BACKUP}-$$"
+    fi
+    mv "$dir" "$REPO_BACKUP"
+    prune_repo_backups "$dir" 3
+}
+
+repo_pull_safe() {
+    local dir="$1" dirty ahead
+    dirty="$(git -C "$dir" status --porcelain 2>/dev/null || true)"
+    [ -z "$dirty" ] || return 1
+    ahead="$(git -C "$dir" rev-list --count '@{u}..HEAD' 2>/dev/null || true)"
+    [ "$ahead" = 0 ] || return 1
+    return 0
+}
+
 step "拉取/更新后端源码（stmd-server）"
 BACKEND_REQUIRED=(install.mjs install.sh VERSION services/plugins/tavern-tools/index.mjs services/plugins/tavern-avatar/index.mjs)
-if repo_worktree_ok "$REPO" "${BACKEND_REQUIRED[@]}"; then
+prune_repo_backups "$REPO" 3
+if repo_worktree_ok "$REPO" "${BACKEND_REQUIRED[@]}" && repo_pull_safe "$REPO"; then
     pull_repo "$REPO" "$STMD_MIRROR" "后端源码"
     if ! repo_worktree_ok "$REPO" "${BACKEND_REQUIRED[@]}"; then
-        BACKUP="${REPO}.old-$(date +%Y%m%d-%H%M%S)"
-        say "  · 更新后源码仍不完整（缺关键文件或 Git 检出损坏），改名保留并重新克隆：$BACKUP"
-        mv "$REPO" "$BACKUP"
+        say "  · 更新后源码仍不完整（缺关键文件或 Git 检出损坏），先备份再重新克隆…"
+        repo_backup_dir "$REPO"
+        say "    → 备份：$REPO_BACKUP"
         clone_repo "$STMD_GITHUB" "$STMD_MIRROR" "$REPO" "后端源码"
     fi
 elif [ -e "$REPO" ]; then
-    BACKUP="${REPO}.old-$(date +%Y%m%d-%H%M%S)"
     if [ -d "$REPO/.git" ]; then
-        say "  · 发现源码仓库不完整（Git 损坏或缺少关键文件，可能是上次克隆被中断），先改名保留：$BACKUP"
+        if repo_worktree_ok "$REPO" "${BACKEND_REQUIRED[@]}"; then
+            say "  · 后端源码有本地改动或未推送提交，先备份原目录，再重新拉取最新版本…"
+        else
+            say "  · 发现源码仓库不完整（Git 损坏或缺少关键文件，可能是上次克隆被中断），先备份再重新拉取最新版本…"
+        fi
     else
-        say "  · 发现旧源码目录但不是 git 仓库，先改名保留：$BACKUP"
+        say "  · 发现旧源码目录但不是 git 仓库，先备份再重新拉取最新版本…"
     fi
-    mv "$REPO" "$BACKUP"
+    repo_backup_dir "$REPO"
+    say "    → 备份：$REPO_BACKUP（同一目录只保留最新 3 份备份）"
     clone_repo "$STMD_GITHUB" "$STMD_MIRROR" "$REPO" "后端源码"
 else
     clone_repo "$STMD_GITHUB" "$STMD_MIRROR" "$REPO" "后端源码"
@@ -500,6 +539,9 @@ for d in "$ST"/data/*/extensions/ST-Model-Display; do
         front_paths+=("$d")
     fi
 done
+for d in "${front_paths[@]}"; do
+    prune_repo_backups "$d" 3
+done
 
 step "更新/安装前端「小美化集」"
 FRONT_REQUIRED=(manifest.json bundle.js style.css)
@@ -513,9 +555,9 @@ front_files_ok() {
 }
 reinstall_front_dir() {
     local dir="$1" why="$2"
-    local backup="${dir}.old-$(date +%Y%m%d-%H%M%S)"
-    say "  · ${why}，先改名保留：$backup"
-    mv "$dir" "$backup"
+    say "  · ${why}，先备份再重新拉取最新版本…"
+    repo_backup_dir "$dir"
+    say "    → 备份：$REPO_BACKUP（同一目录只保留最新 3 份备份）"
     clone_repo "$FRONT_GITHUB" "$FRONT_MIRROR" "$dir" "前端小美化集"
     repo_worktree_ok "$dir" "${FRONT_REQUIRED[@]}" || fail "前端源码已拉取，但仍缺少 manifest.json / bundle.js / style.css。请把日志发给发布者。" 2
 }
@@ -525,13 +567,17 @@ if [ ${#front_paths[@]} -eq 0 ]; then
     repo_worktree_ok "$ST/data/default-user/extensions/ST-Model-Display" "${FRONT_REQUIRED[@]}" || fail "前端源码已拉取，但仍缺少 manifest.json / bundle.js / style.css。请把日志发给发布者。" 2
 else
     for d in "${front_paths[@]}"; do
-        if repo_worktree_ok "$d" "${FRONT_REQUIRED[@]}"; then
+        if repo_worktree_ok "$d" "${FRONT_REQUIRED[@]}" && repo_pull_safe "$d"; then
             pull_repo "$d" "$FRONT_MIRROR" "前端小美化集"
             if ! repo_worktree_ok "$d" "${FRONT_REQUIRED[@]}"; then
                 reinstall_front_dir "$d" "前端更新后仍不完整（缺关键文件或 Git 检出损坏）"
             fi
         elif [ -d "$d/.git" ]; then
-            reinstall_front_dir "$d" "前端源码仓库不完整（Git 损坏或缺少关键文件）"
+            if repo_worktree_ok "$d" "${FRONT_REQUIRED[@]}"; then
+                reinstall_front_dir "$d" "前端有本地改动或未推送提交"
+            else
+                reinstall_front_dir "$d" "前端源码仓库不完整（Git 损坏或缺少关键文件）"
+            fi
         elif front_files_ok "$d" "${FRONT_REQUIRED[@]}"; then
             say "  ⚠ 这个前端目录文件完整但不是 git 安装，脚本不改它：$d（请在酒馆扩展管理器里更新）"
         else
