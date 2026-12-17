@@ -1,4 +1,4 @@
-﻿<#
+<#
 小美化集 · Windows 一键安装 / 更新（PowerShell）
 
 用法（在酒馆根目录的 PowerShell 里运行，或者让脚本自动找）：
@@ -176,22 +176,59 @@ function Invoke-RepoGit {
     Say "  ✓ $Label 已从 Git 镜像获取"
 }
 
+function Test-RepoComplete {
+    param(
+        [Parameter(Mandatory = $true)][string]$Repo,
+        [Parameter(Mandatory = $true)][string[]]$Required
+    )
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo '.git'))) { return $false }
+    $head = Invoke-Capture -File 'git' -ArgumentList @('-C', $Repo, 'rev-parse', '--verify', 'HEAD')
+    if ($head.Code -ne 0) { return $false }
+    $inside = Invoke-Capture -File 'git' -ArgumentList @('-C', $Repo, 'rev-parse', '--is-inside-work-tree')
+    if ($inside.Code -ne 0) { return $false }
+    $deleted = Invoke-Capture -File 'git' -ArgumentList @('-C', $Repo, 'ls-files', '-d')
+    if ($deleted.Code -ne 0 -or $deleted.Output.Trim()) { return $false }
+    foreach ($rel in $Required) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Repo $rel) -PathType Leaf)) { return $false }
+    }
+    return $true
+}
+
+function Install-FrontClone([string]$Dest) {
+    Invoke-RepoGit '前端小美化集' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/ST-Model-Display.git', $Dest) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', $Dest) -CleanupPath $Dest
+}
+
 function Update-Or-CloneBackend([string]$Root, [string]$Repo) {
-    if ((Test-Path -LiteralPath $Repo) -and -not (Test-Path -LiteralPath (Join-Path $Repo '.git'))) {
+    $required = @('install.mjs', 'install.sh', 'VERSION', 'services\plugins\tavern-tools\index.mjs', 'services\plugins\tavern-avatar\index.mjs')
+    if ((Test-Path -LiteralPath $Repo) -and -not (Test-RepoComplete $Repo $required)) {
         $bak = "$Repo.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
-        Say "  · 旧源码目录不是 git 仓库，先改名保留：$bak"
+        if (Test-Path -LiteralPath (Join-Path $Repo '.git')) {
+            Say "  · 源码仓库不完整（Git 损坏或缺少关键文件，可能是上次克隆被中断），先改名保留：$bak"
+        } else {
+            Say "  · 旧源码目录不是 git 仓库，先改名保留：$bak"
+        }
         Move-Item -LiteralPath $Repo -Destination $bak
     }
     if (Test-Path -LiteralPath $Repo) {
         Say '  · 检测到旧后端源码，直接更新（不会重新 clone）…'
         Invoke-RepoGit '后端源码' @('-C', $Repo, 'pull', '--ff-only') @('-C', $Repo, '-c', 'remote.origin.url=https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', 'pull', '--ff-only')
+        if (-not (Test-RepoComplete $Repo $required)) {
+            $bak = "$Repo.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            Say "  · 更新后源码仍不完整（缺关键文件或 Git 检出损坏），先改名保留再重新克隆：$bak"
+            Move-Item -LiteralPath $Repo -Destination $bak
+            Invoke-RepoGit '后端源码' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/stmd-server.git', $Repo) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', $Repo) -CleanupPath $Repo
+        }
     } else {
         Say '  · 没有旧源码，首次拉取后端…'
         Invoke-RepoGit '后端源码' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/stmd-server.git', $Repo) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/stmd-server.git', $Repo) -CleanupPath $Repo
     }
+    if (-not (Test-RepoComplete $Repo $required)) {
+        throw '后端源码已拉取，但仍缺少 install.mjs / VERSION / 内置插件等关键文件。请把这一屏和日志发给发布者。'
+    }
 }
 
 function Update-Or-CloneFront([string]$Root) {
+    $required = @('manifest.json', 'bundle.js', 'style.css')
     $dirs = New-Object System.Collections.Generic.List[string]
     $global = Join-Path $Root 'public\scripts\extensions\third-party\ST-Model-Display'
     if (Test-Path -LiteralPath $global -PathType Container) { $dirs.Add($global) }
@@ -209,15 +246,36 @@ function Update-Or-CloneFront([string]$Root) {
         $dest = Join-Path $Root 'data\default-user\extensions\ST-Model-Display'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
         Say '  · 首次安装前端小美化集…'
-        Invoke-RepoGit '前端小美化集' @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://github.com/GlacierCifer/ST-Model-Display.git', $dest) @('-c', 'http.lowSpeedLimit=1000', '-c', 'http.lowSpeedTime=20', 'clone', '--depth', '1', 'https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', $dest) -CleanupPath $dest
+        Install-FrontClone $dest
+        if (-not (Test-RepoComplete $dest $required)) {
+            throw '前端源码已拉取，但仍缺少 manifest.json / bundle.js / style.css。请把日志发给发布者。'
+        }
         return
     }
     foreach ($d in $uniq) {
-        if (Test-Path -LiteralPath (Join-Path $d '.git')) {
+        if (Test-RepoComplete $d $required) {
             Say '  · 检测到旧前端小美化集，直接更新…'
             Invoke-RepoGit '前端小美化集' @('-C', $d, 'pull', '--ff-only') @('-C', $d, '-c', 'remote.origin.url=https://gh.catmak.name/github.com/GlacierCifer/ST-Model-Display.git', 'pull', '--ff-only')
+        }
+        if (Test-RepoComplete $d $required) { continue }
+        $fileComplete = $true
+        foreach ($rel in $required) {
+            if (-not (Test-Path -LiteralPath (Join-Path $d $rel) -PathType Leaf)) { $fileComplete = $false }
+        }
+        if ((Test-Path -LiteralPath (Join-Path $d '.git')) -or -not $fileComplete) {
+            $bak = "$d.old-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            if (Test-Path -LiteralPath (Join-Path $d '.git')) {
+                Say "  · 前端源码仓库不完整（Git 损坏或缺少关键文件），先改名保留再重新克隆：$bak"
+            } else {
+                Say "  · 前端目录不完整且不是 git 安装，先改名保留再重新克隆：$bak"
+            }
+            Move-Item -LiteralPath $d -Destination $bak
+            Install-FrontClone $d
+            if (-not (Test-RepoComplete $d $required)) {
+                throw '前端源码已拉取，但仍缺少 manifest.json / bundle.js / style.css。请把日志发给发布者。'
+            }
         } else {
-            Say "  ⚠ 这个前端目录不是 git 安装，脚本不改它：$d（请在酒馆扩展管理器里更新）"
+            Say "  ⚠ 这个前端目录文件完整但不是 git 安装，脚本不改它：$d（请在酒馆扩展管理器里更新）"
         }
     }
 }

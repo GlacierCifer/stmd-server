@@ -1,4 +1,4 @@
-﻿# 小美化集 · Windows 一键体检（只读诊断，不改任何东西）
+# 小美化集 · Windows 一键体检（只读诊断，不改任何东西）
 #
 # 用法（在酒馆文件夹的 PowerShell 里，或让脚本自己找）：
 #   irm 脚本地址 | iex
@@ -237,8 +237,12 @@ function Invoke-Doctor {
     if (Test-Path -LiteralPath (Join-Path $Repo '.git')) {
         $rrepo = ''
         if (Test-Path -LiteralPath (Join-Path $Repo 'VERSION')) { $rrepo = (Get-Content -LiteralPath (Join-Path $Repo 'VERSION') -Raw -Encoding UTF8).Trim() }
-        Ok "后端源码仓库：$Repo（VERSION $rrepo）"
-        if ($rver -and $rrepo -and $rver -ne $rrepo) { Warn "已装后端版本 $rver 与源码 VERSION $rrepo 不一致 → 重跑一键脚本" }
+        if ($rrepo -and (Test-Path -LiteralPath (Join-Path $Repo 'install.mjs'))) {
+            Ok "后端源码仓库：$Repo（VERSION $rrepo）"
+            if ($rver -and $rver -ne $rrepo) { Warn "已装后端版本 $rver 与源码 VERSION $rrepo 不一致 → 重跑一键脚本" }
+        } else {
+            Bad '后端源码仓库不完整（有 .git 但缺少 VERSION 或 install.mjs，通常是首次拉取中断）；重跑最新一键脚本会自动备份旧目录并重新克隆'
+        }
     } elseif (Test-Path -LiteralPath $Repo) {
         Warn "后端源码目录存在但不是 git 仓库：$Repo（更新会卡住）"
     } else {

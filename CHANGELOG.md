@@ -1,3 +1,15 @@
+## 0.8.68 — 2026-12-17
+
+### 一键脚本加入本机完整性检测（Android/Linux shell 与 Windows PowerShell 同版）
+- 后端源码仓库在更新前检查：Git 仓库可用、HEAD 有效、没有缺失的已跟踪文件，并确认 `install.mjs`、`install.sh`、
+  `VERSION` 和内置的 `tavern-tools` / `tavern-avatar` 入口文件齐全。发现残缺就不当正常仓库用：
+  改名成 `stmd-server.old-<时间戳>` 保留，然后重新拉取最新源码。
+- 拉取/更新后再次检查；若仍不完整，同样备份并重新克隆，不再继续安装半个仓库。
+- 前端小美化集也检查 `manifest.json` / `bundle.js` / `style.css`：
+  Git 安装不完整会自动备份并重拉最新；非 Git 且文件残缺也会重装；
+  文件完整的非 Git 旧目录仍不擅自动，只提示去扩展管理器更新。
+- Windows `oneclick-doctor.ps1` 与 shell 体检同样把不完整源码仓库标成错误，不再误报 `[OK]`。
+
 ## 0.8.67 — 2026-12-17
 
 ### 首次安装被中断后不会卡在半成品源码仓库
