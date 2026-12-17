@@ -449,7 +449,7 @@ repo_pull_safe() {
 }
 
 step "拉取/更新后端源码（stmd-server）"
-BACKEND_REQUIRED=(install.mjs install.sh VERSION services/plugins/tavern-tools/index.mjs services/plugins/tavern-avatar/index.mjs)
+BACKEND_REQUIRED=(install.mjs install.sh VERSION services/plugins/tavern-tools/index.mjs services/plugins/tavern-tools/avatar/index.mjs)
 prune_repo_backups "$REPO" 3
 if repo_worktree_ok "$REPO" "${BACKEND_REQUIRED[@]}" && repo_pull_safe "$REPO"; then
     pull_repo "$REPO" "$STMD_MIRROR" "后端源码"

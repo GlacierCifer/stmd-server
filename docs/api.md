@@ -165,15 +165,23 @@ Termux 读 `TT_ST_LOG` 的合并 st.log，Windows 用 stdout/stderr.write 捕获
 
 只处理「chara 与 ccv3 去掉 spec 后内容完全相同」的卡；内容不同的跳过。
 
-## 8. 头像插件（内置 `tavern-avatar`，v0.8.46 起）
+## 8. 角色卡头像优化（v0.8.70 起并入 `tavern-tools` 主插件）
 
 | 接口 | 说明 |
 |---|---|
-| `GET /status` | `{ok,cards,display,big,linked,lastRun}` |
-| `GET /check` | 只检查不重建 |
-| `POST /rebuild` | 重建派生图 |
+| `GET /api/plugins/tavern-tools/avatar/status` | `{ok,cards,display,big,linked,lastRun}` |
+| `GET /api/plugins/tavern-tools/avatar/check` | `{ok,synced,output}`；同步一致/发现需要重建都返回 200（`synced:false`），真正运行失败才 500 |
+| `POST /api/plugins/tavern-tools/avatar/rebuild` | `{ok,output}`；重建失败也保留 HTTP 200 + `ok:false`，避免临时的可重试失败被界面误判成整个后端报错 |
+| `GET /api/plugins/tavern-tools/avatar/frontend/avatar-opt.js` | 注入 `public/index.html` 的前端显示脚本 |
 
-体积累加由 `tavern-tools` 的 `/status` 负责，头像插件只报数量。
+体积累加由 `tavern-tools` 的 `/status` 负责，头像模块只报数量。能力表 `capabilities.avatar` 现在检查主插件内部的
+`avatar/index.mjs` 是否存在（不再检查 `<ST>/plugins/tavern-avatar`），`endpoint` 为 `/api/plugins/tavern-tools/avatar`。
+
+从 ≤0.8.69 升级：`install.mjs` / `install.sh` 会把旧 `<ST>/plugins/tavern-avatar` 整目录移动到
+`ROOT/backup/legacy-tavern-avatar/<时间戳>/` 后移除；保留 `data/<用户>/avatar-display` 和 `public/avatar-display`，
+并把 `index.html` 里旧的 `/api/plugins/tavern-avatar/frontend/avatar-opt.js` 注入块改写成新路径。
+物化引擎也能识别旧备份里的旧 URL，写回时规范化为新 URL。旧命令 `ST/plugins/tavern-avatar/cli.mjs` 在升级后不再存在，
+新入口是 `ROOT/services/plugins/tavern-tools/avatar/cli.mjs status --st <酒馆目录>`。
 
 1.19.1 起酒馆角色列表使用 `/thumbnail?type=avatar&file=<卡>.png`（内置缩略图）；插件注入的
 `frontend/avatar-opt.js` 同时识别这种 URL 与旧的 `/characters/<卡>.png`，把它们换到

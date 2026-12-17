@@ -204,7 +204,8 @@ fi
 if [ -d "$ST/node_modules" ]; then ok "酒馆 node_modules 已存在"; else warn "没看到 node_modules；start.sh 首次启动会 npm install，会比较久"; fi
 
 if [ -f "$ST/plugins/tavern-tools/index.mjs" ]; then ok "插件桩 tavern-tools 已安装"; else bad "缺少 tavern-tools 插件桩（$ST/plugins/tavern-tools/index.mjs）→ 测试中整块不可用"; fi
-if [ -f "$ST/plugins/tavern-avatar/index.mjs" ]; then ok "插件 tavern-avatar 已安装（角色卡头像优化）"; else bad "缺少 tavern-avatar 插件 → 角色卡头像优化不可用（$ST/plugins/tavern-avatar）"; fi
+if [ -f "$ROOT/services/plugins/tavern-tools/avatar/index.mjs" ]; then ok "头像优化模块已内置在 tavern-tools 主插件"; else bad "主插件缺少内置头像优化模块（$ROOT/services/plugins/tavern-tools/avatar）→ 角色卡头像优化不可用"; fi
+if [ -e "$ST/plugins/tavern-avatar" ]; then warn "发现旧独立 tavern-avatar 插件残留；重跑最新一键安装器会备份并迁移它，否则会与内置模块重复"; fi
 if [ -e "$ST/public/avatar-display" ]; then ok "public/avatar-display 链接/目录可用"; else warn "public/avatar-display 不存在 → 角色卡头像优化可能异常或不可用"; fi
 
 FRONT_DIRS=()

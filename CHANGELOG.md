@@ -1,3 +1,21 @@
+## 0.8.70 — 2026-12-17
+
+### 角色卡头像优化并入 tavern-tools 主插件
+- 把原 `services/plugins/tavern-avatar` 独立服务器插件迁入 `services/plugins/tavern-tools/avatar/`。
+  酒馆只加载 `tavern-tools` 一个服务器插件；不再需要或复制 `<ST>/plugins/tavern-avatar`，从根上消除
+  “后端在、头像插件却没加载/加载顺序不同”的拆分问题。
+- 新接口在主插件命名空间下：`/api/plugins/tavern-tools/avatar/status`、`avatar/check`、`avatar/rebuild`、
+  `avatar/frontend/avatar-opt.js`；`capabilities.avatar` 改检查内置模块，`endpoint` 同步更新。
+- `avatar/check` 发现派生图需要重建时返回 HTTP 200 + `synced:false`（不再伪装成 409 后端报错）；
+  `avatar/rebuild` 临时失败也返回 200 + `ok:false` + `output`，让面板保留“重建”按钮并展示真实日志。
+- 升级兼容：`install.mjs` / `install.sh` 发现旧独立插件会先整目录备份到
+  `ROOT/backup/legacy-tavern-avatar/<时间戳>/` 再移除；保留已有派生图、`public/avatar-display` 链接与 Python 记录。
+  安装器同步把 `index.html` 中旧 `/api/plugins/tavern-avatar/frontend/avatar-opt.js` 注入块升级到主插件新路径。
+- `materialize.mjs` 写回时把旧注入 URL 规范化为主插件新 URL，并兼容旧 journal 中带旧注入块的原版哈希，
+  已物化补丁的旧备份不会因为迁移丢失。
+- 卸载同时清理合并版注入/派生图/符号链接，并兼容仍处于 ≤0.8.69 的旧独立安装；一键脚本与两份体检脚本检查新模块路径。
+- 配套前端 **1.17.214**：检查/重建改走主插件下 `/avatar/check`、`/avatar/rebuild`，并把“未同步”显示成可操作的提示而非“后端报错”。
+
 ## 0.8.69 — 2026-12-17
 
 ### 手工改过的源码也备份重拉；每个仓库只留最新 3 份备份

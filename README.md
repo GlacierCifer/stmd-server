@@ -11,7 +11,7 @@
 | 能力 | 做什么 | 服务 |
 |---|---|---|
 | **背景图自动压缩** | 背景目录里单张 >1MB 的图，自动压到长边 2400 / JPEG q85；原件整份备份，文件名不变 | `tt-bg-shrink`（systemd path + timer） |
-| **角色卡头像优化** | 把角色卡里的展示图剥离成派生小图，页面只加载派生图 | 内置 `tavern-avatar` 插件（v0.8.46 起随后端安装） |
+| **角色卡头像优化** | 把角色卡里的展示图剥离成派生小图，页面只加载派生图 | `tavern-tools` 主插件内置头像模块（v0.8.70 起合并） |
 | **角色卡去重** | 角色卡里同一份数据被存两遍（chara / ccv3），去重后体积减半 | `tavern-maintenance` :8931 |
 | **预模糊背景** | 手机端不再逐帧做全屏 backdrop 模糊，改用服务端预烘焙的小图 | `tavern-blur` :8932 |
 | **控制面** | 上面这些都挂在酒馆自己的 `/api/plugins/tavern-tools/` 下，前端探测一次就知道有什么 | `tavern-tools` 插件 |
@@ -28,7 +28,7 @@
 安卓一键命令的下载地址也会自动轮换（GitHub 直连 → jsDelivr → 镜像）；一个不通就换下一个，4 个都不通才提示下载失败（例如开梯子时遇到 curl (35) Broken pipe 也不会一刀切停住）。
 
 安装结束会再做一次「安装后自检」：逐项打印 角色卡去重 / 角色卡头像优化 / 背景图自动压缩 / 人设头像优化 是否可用；
-不可用会带上原因（比如缺 tavern-avatar 插件或 Pillow）。没有哪项是偷偷坏掉的，也不需要自己去猜「到底还缺什么」。
+不可用会带上原因（比如主插件缺内置头像模块或 Pillow）。没有哪项是偷偷坏掉的，也不需要自己去猜「到底还缺什么」。
 
 ```bash
 # 安卓 Termux / 兼容安卓鸿蒙（在 Termux 原生命令行）
@@ -94,7 +94,7 @@ node stmd-server/scripts/stmd-wizard.mjs
 
 ### 出问题先跑：一键体检（只读，不改任何东西）
 
-检测：设备/系统型号、Node/Git/curl/npm/Python/Pillow、酒馆根目录与关键文件、`tavern-tools` / `tavern-avatar` 两个插件、前端扩展、补丁目标、酒馆端口与后端 capabilities、Termux 软件源；最后给结论。报告会保存到 `$HOME/tavern-health-report.txt`（Windows 同时在桌面），也可以直接截图。
+检测：设备/系统型号、Node/Git/curl/npm/Python/Pillow、酒馆根目录与关键文件、`tavern-tools` 主插件及其内置头像模块、前端扩展、补丁目标、酒馆端口与后端 capabilities、Termux 软件源；最后给结论。报告会保存到 `$HOME/tavern-health-report.txt`（Windows 同时在桌面），也可以直接截图。
 
 ```bash
 # 安卓 Termux / 兼容安卓鸿蒙
@@ -137,7 +137,7 @@ sudo bash /opt/stmd-server/install.sh --st /path/to/SillyTavern
 **纯血 HarmonyOS NEXT / HarmonyOS 5+ 不能安装安卓 APK，不支持这条路线。**
 
 先进入酒馆根目录（能看到 `server.js` 和 `data/`；示例里是 `~/SillyTavern`，按你的实际位置改）。
-长期运行请给 Termux 加 `termux-wake-lock` 并关闭系统电池优化；酒馆要放在 Termux 私有 home（不要放 `/sdcard`，头像插件需要符号链接）：
+长期运行请给 Termux 加 `termux-wake-lock` 并关闭系统电池优化；酒馆要放在 Termux 私有 home（不要放 `/sdcard`，头像模块需要符号链接）：
 
 ```bash
 cd ~/SillyTavern          # 必须看到 server.js 和 data/；否则不要往下跑
@@ -178,7 +178,7 @@ Windows / 安卓 / macOS / 无 systemd 的 Linux 都走 `install.mjs`（macOS �
 或运行 `services.sh shrink`。Python 是可选的：没有的话去重（维护 API，只管 Python）与头像缩图（需要 Python + Pillow）不可用；
 没有 Pillow 时头像缩图、背景压缩、预模糊不可用，但去重仍可用。终端、日志、备份清理、扩展清理不受影响。
 
-`install.mjs` 会自动写 `<ST>/plugins/tavern-tools/index.mjs` 和 `plugins/tavern-avatar`，并把酒馆 `config.yaml`
+`install.mjs` 会自动写 `<ST>/plugins/tavern-tools/index.mjs`（头像优化是主插件内部模块，不再另写一个插件目录），并把酒馆 `config.yaml`
 的 `enableServerPlugins` 改成 `true`（改前备份原文件）。**ST 1.19.1 默认是 `false`，不改这个，插件目录根本不会被扫描。**
 
 装完要做：
@@ -251,8 +251,8 @@ node stmd-server\install.mjs
 
 ### 卸载（含一键卸载）
 
-卸载会**先核验并还原仍属于我们的物化补丁**，再停辅助服务、摘掉 tavern-avatar 对 `index.html` 与派生图的改动，
-最后删除 `tavern-tools` / `tavern-avatar` 插件和后端安装目录。角色卡、聊天记录、前端扩展小美化集不受影响：
+卸载会**先核验并还原仍属于我们的物化补丁**，再停辅助服务、摘掉内置头像模块对 `index.html` 与派生图的改动，
+最后删除 `tavern-tools` 主插件和后端安装目录（兼容旧独立 `plugins/tavern-avatar` 的清理）。角色卡、聊天记录、前端扩展小美化集不受影响：
 
 ```bash
 # 云酒馆
@@ -384,11 +384,22 @@ node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁�
 | `<酒馆>/plugins/tavern-tools` | 桩插件（转发到 `/opt/tavern-tools/services/plugins/tavern-tools`；后端不在时只告警，不影响酒馆启动） |
 | `nginx` 站点配置 | 一段带标记的 `location`（`/tt-maintenance/`、`/tt-blur-<前缀>/`），改前自动备份、`nginx -t` 失败自动还原 |
 
-`<酒馆>/plugins/tavern-avatar` 是内置头像优化插件：生成 `data/<用户>/avatar-display/` 与
-`public/avatar-display` 软链，并往 `public/index.html` 注入一行可卸载还原的前端脚本。
+头像优化是 `tavern-tools` 主插件内置模块（`services/plugins/tavern-tools/avatar/`）：生成 `data/<用户>/avatar-display/` 与
+`public/avatar-display` 软链，并往 `public/index.html` 注入指向 `/api/plugins/tavern-tools/avatar/frontend/avatar-opt.js` 的可卸载脚本。
+0.8.70 升级安装时，旧的 `<酒馆>/plugins/tavern-avatar` 会先整目录备份到 `ROOT/backup/legacy-tavern-avatar/` 再移除，
+已有派生图、符号链接和旧注入块都会保留并自动改到新路径。
 
-不会动：角色卡与聊天数据、`config.yaml`（除非走了备份调优）。头像插件会改 `public/index.html`
+不会动：角色卡与聊天数据、`config.yaml`（除非走了备份调优）。头像模块会改 `public/index.html`
 并保留备份，卸载时会摘掉注入行、派生图与软链。
+
+手动检查头像模块（不需要启动面板或 curl；在酒馆目录运行）：
+
+```bash
+node "$HOME/.tavern-tools/services/plugins/tavern-tools/avatar/cli.mjs" status --st "$PWD"
+node "$HOME/.tavern-tools/services/plugins/tavern-tools/avatar/cli.mjs" install --st "$PWD"
+```
+
+Windows 用 `node "$HOME\.tavern-tools\services\plugins\tavern-tools\avatar\cli.mjs" status --st .`。第一条只读查看同步状态；第二条补生成派生图（可重复执行）。
 
 ## 回滚
 
@@ -422,8 +433,8 @@ docs/             接口契约与设计说明
 - **Termux 手动模式的后端更新与酒馆本体升级可用**（后端更新：git pull → 同时快进 Git 安装的前端 → `install.mjs` → 自动重启 → 对账补丁，
   需要后端仓库有 `.git`；酒馆升级需要酒馆目录是 git checkout）。「服务控制」仍只给 systemd / supervisord 部署。
 - 酒馆插件机制要求 `enableServerPlugins: true`。**ST 1.19.1 的默认 config 是 `false`；`install.mjs` / `install.sh`（不带 `--no-config`）会把这一项改成 `true` 并备份原 config。** 如果用了 `--no-config` 或改过配置，请确认 `config.yaml` 里是 `true` 再重启。
-- 头像优化 `tavern-avatar` 自 **v0.8.46** 起内置在本仓库的 `services/plugins/tavern-avatar`，
-  `install.sh` / `install.mjs` 会把它装到 `<酒馆>/plugins/tavern-avatar`。不再需要单独安装。
+- 头像优化 v0.8.46 起已随后端安装；**v0.8.70 起并入 `services/plugins/tavern-tools/avatar/` 主插件内部**，
+  不再作为第二个服务器插件加载。升级时旧 `plugins/tavern-avatar` 会迁移并备份，旧页面注入和派生图会被新模块接续使用。
 - 与「鸡尾酒（Cocktail）」「柏宝库」等同样做后端优化 / 请求改写的插件可能冲突，建议只启用一套；TT酒馆等独立应用暂未做兼容
 
 ## 角色卡里的 V2 / V3 是什么

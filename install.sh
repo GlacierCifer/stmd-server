@@ -303,18 +303,12 @@ export async function init(router) {
 }
 PLUGIN
     ok "插件桩：$ST/plugins/tavern-tools/index.mjs → $ROOT/services/plugins/tavern-tools"
-    # 头像优化已并入本仓库：不再让用户单独 clone/setup tavern-avatar。
-    # 用 cp 覆盖代码即可；保留已有 backups/ 与派生图（派生图会由插件按源卡增量同步）。
-    local AVATAR_SRC="$REPO_DIR/services/plugins/tavern-avatar"
-    if [ -d "$AVATAR_SRC" ]; then
-        log "挂载内置头像优化插件 tavern-avatar"
-        run mkdir -p "$ST/plugins/tavern-avatar"
-        run cp -a "$AVATAR_SRC/." "$ST/plugins/tavern-avatar/"
-        if [ "$DRY" = 0 ]; then
-            python3 -c 'import sys; print(sys.executable)' > "$ST/plugins/tavern-avatar/python-path.txt"
-        fi
-        ok "头像插件：$ST/plugins/tavern-avatar"
-    fi
+    # 0.8.70 起头像优化已合并进 tavern-tools 主插件，不再向 plugins 写第二个插件。
+    # 记下实际 Python，供独立 CLI/运行期兜底；主插件桩也会设置 TT_PYTHON。
+    python3 -c 'import sys; print(sys.executable)' > "$ROOT/state/avatar-python.txt"
+    log "迁移旧版独立头像插件并更新页面注入（如果存在）"
+    run node "$ROOT/services/plugins/tavern-tools/avatar/cli.mjs" migrate-legacy --st "$ST" --user "$USER_DIR" --root "$ROOT"
+    run node "$ROOT/services/plugins/tavern-tools/avatar/cli.mjs" inject --st "$ST" --user "$USER_DIR" --root "$ROOT"
     warn "插件要重启酒馆才生效（supervisorctl restart st:st_00 或你自己管理进程的方式）"
 }
 
@@ -470,10 +464,13 @@ smoke() {
     else
         warn "酒馆插件软链不对"; fail=1
     fi
-    if [ -e "$ST/plugins/tavern-avatar/index.mjs" ]; then
-        ok "头像优化插件已挂载"
+    if [ -f "$ROOT/services/plugins/tavern-tools/avatar/index.mjs" ]; then
+        ok "头像优化模块已内置在主插件"
     else
-        warn "缺内置的 tavern-avatar 插件"; fail=1
+        warn "主插件缺少内置头像优化模块"; fail=1
+    fi
+    if [ -e "$ST/plugins/tavern-avatar" ]; then
+        warn "发现旧独立 tavern-avatar 插件残留，重启前请重跑安装器完成迁移"; fail=1
     fi
     if [ -f "$ROOT/boot/register.mjs" ]; then
         ok "运行时补丁引擎已就位（$ROOT/boot）"
@@ -561,9 +558,14 @@ do_uninstall() {
     fi
     run systemctl daemon-reload
     log "摘掉酒馆插件"
-    if [ "$DRY" = 0 ] && [ -f "$ST/plugins/tavern-avatar/cli.mjs" ]; then
-        # 先让插件的 CLI 自己清理：摘掉 index.html 注入、派生图和 public/avatar-display 符号链接
-        ( cd "$ST" && node "$ST/plugins/tavern-avatar/cli.mjs" uninstall ) || warn "tavern-avatar 清理不完整，检查 $ST/public/index.html"
+    if [ "$DRY" = 0 ]; then
+        local MERGED_AVATAR_CLI="$ROOT/services/plugins/tavern-tools/avatar/cli.mjs"
+        if [ -f "$MERGED_AVATAR_CLI" ]; then
+            node "$MERGED_AVATAR_CLI" uninstall --st "$ST" --user "$USER_DIR" --root "$ROOT" || warn "内置头像模块清理不完整，检查 $ST/public/index.html"
+        elif [ -f "$ST/plugins/tavern-avatar/cli.mjs" ]; then
+            # 从 ≤0.8.69 直接运行最新卸载器、ROOT 尚未更新时的兼容路径。
+            ( cd "$ST" && node "$ST/plugins/tavern-avatar/cli.mjs" uninstall ) || warn "旧 tavern-avatar 清理不完整，检查 $ST/public/index.html"
+        fi
     fi
     run rm -rf "$ST/plugins/tavern-avatar"
     run rm -rf "$ST/plugins/tavern-tools"

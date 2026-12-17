@@ -205,8 +205,9 @@ function Invoke-Doctor {
 
     if (Test-Path -LiteralPath (Join-Path $ST 'plugins\tavern-tools\index.mjs')) { Ok '插件桩 tavern-tools 已安装' }
     else { Bad '缺少 tavern-tools 插件桩（plugins\tavern-tools\index.mjs）→ 测试中整块不可用' }
-    if (Test-Path -LiteralPath (Join-Path $ST 'plugins\tavern-avatar\index.mjs')) { Ok '插件 tavern-avatar 已安装（角色卡头像优化）' }
-    else { Bad '缺少 tavern-avatar 插件 → 角色卡头像优化不可用（plugins\tavern-avatar）' }
+    if (Test-Path -LiteralPath (Join-Path $Root 'services\plugins\tavern-tools\avatar\index.mjs')) { Ok '头像优化模块已内置在 tavern-tools 主插件' }
+    else { Bad '主插件缺少内置头像优化模块（services\plugins\tavern-tools\avatar）→ 角色卡头像优化不可用' }
+    if (Test-Path -LiteralPath (Join-Path $ST 'plugins\tavern-avatar')) { Warn '发现旧独立 tavern-avatar 插件残留；重跑最新一键安装器会备份并迁移它，否则会与内置模块重复' }
     if (Test-Path -LiteralPath (Join-Path $ST 'public\avatar-display')) { Ok 'public\avatar-display 链接/目录可用' }
     else { Warn 'public\avatar-display 不存在 → 角色卡头像优化可能异常或不可用' }
 

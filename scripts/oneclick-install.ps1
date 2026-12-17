@@ -231,7 +231,7 @@ function Install-FrontClone([string]$Dest) {
 }
 
 function Update-Or-CloneBackend([string]$Root, [string]$Repo) {
-    $required = @('install.mjs', 'install.sh', 'VERSION', 'services\plugins\tavern-tools\index.mjs', 'services\plugins\tavern-avatar\index.mjs')
+    $required = @('install.mjs', 'install.sh', 'VERSION', 'services\plugins\tavern-tools\index.mjs', 'services\plugins\tavern-tools\avatar\index.mjs')
     Remove-OldRepoBackups -Repo $Repo -Keep 3
     if (Test-Path -LiteralPath $Repo) {
         $problem = ''

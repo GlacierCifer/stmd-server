@@ -18,7 +18,7 @@ GET /api/plugins/tavern-tools/status
   "capabilities": {
     "bgShrink": { "available": true,  "version": "0.1.0", "endpoint": "/api/plugins/tavern-tools/bg-shrink", "label": "背景图自动压缩" },
     "dedupe":   { "available": true,  "version": "0.1.0", "endpoint": "/tt-maintenance", "label": "角色卡去重", "stats": { "cards": 107, "totalMB": 82.3 } },
-    "avatar":   { "available": false, "version": "0.1.0", "endpoint": "/api/plugins/tavern-avatar", "label": "角色卡头像优化", "reason": "..." }
+    "avatar":   { "available": true,  "version": "0.8.70", "endpoint": "/api/plugins/tavern-tools/avatar", "label": "角色卡头像优化" }
   }
 }
 ```
@@ -37,7 +37,7 @@ GET /api/plugins/tavern-tools/status
 |---|---|---|
 | `bgShrink` | 检查 `services/bg-shrink.py` 是否存在 | `POST /api/plugins/tavern-tools/bg-shrink/run`，`dryRun` 默认 true |
 | `dedupe` | 请求本机 `http://127.0.0.1:8931/status` | 走 `/tt-maintenance/dedupe`（0.2 会并入插件） |
-| `avatar` | 检查 `<酒馆>/plugins/tavern-avatar` 是否存在 | 由 `tavern-avatar` 插件自己提供 `/check` `/rebuild` |
+| `avatar` | 检查主插件内部 `services/plugins/tavern-tools/avatar/index.mjs` 是否存在 | 由主插件内部的 `/api/plugins/tavern-tools/avatar/check` `/rebuild` 提供；v0.8.70 起不再依赖独立头像插件 |
 
 ## 新增一个能力的步骤
 

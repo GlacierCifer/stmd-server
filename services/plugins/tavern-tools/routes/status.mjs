@@ -82,16 +82,17 @@ export function register(router, ctx) {
             stats: maintenance.body || undefined,
         };
 
-        // 头像优化：由 tavern-avatar 插件自己提供，这里报「在不在」+ 体积效果（原图 vs 派生图）
-        const avatarDir = path.join(ST_ROOT, 'plugins', 'tavern-avatar');
+        // 头像优化：0.8.70 起并入本插件内部模块，不再依赖另一个 tavern-avatar 插件目录。
+        // 这里报内部模块是否在 + 体积效果；实际同步状态由 /avatar/check 给出。
+        const avatarModule = path.join(HERE, 'avatar', 'index.mjs');
         const avatarOut = path.join(ST_ROOT, 'data', USER_DIR, 'avatar-display');
         const charsDir = path.join(ST_ROOT, 'data', USER_DIR, 'characters');
-        const avatarAvailable = fs.existsSync(avatarDir);
+        const avatarAvailable = fs.existsSync(avatarModule);
         capabilities.avatar = {
             available: avatarAvailable,
-            reason: avatarAvailable ? undefined : '缺少 tavern-avatar 插件（酒馆的 plugins/tavern-avatar 目录不存在）；重新运行一键安装脚本通常会补装',
+            reason: avatarAvailable ? undefined : '缺少主插件内置的头像模块；重新运行一键安装脚本通常会补装',
             version: VERSION,
-            endpoint: '/api/plugins/tavern-avatar',
+            endpoint: '/api/plugins/tavern-tools/avatar',
             label: '角色卡头像优化',
             linked: fs.existsSync(path.join(ST_ROOT, 'public', 'avatar-display')),
             displayMB: flatMB(avatarOut),

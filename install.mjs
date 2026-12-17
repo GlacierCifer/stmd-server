@@ -21,6 +21,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { configureAvatar, installFrontendScript } from './services/plugins/tavern-tools/avatar/index.mjs';
+import { preserveLegacyAvatar } from './services/plugins/tavern-tools/avatar/legacy.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const argv = process.argv.slice(2);
@@ -372,10 +374,14 @@ if (UNINSTALL) {
                     : [services, 'stop'],
                 { stdio: 'ignore' });
         }
-        const avatarCli = path.join(avatarDir, 'cli.mjs');
-        if (fs.existsSync(avatarCli)) {
-            // cli uninstall 会摘掉 index.html 的注入脚本、派生图和 public/avatar-display 符号链接
-            spawnSync(process.execPath, [avatarCli, 'uninstall'], { cwd: ST, stdio: 'ignore' });
+        const mergedAvatarCli = path.join(ROOT, 'services', 'plugins', 'tavern-tools', 'avatar', 'cli.mjs');
+        const legacyAvatarCli = path.join(avatarDir, 'cli.mjs');
+        if (fs.existsSync(mergedAvatarCli)) {
+            // 合并版 CLI 会摘掉 index.html 的注入脚本、派生图和 public/avatar-display 符号链接。
+            spawnSync(process.execPath, [mergedAvatarCli, 'uninstall', '--st', ST, '--user', USER, '--root', ROOT], { cwd: ST, stdio: 'ignore' });
+        } else if (fs.existsSync(legacyAvatarCli)) {
+            // 从 ≤0.8.69 直接运行最新卸载器：ROOT 里还没有合并版，用旧独立插件自带的清理逻辑。
+            spawnSync(process.execPath, [legacyAvatarCli, 'uninstall'], { cwd: ST, stdio: 'ignore' });
         }
         fs.rmSync(avatarDir, { recursive: true, force: true });
         fs.rmSync(stubDir, { recursive: true, force: true });
@@ -422,9 +428,29 @@ writeFile(path.join(ROOT, '.update.json'), JSON.stringify({
 log('写酒馆插件桩');
 writeFile(path.join(ST, 'plugins', 'tavern-tools', 'index.mjs'), stubSource(python ? python.cmd : ''));
 
-log('挂载内置头像优化插件');
-copyTree(path.join(HERE, 'services', 'plugins', 'tavern-avatar'), path.join(ST, 'plugins', 'tavern-avatar'));
-if (python?.cmd) writeFile(path.join(ST, 'plugins', 'tavern-avatar', 'python-path.txt'), `${python.cmd}\n`);
+if (python?.cmd) writeFile(path.join(ROOT, 'state', 'avatar-python.txt'), `${python.cmd}\n`);
+
+// 0.8.70 起头像优化已并入主插件，不再向 <ST>/plugins 写第二个插件。
+// 旧版独立插件整目录移到 ROOT/backup（含它自己的备份），新模块继续使用已有派生图和链接。
+log('迁移旧版独立头像插件并更新页面注入（如果存在）');
+let legacyAvatar = { found: false };
+try {
+    legacyAvatar = preserveLegacyAvatar(ST, ROOT, { dryRun: DRY });
+} catch (error) {
+    fail(`旧独立 tavern-avatar 插件备份失败，未删除它：${error?.message || error}`);
+}
+if (legacyAvatar.found) {
+    if (DRY) dry(`旧独立头像插件会迁移到 ${legacyAvatar.movedTo}`);
+    else ok(`旧独立头像插件已备份并迁移：${legacyAvatar.movedTo}`);
+} else {
+    log('没有旧独立头像插件，无需迁移');
+}
+if (DRY) {
+    dry('把 public/index.html 的头像脚本更新为主插件新路径');
+} else {
+    configureAvatar({ stRoot: ST, userDir: USER, root: ROOT, python: python?.cmd || '' });
+    installFrontendScript();
+}
 
 log('写辅助服务脚本');
 writeFile(path.join(ROOT, 'services.sh'), posixServicesScript(python ? python.cmd : ''));

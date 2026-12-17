@@ -37,6 +37,7 @@ import { register as registerSettingsCache } from './routes/settings-cache.mjs';
 import { register as registerStatus } from './routes/status.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 import { readBackendLog, startConsoleCaptureIfNeeded } from './backend-log.mjs';
+import { register as registerAvatar, exit as exitAvatar } from './avatar/index.mjs';
 startConsoleCaptureIfNeeded();
 // boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
 // 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
@@ -274,6 +275,11 @@ export async function init(router) {
         version: VERSION, pluginId: info.id, stRoot: ST_ROOT, userDir: USER_DIR, root: ROOT, here: HERE,
         backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, canManageServices: CAN_MANAGE_SERVICES, canSelfUpdate: CAN_SELF_UPDATE,
         shrink: SHRINK, runScript, probeLocal, dirMB, settingsFingerprint,
+    });
+    // ── 角色卡头像优化：原独立 tavern-avatar 插件，现已并入主插件 ──────────
+    registerAvatar(router, {
+        version: VERSION, stRoot: ST_ROOT, userDir: USER_DIR, root: ROOT,
+        python: process.env.TT_PYTHON || '',
     });
     // ── 背景压缩 → routes/bg-shrink.mjs ─────────────────────
     registerBgShrink(router, { version: VERSION, runScript });
@@ -1427,6 +1433,7 @@ export async function init(router) {
 }
 
 export function exit() {
+    try { exitAvatar(); } catch { /* 头像监听关闭失败不影响退出 */ }
     // 「背景压缩正在跑」的标记现在住在 routes/bg-shrink.mjs 里
     resetBgShrink();
 }

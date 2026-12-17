@@ -48,11 +48,15 @@ const { applyPatch, inRange } = await import(pathToFileURL(enginePath).href);
 const GROUPS = ['perf', 'ios'];
 const MARKER_PREFIX = '// [stmd-patched: ';
 const MARKER_RE = /\r?\n?\/\/ \[stmd-patched: [^\]]*\]\r?\n?$/;
-// tavern-avatar 往 public/index.html 里注入的前端脚本块。它和物化补丁都会改同一个文件：
+// 主插件的头像模块往 public/index.html 里注入的前端脚本块。它和物化补丁都会改同一个文件：
 // 状态比对 / 重放 / 还原时把它当可叠加层，不把它算成「被外部改过」。
 const AVATAR_BLOCK_START = '<!-- tavern-avatar frontend start -->';
 const AVATAR_BLOCK_END = '<!-- tavern-avatar frontend end -->';
 const AVATAR_BLOCK_RE = /\n?[ \t]*<!-- tavern-avatar frontend start -->[\s\S]*?<!-- tavern-avatar frontend end -->\n?/g;
+const AVATAR_BLOCK_BODY_RE = /<!-- tavern-avatar frontend start -->[\s\S]*?<!-- tavern-avatar frontend end -->/;
+const AVATAR_TAG = '<script src="/api/plugins/tavern-tools/avatar/frontend/avatar-opt.js" defer></script>';
+// 0.8.70 合并前的独立插件注入地址。只在识别旧备份/旧原版哈希时兼容，新写回一律用 AVATAR_TAG。
+const LEGACY_AVATAR_TAG = '<script src="/api/plugins/tavern-avatar/frontend/avatar-opt.js" defer></script>';
 
 function hasAvatarBlock(text) {
     return text.includes(AVATAR_BLOCK_START) && text.includes(AVATAR_BLOCK_END);
@@ -62,10 +66,10 @@ function stripAvatarBlock(text) {
     return text.replace(AVATAR_BLOCK_RE, '\n');
 }
 
-/** 重新插回 avatar 的前端脚本块（位置与 tavern-avatar 的 installFrontendScript 完全一致）。 */
-function withAvatarBlock(text) {
-    if (hasAvatarBlock(text)) return text;
-    const block = `${AVATAR_BLOCK_START}\n<script src="/api/plugins/tavern-avatar/frontend/avatar-opt.js" defer></script>\n${AVATAR_BLOCK_END}`;
+/** 重新插回/规范化为内置头像模块的前端脚本块（旧独立插件的 URL 一并升级成主插件新路径）。 */
+function withAvatarBlock(text, tag = AVATAR_TAG) {
+    const block = `${AVATAR_BLOCK_START}\n${tag}\n${AVATAR_BLOCK_END}`;
+    if (hasAvatarBlock(text)) return text.replace(AVATAR_BLOCK_BODY_RE, block);
     return text.includes('</head>') ? text.replace('</head>', `    ${block}\n</head>`) : `${text}\n${block}\n`;
 }
 
@@ -400,7 +404,9 @@ function officialForWorkspace(official, currentRaw, ST_ROOT = '') {
  * 官方归档本身没有这段；两种形式都应能对上 journal 记录的原始哈希。
  */
 function matchesOriginalHash(text, originalSha1) {
-    return Boolean(originalSha1) && (sha1(text) === originalSha1 || sha1(withAvatarBlock(text)) === originalSha1);
+    return Boolean(originalSha1) && (sha1(text) === originalSha1
+        || sha1(withAvatarBlock(text)) === originalSha1
+        || sha1(withAvatarBlock(text, LEGACY_AVATAR_TAG)) === originalSha1);
 }
 
 /** 当前磁盘内容是不是这份官方原版（忽略 CRLF/LF 与我们一起装的 avatar 注入块）。 */

@@ -11,7 +11,7 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const script = path.join(repo, 'services', 'plugins', 'tavern-avatar', 'frontend', 'avatar-opt.js');
+const script = path.join(repo, 'services', 'plugins', 'tavern-tools', 'avatar', 'frontend', 'avatar-opt.js');
 const code = fs.readFileSync(script, 'utf8');
 
 const body = { nodeType: 1, querySelectorAll: () => [], closest: () => null };
