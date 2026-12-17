@@ -563,6 +563,44 @@ test('旧备份把 avatar 注入块算进原版哈希时仍能从官方归档补
     writeState({});
 });
 
+test('0.8.70 换成主插件头像地址后：旧 journal 的哈希里带着旧地址块，仍认作已物化（不是外部改过）', () => {
+    cleanMine();
+    writeState({});
+    const target = 'public/index.html';
+    const full = path.join(ST, target);
+    const plain = fs.readFileSync(full, 'utf8');
+    const legacyBlock = '<!-- tavern-avatar frontend start -->\n'
+        + '<script src="/api/plugins/tavern-avatar/frontend/avatar-opt.js" defer></script>\n'
+        + '<!-- tavern-avatar frontend end -->';
+    const withAvatarOld = plain.replace('</head>', `    ${legacyBlock}\n</head>`);
+    const sha1 = (text) => createHash('sha1').update(text).digest('hex');
+    fs.writeFileSync(full, withAvatarOld, 'utf8');
+    assert.equal(materialize(ROOT, ST).ok, true);
+    const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+    const entry = journal.files[target];
+    const patchedNew = fs.readFileSync(full, 'utf8');
+    const patchedOld = patchedNew.replace(
+        '/api/plugins/tavern-tools/avatar/frontend/avatar-opt.js',
+        '/api/plugins/tavern-avatar/frontend/avatar-opt.js',
+    );
+    // 模拟 0.8.70 升级前的 journal：original / patched 哈希都带着旧地址的 avatar 块。
+    entry.originalSha1 = sha1(withAvatarOld);
+    entry.patchedSha1 = sha1(patchedOld);
+    delete entry.baselineVersion;
+    delete entry.patchedHistory;
+    journal.stVersion = '1.19.1';
+    fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8');
+
+    // 磁盘上已经是 0.8.70 规范化后的新地址块，状态不能报 modified（总开关会显示「后端响应不认识」）。
+    const item = status(ROOT, ST).files.find((f) => f.target === target);
+    assert.equal(item.state, 'patched', JSON.stringify(item));
+    const again = materialize(ROOT, ST);
+    assert.equal(again.ok, true, JSON.stringify(again.errors));
+    assert.equal(again.changed.length, 0, JSON.stringify(again.changed));
+    writeState({});
+});
+
 test('酒馆升级预检：只跳过“当前新版官方原版”，真正外部改动仍拦住且零写入', () => {
     cleanMine();
     assert.equal(materialize(ROOT, ST).ok, true);

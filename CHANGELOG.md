@@ -1,3 +1,29 @@
+## 0.8.72 — 2026-12-17
+
+### 修复（生成捕获 UTF-8 + 代理错误标记）
+
+- `gen-capture.mjs`：chunk 用 `StringDecoder` 按 UTF-8 解码，字节流恰好在汉字中间切开时
+  不再产生 `�`。
+- `gen-proxy` 自己产生的错误（504 / 上游没有状态码的 502）会带 `x-tt-proxy-error: 1` 头；
+  前端只对这种错误回退原地址。上游模型 / 酒馆返回的 502 原样交回，不再被当代理故障重发。
+- 新增 `tools/test-gen-capture.mjs`（4 项）：SSE delta.content、Text Completion 的
+  `choices[0].text`、非流式 JSON、UTF-8 跨 chunk 切分、落盘读回。
+- 配套前端 **1.17.217**：text-completions 用 chat 类型捕获；quiet 生成绕过代理；
+  占位 `"..."` 自动补全并同步 swipes。
+
+## 0.8.71 — 2026-12-17
+
+### 修复（0.8.70 升级后补丁总开关显示「后端响应不认识」）
+
+- 0.8.70 把 `public/index.html` 里旧独立头像插件的注入地址换成了
+  `/api/plugins/tavern-tools/avatar/frontend/avatar-opt.js`。有些旧 journal 的 `patchedSha1` /
+  `originalSha1` 本身就包含带旧地址的 avatar 注入块 → 换地址后 `stateOf` 对不上历史哈希，
+  把 `public/index.html` 误报成 `modified`，面板 `patches/mode` 就落到 `bad`（「后端响应不认识」）。
+- `stateOf` 增加按旧地址（`LEGACY_AVATAR_TAG`）重建的比对：旧哈希命中 → 仍认 `patched` / `original`；
+  不需要改 journal 或手工还原。真正的外部改动仍报 modified（只多两种合法的历史形态）。
+- 新增回归测试 `tools/test-materialize.mjs`：旧 journal 哈希包含旧地址 avatar 块、磁盘已换成新地址时，
+  仍认作已物化；改前失败，改后 35/35 通过（另 `test-routes` 19/19）。
+
 ## 0.8.70 — 2026-12-17
 
 ### 角色卡头像优化并入 tavern-tools 主插件

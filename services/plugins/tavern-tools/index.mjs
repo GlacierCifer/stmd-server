@@ -1198,6 +1198,9 @@ export async function init(router) {
             };
             const client = secure ? https : http;
             const upstreamReq = client.request(url, init, (upstream) => {
+                // proxy 自己造出来的错误才打这个头；前端只对它回退原地址。
+                // 上游模型/酒馆回的状态码（包括 502）原样交回去，不能重发（重发=重复生成）。
+                if (!upstream.statusCode) res.setHeader('x-tt-proxy-error', '1');
                 res.status(upstream.statusCode || 502);
                 const contentType = upstream.headers['content-type'] || 'text/plain; charset=utf-8';
                 const streaming = /text\/event-stream/i.test(contentType);
@@ -1250,8 +1253,10 @@ export async function init(router) {
                 }
                 if (capture) capture.finish('error');
                 activeCaptures.delete(id);
-                if (!res.headersSent) res.status(504).json({ ok: false, reason: String(error?.message || error) });
-                else res.end();
+                if (!res.headersSent) {
+                    res.setHeader('x-tt-proxy-error', '1');
+                    res.status(504).json({ ok: false, reason: String(error?.message || error) });
+                } else res.end();
             });
             if (body) upstreamReq.write(body);
             upstreamReq.end();

@@ -242,6 +242,14 @@ function stateOf(full, entry) {
         if (history.has(sha1(plain))) {
             return { state: 'patched', raw, stripped, avatarBlock: true, historical: sha1(plain) !== entry.patchedSha1 };
         }
+        // 0.8.70 把旧独立插件的注入地址换成了主插件的新地址。旧 journal 的 patchedSha1/
+        // originalSha1 可能本身就带着旧地址的 avatar 块：按旧地址还原一份来比对，别把文件误报成外部改动。
+        if (history.has(sha1(withAvatarBlock(raw, LEGACY_AVATAR_TAG)))) {
+            return { state: 'patched', raw, stripped, avatarBlock: true, historical: true };
+        }
+        if (sha1(withAvatarBlock(stripped, LEGACY_AVATAR_TAG)) === entry.originalSha1) {
+            return { state: 'original', raw, stripped, avatarBlock: true };
+        }
         if (sha1(stripAvatarBlock(stripped)) === entry.originalSha1) return { state: 'original', raw, stripped, avatarBlock: true };
     }
     return { state: 'modified', raw, stripped };

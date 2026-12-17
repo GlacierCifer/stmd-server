@@ -17,6 +17,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import * as safeFs from './safeFs.mjs';
 
 let DIR = process.env.TT_GEN_DIR || '/opt/tavern-tools/generations';
@@ -136,6 +137,8 @@ export function createCapture(id, type = 'text') {
 
     let lineBuffer = '';
     let raw = Buffer.alloc(0);
+    // chunk 边界不保证落在 UTF-8 字符边界上：直接 chunk.toString('utf8') 会把半个汉字变成 �。
+    const decoder = new StringDecoder('utf8');
 
     const appendText = (text) => {
         if (text) entry.text += text;
@@ -169,7 +172,7 @@ export function createCapture(id, type = 'text') {
                 entry.bytes += chunk.length;
                 raw = Buffer.concat([raw, chunk]);
                 if (raw.length > 4 * 1024 * 1024) raw = raw.subarray(raw.length - 4 * 1024 * 1024);
-                const text = chunk.toString('utf8');
+                const text = decoder.write(chunk);
                 if (type === 'chat') consumeSse(text);
                 else appendText(text);
             } catch {
@@ -177,6 +180,11 @@ export function createCapture(id, type = 'text') {
             }
         },
         finish(status = 'ok') {
+            const tail = decoder.end();
+            if (tail) {
+                if (type === 'chat') consumeSse(tail);
+                else appendText(tail);
+            }
             // 非流式响应（整包 JSON）没有 data: 行，兜底从 choices[0].message.content 取
             if (entry.type === 'chat' && !entry.text && raw.length) {
                 try {
@@ -250,4 +258,3 @@ export function latest(chat) {
     const item = latestByChat.get(chat);
     return item?.id ? get(item.id) : null;
 }
-
