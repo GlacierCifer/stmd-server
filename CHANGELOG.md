@@ -1,3 +1,15 @@
+## 0.8.76 — 2026-12-18
+
+### 新增（性能补丁：流式渲染改用 morphdom 局部更新）
+
+- 新补丁 `stream-render-morph`（`public/script.js`，改前端 → 刷新页面生效）：流式输出每帧都把整段
+  `messageFormatting` 的 HTML 用 `innerHTML=` 换掉 —— 整条消息的 DOM 节点全丢重建。现在这条流式路径改成
+  morphdom：用 `cloneNode(false)` 的壳装新 HTML，再 morph 到原元素上（只动有差异的节点）；最终 DOM 与
+  原来的 innerHTML 等价（同一份 formattedText）。
+- 沙盒基准（20 帧递增、含强制布局）：2k 字 33→12 ms、4k 45→17 ms、8k 90→28 ms、16k 177→49 ms（2.6–3.6×）。
+  文本格式化本身（messageFormatting）没动；`stream_fade_in` 分支（本来就用 morphdom）和非流式消息路径没动。
+- 支持 1.16.0–1.19.1（≤1.15.0 的 import 列表写法不同，锚点不命中）；1.19.1 = 23 个全命中。
+
 ## 0.8.75 — 2026-12-18
 
 ### 新增（性能补丁：Prompt Manager 不可见时不重建 DOM）

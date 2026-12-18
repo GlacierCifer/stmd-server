@@ -1,0 +1,7 @@
+            if (this.messageTextDom instanceof HTMLElement) {
+                if (power_user.stream_fade_in) {
+                    applyStreamFadeIn(this.messageTextDom, formattedText);
+                } else {
+                    this.messageTextDom.innerHTML = formattedText;
+                }
+            }
