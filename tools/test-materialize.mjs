@@ -185,7 +185,10 @@ test('关掉一个补丁：只重放受影响文件，其它文件不动', () =>
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
     const worldInfo = fs.readFileSync(path.join(ST, 'public/scripts/world-info.js'), 'utf8');
-    assert.ok(!worldInfo.includes('[tavern-tools]'), '关掉的补丁不该还留着改动');
+    // 这个文件上现在叠了两个补丁：只断言被关掉的 world-info-reuse 的正文没有了，
+    // 同文件上另一个仍启用的补丁必须保留（旧的 `includes('[tavern-tools]')` 判据会把两者混在一起）。
+    assert.ok(!worldInfo.includes('复用 getSettings() 已经取回的整份负载'), '关掉的补丁不该还留着改动');
+    assert.ok(worldInfo.includes('[tavern-tools] 世界书预算'), '同文件上仍启用的补丁不该被一起抹掉');
     assert.equal(fs.statSync(path.join(ST, other)).mtimeMs, otherMtime, '没受影响的文件不该被重写');
     writeState({});
 });

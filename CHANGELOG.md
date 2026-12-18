@@ -1,3 +1,17 @@
+## 0.8.73 — 2026-12-18
+
+### 新增（性能补丁：世界书预算逐条计 token）
+
+- 新补丁 `wi-token-budget`（`public/scripts/world-info.js`）：世界书预算不再每进一个候选条目就把越来越长的
+  `newContent` 整段发给 tokenizer，只对当前 `entry.content` 计一次、本地累加。单条内容能跨轮命中 token 缓存，
+  请求体从 O(k²) 降到 O(k)。支持 1.13.3–1.19.1（14 个官方归档锚点审计全部命中）。
+- 复核更正：原先怀疑「被拒条目留在 `newContent` 导致后面的条目被误拒」不成立（预算溢出后，下一轮开头就
+  break/跳过，后面不再做预算判断）。这是纯性能补丁，不改判定规则（逐条求和与 BPE 切分可能差几个 token）。
+- `upstream/compatibility.json` 同步（1.19.1 20 个）；`tools/test-materialize.mjs` 的「关掉一个补丁」用例
+  适配同文件多补丁：改为断言 world-info-reuse 的正文消失，不再用笼统的 `[tavern-tools]`（同文件还有 `wi-token-budget`）。
+- 沙盒实测：4 条 constant 首次 4 次 tokenizer 请求（改前改后一样）；禁用第 1 条后旧版再打 3 次、
+  新版 0 次（其余命中缓存）；两次激活结果一致。
+
 ## 0.8.72 — 2026-12-17
 
 ### 修复（生成捕获 UTF-8 + 代理错误标记）

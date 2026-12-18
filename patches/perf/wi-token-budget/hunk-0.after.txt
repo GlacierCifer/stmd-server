@@ -1,0 +1,3 @@
+        // [tavern-tools] 世界书预算：逐条计 token 再累加（见下），不再维护整段 newContent
+        let newContentTokens = 0;
+        const textToScanTokens = await getTokenCountAsync(allActivatedText);

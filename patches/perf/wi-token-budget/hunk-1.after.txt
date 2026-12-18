@@ -1,0 +1,25 @@
+            // Substitute macros inline, for both this checking and also future processing
+            entry.content = substituteParams(entry.content);
+
+            // [tavern-tools] 世界书预算：只对这一条 entry 的 content 计 token 再累加，
+            // 不再把越来越长的 newContent 全文重新发去计（请求体 O(k²)、前缀一变缓存全 miss）。
+            const entryTokens = await getTokenCountAsync(`${entry.content}\n`);
+
+            if (!entry.ignoreBudget && (textToScanTokens + newContentTokens + entryTokens) >= budget) {
+                if (!token_budget_overflowed) {
+                    console.debug('[WI] --- BUDGET OVERFLOW CHECK ---');
+                    if (world_info_overflow_alert) {
+                        console.warn(`[WI] budget of ${budget} reached, stopping after ${allActivatedEntries.size} entries`);
+                        toastr.warning(`World info budget reached after ${allActivatedEntries.size} entries.`, 'World Info');
+                    } else {
+                        console.debug(`[WI] budget of ${budget} reached, stopping after ${allActivatedEntries.size} entries`);
+                    }
+                    token_budget_overflowed = true;
+                }
+                continue;
+            }
+
+            newContentTokens += entryTokens;
+
+            allActivatedEntries.set(`${entry.world}.${entry.uid}`, entry);
+            console.debug(`[WI] Entry ${entry.uid} activation successful, adding to prompt`, entry);
