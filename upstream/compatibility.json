@@ -418,6 +418,8 @@
     "1.19.1": {
       "commit": "82b64a45c34facbc98ff4b9f33c067d3ccab6a17",
       "promisedPatches": [
+        "chat-append-client",
+        "chat-append-server",
         "defer-heavy-init",
         "defer-system-extensions",
         "early-bridge",
@@ -443,6 +445,8 @@
         "world-info-reuse"
       ],
       "verifiedPatches": [
+        "chat-append-client",
+        "chat-append-server",
         "defer-heavy-init",
         "defer-system-extensions",
         "early-bridge",

@@ -657,8 +657,8 @@
       "tag": "1.19.1",
       "commit": "82b64a45c34facbc98ff4b9f33c067d3ccab6a17",
       "archive": "files/1.19.1.json.gz",
-      "archiveSha256": "4c55c8654af40c4ca9b13daf5faf99df95da77a2a8a5f41be206fa2d46c871ec",
-      "archiveBytes": 419042,
+      "archiveSha256": "c170ed615b3a67384e77d763dd641b25037e34ce40bf4569da22dd48a53b81d7",
+      "archiveBytes": 432041,
       "files": {
         "public/index.html": {
           "sha1": "dd95a2c728a1a1e37fc7fa8e2fb88416757946e9",
@@ -699,6 +699,10 @@
         "src/endpoints/settings.js": {
           "sha1": "d3dc213d04aec398b1d33e7f6eb9d04c982d61ce",
           "size": 13048
+        },
+        "src/endpoints/chats.js": {
+          "sha1": "99d1c6ee95da2b20ff03bac674ad018b661f58ba",
+          "size": 44549
         }
       },
       "absent": []

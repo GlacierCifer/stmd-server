@@ -1,3 +1,20 @@
+## 0.8.78 — 2026-12-18
+
+### 新增（性能补丁：聊天保存增量 —— client + server 两条，只支持 1.19.1）
+
+- `chat-append-server`（`src/endpoints/chats.js`，改服务端 → 应用后要重启）新增 `POST /api/chats/append`：
+  先核验「现有文件总行数 == appendFrom」、第一行（头）与请求完全一致，再做原来那套 integrity 检查；
+  通过就 `fs.appendFileSync` 把新增消息追加到 JSONL 尾巴（+ 原有节流备份），否则 409 → 客户端退回整包保存。
+- `chat-append-client`（`public/script.js`，刷新生效）：`saveChat` 记住上次成功保存的快照
+  （key = 头像|文件名、总行数、头 JSON、消息 JSON）。下次「只变长、前面完全没变」且是默认保存时，
+  只 POST `/api/chats/append` 发 [头 + 新增消息 + appendFrom]；成功即返回并更新快照。
+  其它形态（编辑/删除/换 swipe/切聊天/别的标签页写过/带 mesId·chatData·force）/ 409 / 404 / 异常 →
+  原样走旧的整包 `/api/chats/save`，成功后刷新/清空快照。快照只在内存里（刷新页面第一次仍是整包）。
+- 为 chats.js 扩了 **1.19.1 原版归档**（`src/endpoints/chats.js`，来自官方 tag 82b64a4 的 git 对象）；
+  两条补丁 supports 只声明 `1.19.1-1.19.1`；test-materialize 的目标数 10→11 同步更新。
+- 沙盒验证：append → 200，文件 2 行→3 行，最后一行与发送消息逐字节一致；故意错 appendFrom → 409、文件不变；
+  页面零 error；测完已还原 sandbox（源码 + 测试聊天文件）。
+
 ## 0.8.76 — 2026-12-18
 
 ### 新增（性能补丁：流式渲染改用 morphdom 局部更新）

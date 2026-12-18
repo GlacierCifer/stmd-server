@@ -1,0 +1,48 @@
+        console.error(error);
+        return response.status(500).send({ error: 'An error has occurred, see the console logs for more information.' });
+    }
+});
+
+// [tavern-tools] chat-append-server：客户端把「只新增的几条消息」发过来，这里核对基线后
+// 直接追加到 JSONL 尾巴（不再整文件重写）。基线 = 当前行数 + 第一行（头）完全一致；
+// 对不上（编辑/删除/换 swipe/别的标签页写过）就回 409，让客户端退回原来的整包 /save。
+router.post('/append', validateAvatarUrlMiddleware, async function (request, response) {
+    try {
+        const handle = request.user.profile.handle;
+        const cardName = String(request.body.avatar_url).replace('.png', '');
+        const chatData = request.body.chat;
+        const appendFrom = Number(request.body.appendFrom);
+        const chatFileName = `${String(request.body.file_name)}.jsonl`;
+        const chatFilePath = path.join(request.user.directories.chats, cardName, sanitize(chatFileName));
+        if (!isPathUnderParent(request.user.directories.chats, chatFilePath)) {
+            return response.sendStatus(400);
+        }
+        if (!Array.isArray(chatData) || chatData.length < 2 || !Number.isInteger(appendFrom) || appendFrom < 1) {
+            return response.status(400).send({ error: 'bad-append-request' });
+        }
+        if (!fs.existsSync(chatFilePath)) {
+            return response.status(409).send({ error: 'append-base-mismatch' });
+        }
+        const existing = fs.readFileSync(chatFilePath, 'utf8');
+        const existingLines = existing.split('\n');
+        if (existingLines.length !== appendFrom || existingLines[0] !== JSON.stringify(chatData[0])) {
+            return response.status(409).send({ error: 'append-base-mismatch' });
+        }
+        const doIntegrityCheck = checkIntegrity && request.body.force !== true;
+        const chatIntegritySlug = doIntegrityCheck ? chatData?.[0]?.chat_metadata?.integrity : undefined;
+        if (chatIntegritySlug && !await checkChatIntegrity(chatFilePath, chatIntegritySlug)) {
+            return response.status(409).send({ error: 'integrity' });
+        }
+        const appended = chatData.slice(1).map(m => JSON.stringify(m)).join('\n');
+        fs.appendFileSync(chatFilePath, (existing.endsWith('\n') ? '' : '\n') + appended);
+        const nextText = existing.replace(/\n$/, '') + '\n' + appended;
+        getBackupFunction(handle, cardName)(request.user.directories.backups, cardName, nextText);
+        return response.send({ ok: true });
+    } catch (error) {
+        console.error(error);
+        return response.status(500).send({ error: 'An error has occurred, see the console logs for more information.' });
+    }
+});
+
+/**
+ * Gets the chat as an object.

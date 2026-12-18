@@ -1,0 +1,13 @@
+{
+    "id": "chat-append-client",
+    "title": "聊天保存增量（前端）：只发新增消息，失败自动退回整包保存",
+    "target": "public/script.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "saveChat 每次都把 [头 + 整本 chat] stringify 后 POST /api/chats/save。聊天越长，每发一条消息都要重传整本。",
+    "fix": "记住上次成功整本保存的快照（key=头像|文件名、总行数、头 JSON、消息 JSON）。下一次「只变长、前面完全没变」且是默认保存时，只 POST /api/chats/append（头 + 新增消息 + appendFrom）；成功即返回并更新快照。不是这个形态 / 409 / 404 / 异常 → 继续走原来的整包 /api/chats/save，并在成功后刷新/清空快照。",
+    "risk": "只影响 single 角色聊天（群聊 saveChat 本来就会拒绝/另外走）。任何对不上基线的情形都会回退整包，不会少写；失败不弹窗、只 console.warn。快照只在内存里（刷新页面后第一次仍整本保存）——所以最坏就是退回旧行为。依赖 chat-append-server 才有实际省流；单开客户端会 404 → 自动回退。",
+    "supports": [
+        "1.19.1-1.19.1"
+    ],
+    "restart": false
+}
