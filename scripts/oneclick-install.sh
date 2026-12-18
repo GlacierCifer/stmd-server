@@ -11,7 +11,7 @@
 #
 # Docker（官方四卷布局：config / data / plugins / extensions）：
 #   在有 docker 命令的宿主机终端运行同一条命令即可。脚本会自动找到正在运行的酒馆容器，
-#   进入容器安装，程序放在 plugins 卷里的 .tavern-tools（重建容器不丢）；
+#   进入容器安装，源码仓库/程序放在 plugins 卷里的 .tavern-tools-repo / .tavern-tools（重建容器不丢）；
 #   不需要宿主机有 Node / Python，也不会把酒馆源码目录当成安装根。
 #   也可以指定四目录所在的宿主机目录：bash oneclick-install.sh --st /path/to/docker
 #
@@ -44,9 +44,11 @@ DOCKER=0
 CONTAINER=""
 CONTAINER_ST="/home/node/app"
 CONTAINER_ROOT="/home/node/app/plugins/.tavern-tools"
+DOCKER_REPO_CONTAINER="/home/node/app/plugins/.tavern-tools-repo"
 DOCKER_UID="0"
 DOCKER_GID="0"
 DOCKER_RESTART_AT=""
+DOCKER_HOOK_STATE="none"
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -339,22 +341,152 @@ reinstall_backend_if_conflict() {
     say "  ✓ 旧版插件已卸载，并已全量重新安装（含图像处理 / 头像优化插件）"
 }
 
-# Docker 模式：把宿主机已经 clone/pull 好的源码 docker cp 进容器，用容器里的 Node 运行
-# 原来的 install.mjs（--st 指向容器内 /home/node/app，--root 指向 plugins 卷里的 .tavern-tools）。
-# 这样宿主机不需要 Node / Python，也不要求宿主机能看到 server.js / src / public。
+# Docker 模式：源码仓库就放在宿主机 plugins 卷里（$ST/plugins/.tavern-tools-repo），容器内看得到；
+# 用容器里的 Node 运行其中最新的 install.mjs（--st 指向 /home/node/app，--root 指向 .tavern-tools）。
+# 这样宿主机不需要 Node / Python，.update.json 里的 repoDir 也指向一个持久路径，
+# 面板的「一键卸载后端」能按新仓库找到安装器、不会指向 /tmp。
 run_docker_backend_install() {
-    local tmpc="/tmp/stmd-oneclick-src" rc=0
-    docker exec -u 0 "$CONTAINER" rm -rf "$tmpc" >>"$LOG" 2>&1 || true
-    docker exec -u 0 "$CONTAINER" mkdir -p "$tmpc" >>"$LOG" 2>&1 || return 1
-    docker cp "$REPO/." "$CONTAINER:$tmpc/" >>"$LOG" 2>&1 || return 1
-    docker exec -u 0 "$CONTAINER" node "$tmpc/install.mjs" \
+    local rc=0
+    docker exec -u 0 "$CONTAINER" test -f "$DOCKER_REPO_CONTAINER/install.mjs" >>"$LOG" 2>&1 \
+        || say "  ! 容器里看不到持久源码仓库 $DOCKER_REPO_CONTAINER（宿主机应是 plugins 卷下的 .tavern-tools-repo）"
+    docker exec -u 0 "$CONTAINER" node "$DOCKER_REPO_CONTAINER/install.mjs" \
         --st "$CONTAINER_ST" --root "$CONTAINER_ROOT" --user default-user "$@" >>"$LOG" 2>&1 || rc=$?
-    docker exec -u 0 "$CONTAINER" rm -rf "$tmpc" >>"$LOG" 2>&1 || true
     if [ "$rc" -eq 0 ] && [ "$DOCKER_UID:$DOCKER_GID" != "0:0" ]; then
         docker exec -u 0 "$CONTAINER" chown -R "$DOCKER_UID:$DOCKER_GID" "$CONTAINER_ROOT" >>"$LOG" 2>&1 \
             || say "  ! 把后端目录属主改成容器运行用户（$DOCKER_UID:$DOCKER_GID）失败；补丁状态可能写不进，请把这一屏发给发布者。"
     fi
     return "$rc"
+}
+
+# Docker 容器每次启动时，先按 state/patches.json 里保存的开关把源码补丁重新物化，再交给官方入口。
+# 为什么不能放插件 init：酒馆启动时先 import src/** 模块，插件 init 在之后才跑；那时候写磁盘只对下次重启生效。
+# 是否该重放看 journal.files：它非空 = 之前确实物化过补丁；首次没启用过、总开关关掉后
+# （revertAll 会把 journal.files 清空）或已封存（parked.json）时都跳过，避免擅自应用。
+docker_write_startup_hook() {
+    local wrapper="$ST/plugins/.tavern-tools/docker-entrypoint.sh"
+    [ -d "$ST/plugins/.tavern-tools" ] || return 0
+    cat > "$wrapper" <<'STMD_DOCKER_STARTUP_HOOK'
+#!/bin/sh
+# 由 stmd-server 一键安装脚本生成：容器启动前先重放已启用的源码补丁，再执行酒馆官方入口。
+# 日志：plugins/.tavern-tools/logs/docker-startup.log
+ROOT=/home/node/app/plugins/.tavern-tools
+LOG="$ROOT/logs/docker-startup.log"
+mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
+{
+    echo "[$(date -u +%Y-%m-%dT%H:%M:%SZ)] docker startup"
+    JOURNAL="$ROOT/backup/materialized/journal.json"
+    if [ -f "$ROOT/state/parked.json" ]; then
+        echo "  parked.json 存在：补丁已封存，跳过自动物化"
+    elif [ -f "$JOURNAL" ] && node -e 'try{const j=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(j&&j.files&&Object.keys(j.files).length?0:1)}catch(e){process.exit(1)}' "$JOURNAL" && [ -f "$ROOT/services/plugins/tavern-tools/materialize.mjs" ]; then
+        node "$ROOT/services/plugins/tavern-tools/materialize.mjs" --patches materialized --st /home/node/app --root "$ROOT"
+        echo "  materialize rc=$?"
+    else
+        echo "  没有已物化的补丁记录（首次没启用过 / 总开关已关 / 已还原）或 materialize.mjs 缺失：跳过自动物化"
+    fi
+} >> "$LOG" 2>&1
+if command -v tini >/dev/null 2>&1; then
+    exec tini -- /home/node/app/docker-entrypoint.sh "$@"
+fi
+exec /home/node/app/docker-entrypoint.sh "$@"
+STMD_DOCKER_STARTUP_HOOK
+    chmod 755 "$wrapper" 2>/dev/null || true
+    say "  ✓ 已写入 Docker 启动钩子：$wrapper"
+}
+
+# 只对「docker compose 启动、默认官方入口、单一默认 compose 文件」的容器自动写 override。
+# 任何一个条件不满足就只提示、不碰 compose 配置；安装本身照常成功。
+docker_install_compose_override() {
+    local service config_files entrypoint_json compose_file dir base override tmp
+    service="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.service"}}' "$CONTAINER" 2>/dev/null | tr -d '\r' || true)"
+    config_files="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$CONTAINER" 2>/dev/null | tr -d '\r' || true)"
+    if [ -z "$service" ] || [ -z "$config_files" ]; then
+        say "  · 这个容器没有 docker compose 标签（不是 compose 管理）：启动钩子已写好，但需要手动加 entrypoint，见 README Docker 章节"
+        DOCKER_HOOK_STATE="manual"
+        return 0
+    fi
+    entrypoint_json="$(docker inspect -f '{{json .Config.Entrypoint}}' "$CONTAINER" 2>/dev/null | tr -d '\r' || true)"
+    case "$entrypoint_json" in
+        *tavern-tools/docker-entrypoint.sh*) say "  · 容器已在使用我们的 Docker 启动钩子"; DOCKER_HOOK_STATE="active"; return 0 ;;
+        *tini*docker-entrypoint.sh*) : ;;
+        *)
+            say "  ! 容器当前的 entrypoint 不是官方默认（$entrypoint_json），不自动改；请手动指向 /home/node/app/plugins/.tavern-tools/docker-entrypoint.sh"
+            DOCKER_HOOK_STATE="manual"
+            return 0
+            ;;
+    esac
+    if ! docker compose version >/dev/null 2>&1; then
+        say "  ! 宿主机找不到 docker compose 子命令，未自动写 compose override；可手动在服务下加 entrypoint: [\"/bin/sh\", \"/home/node/app/plugins/.tavern-tools/docker-entrypoint.sh\"]"
+        DOCKER_HOOK_STATE="manual"
+        return 0
+    fi
+    case "$config_files" in
+        *,*)
+            say "  ! compose 用了多个 -f 配置文件（$config_files），不自动加 override；请在当前 compose 配置里手动加 entrypoint"
+            DOCKER_HOOK_STATE="manual"
+            return 0
+            ;;
+        *$'\n'*)
+            say "  ! compose 配置文件路径有多行/多个（$config_files），不自动加 override；请手动加 entrypoint"
+            DOCKER_HOOK_STATE="manual"
+            return 0
+            ;;
+    esac
+    compose_file="$config_files"
+    if [ ! -f "$compose_file" ]; then
+        say "  ! 找不到 compose 文件（$compose_file），未自动写 override；请手动加 entrypoint"
+        DOCKER_HOOK_STATE="manual"
+        return 0
+    fi
+    dir="$(dirname "$compose_file")"
+    base="$(basename "$compose_file")"
+    case "$base" in
+        docker-compose.yml) override="$dir/docker-compose.override.yml" ;;
+        docker-compose.yaml) override="$dir/docker-compose.override.yaml" ;;
+        compose.yml) override="$dir/compose.override.yml" ;;
+        compose.yaml) override="$dir/compose.override.yaml" ;;
+        *)
+            say "  ! compose 文件名是 $base（不是默认文件名），不自动推断 override；请手动加 entrypoint"
+            DOCKER_HOOK_STATE="manual"
+            return 0
+            ;;
+    esac
+    if [ -e "$override" ] && ! grep -q 'stmd-server docker entrypoint override' "$override" 2>/dev/null; then
+        say "  ! 已存在 $override（不是本脚本生成的），不覆盖。请手动在服务 $service 下加 entrypoint: [\"/bin/sh\", \"/home/node/app/plugins/.tavern-tools/docker-entrypoint.sh\"]"
+        DOCKER_HOOK_STATE="manual"
+        return 0
+    fi
+    case "$service" in
+        ''|*[!A-Za-z0-9_.-]*)
+            say "  ! compose 服务名 $service 含不安全字符，不自动写 override；请手动加 entrypoint"
+            DOCKER_HOOK_STATE="manual"
+            return 0
+            ;;
+    esac
+    tmp="${override}.stmd-tmp-$$"
+    cat > "$tmp" <<EOF
+# stmd-server docker entrypoint override（由一键安装脚本生成；删除此文件即还原官方启动入口）
+# 让 tavern-tools 在酒馆加载源码前按 state/patches.json 重新物化已启用的补丁。
+services:
+  $service:
+    entrypoint:
+      - /bin/sh
+      - /home/node/app/plugins/.tavern-tools/docker-entrypoint.sh
+EOF
+    if ! ( cd "$dir" && docker compose -f "$compose_file" -f "$tmp" config --quiet ) >>"$LOG" 2>&1; then
+        rm -f "$tmp" 2>/dev/null || true
+        say "  ! compose override 校验失败，未写入；请手动在服务 $service 下加 entrypoint（日志：$LOG）"
+        DOCKER_HOOK_STATE="manual"
+        return 0
+    fi
+    if ! mv -f "$tmp" "$override" 2>/dev/null; then
+        rm -f "$tmp" 2>/dev/null || true
+        say "  ! 写 compose override 失败：$override（请检查权限）；请手动加 entrypoint"
+        DOCKER_HOOK_STATE="manual"
+        return 0
+    fi
+    say "  ✓ 已写 compose override：$override（下次 docker compose up -d 重建容器时启用启动钩子）"
+    DOCKER_HOOK_STATE="override"
+    return 0
 }
 
 # ── 3. 别名 / 帮助函数 ─────────────────────────────────────
@@ -525,7 +657,8 @@ fi
 if [ "$PLATFORM" = "termux" ]; then
     REPO="$ST/stmd-server"
 elif [ "$DOCKER" = 1 ]; then
-    REPO="$HOME/stmd-server"
+    # 放在 plugins 卷里：容器内看得到同一份仓库，.update.json 的 repoDir 也不是 /tmp 那种一次性路径。
+    REPO="$ST/plugins/.tavern-tools-repo"
 else
     REPO="/opt/stmd-server"
 fi
@@ -696,6 +829,8 @@ elif [ "$DOCKER" = 1 ]; then
     [ -f "$ST/plugins/tavern-tools/index.mjs" ] \
         || fail "容器内安装器返回成功，但宿主机 plugins 卷里没看到插件桩：$ST/plugins/tavern-tools/index.mjs。请把这一屏发给发布者。" 2
     say "  ✓ 已写入 plugins 卷：程序 $ST/plugins/.tavern-tools · 插件桩 $ST/plugins/tavern-tools/index.mjs"
+    docker_write_startup_hook
+    docker_install_compose_override
 else
     step "运行云酒馆后端安装器"
     if ! bash "$REPO/install.sh" --no-nginx --st "$ST" --user default-user >>"$LOG" 2>&1; then
@@ -957,7 +1092,18 @@ say "小美化集：${FRONT_VER}"
 say "酒馆地址：http://127.0.0.1:${PORT}/"
 say "接下来：到酒馆「扩展 → 小美化集 → 测试中」勾选「这台机器装了后端扩展」。"
 if [ "$DOCKER" = 1 ]; then
-    say "Docker：容器 $CONTAINER 已重启。小优化集补丁写在容器内：docker restart 保留，docker compose pull/up 重建容器后会回到原版；重建后重跑本脚本，再到「小优化集」重新打开补丁即可。"
+    say "Docker：容器 $CONTAINER 已重启。小优化集补丁写在容器可写层：docker restart 保留。"
+    case "$DOCKER_HOOK_STATE" in
+        active)
+            say "Docker：启动钩子已启用——以后 docker compose up -d 重建/升级换镜像时，会先按已保存的开关自动重放补丁，再启动酒馆。"
+            ;;
+        override)
+            say "Docker：已写 compose override；下次 docker compose up -d 重建容器时启用启动钩子，之后重建会自动按已保存的开关重放补丁。"
+            ;;
+        *)
+            say "Docker：启动钩子文件已写好，但没能自动写入 compose 配置（原因见上面）；重建容器后若补丁不在，重跑本脚本或在「小优化集」重新打开补丁。"
+            ;;
+    esac
     say "后端程序在容器内 $CONTAINER_ROOT（宿主机 $ST/plugins/.tavern-tools）；小美化集在宿主机 $ST/data/default-user/extensions/ST-Model-Display。"
 elif [ "$PLATFORM" = "termux" ]; then
     say "酒馆已在后台运行；可以关这个 Termux 窗口，但不要强制停止 Termux。"

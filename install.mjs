@@ -44,6 +44,12 @@ const ST = path.resolve(valueOf('st', process.env.TT_ST || process.cwd()));
 const USER = valueOf('user', process.env.TT_USER || 'default-user');
 const ROOT = path.resolve(valueOf('root', process.env.TT_ROOT || path.join(os.homedir(), '.tavern-tools')));
 const PY_ARG = valueOf('python', process.env.TT_PYTHON || '');
+// 在容器里运行安装器（Docker 一键安装就是这样调的）时，给插件桩记一笔：插件据此把「重启 / 更新 /
+// 酒馆本体升级」标成宿主机操作，并给出 Docker 文案，而不是按无 systemd 的普通手动模式提示。
+const DOCKER_RUNTIME = process.env.TT_DOCKER === '1' || (() => {
+    try { if (fs.existsSync('/.dockerenv')) return true; } catch { /* ignore */ }
+    try { return /(?:docker|containerd|kubepods|libpod)/i.test(fs.readFileSync('/proc/1/cgroup', 'utf8')); } catch { return false; }
+})();
 
 const VERSION = (() => {
     try { return fs.readFileSync(path.join(HERE, 'VERSION'), 'utf8').trim(); } catch { return '0.0.0'; }
@@ -137,6 +143,7 @@ function stubSource(python) {
 process.env.TT_ST = process.env.TT_ST || ${JSON.stringify(ST)};
 process.env.TT_USER = process.env.TT_USER || ${JSON.stringify(USER)};
 ${python ? `process.env.TT_PYTHON = process.env.TT_PYTHON || ${JSON.stringify(python)};\n` : ''}
+${DOCKER_RUNTIME ? 'process.env.TT_DOCKER = process.env.TT_DOCKER || "1";\n' : ''}
 const TARGET = ${JSON.stringify(target)};
 
 export const info = {

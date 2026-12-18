@@ -59,21 +59,36 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
 
 - 脚本按挂载自动找正在运行的酒馆容器（把四目录的 `config/` 挂到 `/home/node/app/config` 的那个）。也可以
   `cd` 到四目录所在目录后运行，或 `--st /四目录的宿主机路径` 指定。
-- 宿主机不需要 Node / Python。脚本把后端源码 `docker cp` 进容器，用容器里的 Node 运行
-  `install.mjs --st /home/node/app --root /home/node/app/plugins/.tavern-tools`：后端程序、补丁、备份都落在
-  `plugins` 卷里（插件桩是 `plugins/tavern-tools/index.mjs`，容器内 `/home/node/app/plugins/tavern-tools/index.mjs`）。
+- 宿主机不需要 Node / Python。后端源码仓库落在宿主机 `plugins/.tavern-tools-repo`（容器内
+  `/home/node/app/plugins/.tavern-tools-repo`），脚本用容器里的 Node 运行其中的
+  `install.mjs --st /home/node/app --root /home/node/app/plugins/.tavern-tools`。后端程序、补丁、备份、状态都在
+  `plugins/.tavern-tools`；插件桩是 `plugins/tavern-tools/index.mjs`（容器内 `/home/node/app/plugins/tavern-tools/index.mjs`）。
   小美化集前端装到 `data/default-user/extensions/ST-Model-Display`；`extensions/ST-Model-Display` 全局卷也能识别和更新。
 - 脚本会备份并打开 `config/config.yaml` 的 `enableServerPlugins`，再 `docker restart` 容器并等待页面/日志里的
   `[tavern-tools] ready`。更新时重跑同一条命令即可。运行前容器必须是启动状态、宿主机终端能执行 `docker`
   （SSH / 1Panel 宿主机终端均可）。
+- 插件自己会识别 Docker（插件桩写 `TT_DOCKER=1`，兜底看 `/.dockerenv`）：`/status` 与 `/env` 都带 `docker: true`；
+  面板的「后端更新 / 酒馆本体升级 / 服务控制」标为不可用并给 Docker 文案（请在宿主机重跑一键脚本 / 更新镜像），
+  不会在容器里执行 systemctl 或 git pull；缺 Python/Pillow 时 `avatar` 也会明确标不可用并说明原因。
+- **重建容器后自动恢复补丁**：脚本写 `plugins/.tavern-tools/docker-entrypoint.sh` 启动钩子。容器是默认 `docker compose`
+  管理、使用官方入口、且只有一个默认 compose 文件时，脚本还会自动写同目录的 `docker-compose.override.yml`
+  （`compose.yml` 则写 `compose.override.yml`）。下次 `docker compose up -d` 重建容器 / 换镜像时，钩子会先按
+  `state/patches.json` 里保存的开关重新 materialize 已启用的补丁，再交给官方 `docker-entrypoint.sh` 启动酒馆。
+  `docker restart` 不重建容器，本来就会保留可写层。钩子只在 `backup/materialized/journal.json` 里有「之前确实物化过」
+  的记录时才重放——首次还没启用过补丁、总开关已关（`revertAll` 会清空 journal.files）、或已封存（`parked.json`）时都会跳过，不擅自应用；
+  日志在 `plugins/.tavern-tools/logs/docker-startup.log`。
+  若已有不是本脚本生成的 override、使用多个 `-f` 配置、自定义了 entrypoint、或用 `docker run` 而不是 compose，
+  脚本不会改 compose 配置，只打印需要手动加的 `entrypoint: ["/bin/sh", "/home/node/app/plugins/.tavern-tools/docker-entrypoint.sh"]`。
+  删除这个 override 文件即可还原官方启动入口。
 
 **Docker 下的代价**
 
 - 官方镜像没有 Python / Pillow：**头像缩图、角色卡去重、背景图自动压缩、预模糊不可用**；小优化集的源码补丁、
   设置缓存、备份清理、扩展清理等 JS 功能正常。要让 Docker 里也能用 Python 功能，需要另做带 Python/Pillow 的镜像。
 - 小优化集的补丁写进容器可写层里的 `public/`、`src/`：`docker restart` 保留；`docker compose down`、
-  `docker compose pull && docker compose up -d` 等**重建容器**会回到镜像原版。重建后重跑一遍一键脚本，
-  再到「小优化集」重新打开补丁即可（升级镜像前也可以先在面板还原补丁）。
+  `docker compose pull && docker compose up -d` 等**重建容器**会回到镜像原版，再由上面的启动钩子按保存的开关重放
+  （仅当钩子已成功装上；没装上时需重跑一键脚本或到「小优化集」重新打开补丁）。新镜像的 ST 版本不在补丁的
+  `supports` 范围内时，钩子只记日志并让酒馆照常以原版启动，不会卡住启动。
 - 脚本只处理 Docker Engine（Linux 宿主机）；Windows / macOS Docker Desktop 没有可直接运行的 bash，请在
   WSL / Linux 终端里操作。只有网页文件管理器、完全拿不到 Docker 命令时，不能跑一键脚本，需要让有宿主机
   终端权限的人执行，或在 1Panel 容器终端里按容器内路径手动安装。

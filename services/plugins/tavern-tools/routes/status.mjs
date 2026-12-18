@@ -48,6 +48,7 @@ export function register(router, ctx) {
         backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, canManageServices: CAN_MANAGE_SERVICES,
         canSelfUpdate: CAN_SELF_UPDATE = CAN_MANAGE_SERVICES,
         shrink: SHRINK, runScript, probeLocal, dirMB, settingsFingerprint,
+        docker: IS_DOCKER = false, pythonReady = true,
     } = ctx;
 
     let cache = { at: 0, body: null };
@@ -58,6 +59,7 @@ export function register(router, ctx) {
             return res.json({ ...cache.body, cachedAgeMs: Date.now() - cache.at });
         }
         const capabilities = {};
+        const hasPython = typeof pythonReady === 'function' ? pythonReady() : pythonReady;
 
         // 背景压缩：脚本在不在、**并且真能跑**（只看文件会把「Windows 上缺 fcntl」
         // 这种事报成「可用」，用户在面板上点了才发现跑不起来）。
@@ -87,10 +89,16 @@ export function register(router, ctx) {
         const avatarModule = path.join(HERE, 'avatar', 'index.mjs');
         const avatarOut = path.join(ST_ROOT, 'data', USER_DIR, 'avatar-display');
         const charsDir = path.join(ST_ROOT, 'data', USER_DIR, 'characters');
-        const avatarAvailable = fs.existsSync(avatarModule);
+        const avatarModuleExists = fs.existsSync(avatarModule);
+        const avatarAvailable = avatarModuleExists && hasPython !== false;
         capabilities.avatar = {
             available: avatarAvailable,
-            reason: avatarAvailable ? undefined : '缺少主插件内置的头像模块；重新运行一键安装脚本通常会补装',
+            reason: avatarAvailable ? undefined
+                : (!avatarModuleExists
+                    ? '缺少主插件内置的头像模块；重新运行一键安装脚本通常会补装'
+                    : (IS_DOCKER
+                        ? '官方 Docker 镜像默认没有 Python/Pillow，头像缩图不可用；可自建带 Python/Pillow 的镜像'
+                        : '缺少 Python/Pillow，头像缩图不可用')),
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/avatar',
             label: '角色卡头像优化',
@@ -140,7 +148,9 @@ export function register(router, ctx) {
 
         // 后端自更新 / 酒馆本体升级 / 封存重启：都依赖 install.sh + 服务管理器。
         // 手动模式（Windows / Termux / 无 systemd）里这三件事要用户自己做，明确标为不可用。
-        const manualReason = '手动安装模式：请 git pull 后重新运行安装器；重启酒馆请手动操作';
+        const manualReason = IS_DOCKER
+            ? 'Docker 部署：后端更新请在宿主机重跑一键安装脚本；重启酒馆请执行 docker restart <容器名>（容器内没有 systemd）'
+            : '手动安装模式：请 git pull 后重新运行安装器；重启酒馆请手动操作';
         capabilities.selfUpdate = {
             available: CAN_SELF_UPDATE,
             reason: CAN_SELF_UPDATE ? undefined : manualReason,
@@ -148,13 +158,17 @@ export function register(router, ctx) {
             endpoint: '/api/plugins/tavern-tools/update/check',
             label: '后端更新',
         };
+        const tavernUpdateAvailable = !IS_DOCKER
+            && (CAN_MANAGE_SERVICES || (CAN_SELF_UPDATE && fs.existsSync(path.join(ST_ROOT, '.git'))));
         capabilities.tavernUpdate = {
             // Termux 手动模式也可以升级：要求酒馆目录是 git checkout（升级脚本会 git fetch/checkout）。
             // 不是 git 安装（zip 解压）时仍保持不可用，先把这张牌亮成可用只会点了才报错。
-            available: CAN_MANAGE_SERVICES || (CAN_SELF_UPDATE && fs.existsSync(path.join(ST_ROOT, '.git'))),
-            reason: CAN_MANAGE_SERVICES || (CAN_SELF_UPDATE && fs.existsSync(path.join(ST_ROOT, '.git')))
+            available: tavernUpdateAvailable,
+            reason: tavernUpdateAvailable
                 ? undefined
-                : (CAN_SELF_UPDATE ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级（当前不是 git 仓库）' : manualReason),
+                : (IS_DOCKER
+                    ? 'Docker 部署：酒馆本体升级请更新镜像（docker compose pull && docker compose up -d）；不要用面板升级'
+                    : (CAN_SELF_UPDATE ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级（当前不是 git 仓库）' : manualReason)),
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/update/tavern',
             label: '酒馆本体升级',
@@ -227,7 +241,7 @@ export function register(router, ctx) {
             label: '卡顿上报',
         };
 
-        const body = { ok: true, name: pluginId, version: VERSION, capabilities };
+        const body = { ok: true, name: pluginId, version: VERSION, docker: IS_DOCKER, capabilities };
         cache = { at: Date.now(), body };
         res.json(body);
     });

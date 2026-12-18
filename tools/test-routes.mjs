@@ -170,6 +170,8 @@ function buildRouter(overrides = {}) {
         applyUpdate: async () => ({ ok: true }),
         maybeRestart: async () => ({ ok: true }),
         settingsFingerprint: null,
+        docker: false,
+        pythonReady: true,
         blurBase: 'http://127.0.0.1:1/blur',
         maintBase: 'http://127.0.0.1:1',
         ...overrides,
@@ -180,7 +182,7 @@ function buildRouter(overrides = {}) {
         root: base.root, here: base.here, backupDir: base.backupDir, keep: base.keep,
         canManageServices: base.canManageServices, canSelfUpdate: base.canSelfUpdate, shrink: base.shrink,
         runScript: base.runScript, probeLocal: base.probeLocal, dirMB: base.dirMB,
-        settingsFingerprint: base.settingsFingerprint,
+        settingsFingerprint: base.settingsFingerprint, docker: base.docker, pythonReady: base.pythonReady,
     });
     registerBgShrink(router, { version: base.version, runScript: base.runScript });
     registerBackups(router, {
@@ -191,7 +193,7 @@ function buildRouter(overrides = {}) {
         version: base.version, stRoot: base.stRoot, userDir: base.userDir,
         listExtensions: base.listExtensions, scanExtension: base.scanExtension, cleanExtension: base.cleanExtension,
     });
-    registerHealth(router, { version: base.version, pluginId: base.pluginId });
+    registerHealth(router, { version: base.version, pluginId: base.pluginId, docker: base.docker });
     registerSettingsCache(router, {
         version: base.version, stRoot: base.stRoot, here: base.here, settingsFingerprint: base.settingsFingerprint,
     });
@@ -199,6 +201,7 @@ function buildRouter(overrides = {}) {
         version: base.version, root: base.root, stRoot: base.stRoot, userDir: base.userDir,
         canManageServices: base.canManageServices, canSelfUpdate: base.canSelfUpdate, checkUpdate: base.checkUpdate,
         applyUpdate: base.applyUpdate, maybeRestart: base.maybeRestart,
+        docker: base.docker,
     });
     registerPresets(router, { version: base.version, stRoot: base.stRoot, userDir: base.userDir });
     registerProxy(router, { blurBase: base.blurBase, maintBase: base.maintBase });
@@ -273,6 +276,35 @@ test('/status 返回完整能力表（不可用带原因），第二次走缓存
     const second = await invoke(router, 'GET', '/status');
     assert.equal(second.body.ok, true);
     assert.equal(typeof second.body.cachedAgeMs, 'number', '60 秒内应回缓存并带 cachedAgeMs');
+});
+
+// ── 1c. Docker 部署：不能走宿主机上的自动重启/自更新，原因要写 Docker 专属的
+test('Docker 模式：/status 标明 docker，更新/重启能力不可用且给 Docker 文案', async () => {
+    fs.mkdirSync(path.join(root, 'plugin', 'avatar'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'plugin', 'avatar', 'index.mjs'), '// test fixture\n', 'utf8');
+    try {
+        const router = buildRouter({ docker: true, pythonReady: false });
+        const status = await invoke(router, 'GET', '/status');
+        assert.equal(status.statusCode, 200);
+        assert.equal(status.body.docker, true);
+        assert.equal(status.body.capabilities.selfUpdate.available, false);
+        assert.match(String(status.body.capabilities.selfUpdate.reason), /Docker/);
+        assert.equal(status.body.capabilities.control.available, false);
+        assert.match(String(status.body.capabilities.control.reason), /Docker/);
+        assert.equal(status.body.capabilities.tavernUpdate.available, false);
+        assert.match(String(status.body.capabilities.tavernUpdate.reason), /Docker/);
+        assert.equal(status.body.capabilities.avatar.available, false);
+        assert.match(String(status.body.capabilities.avatar.reason), /Python\/Pillow/);
+
+        const env = await invoke(router, 'GET', '/env');
+        assert.equal(env.body.docker, true);
+
+        const update = await invoke(router, 'GET', '/update/check');
+        assert.equal(update.statusCode, 409);
+        assert.match(String(update.body.reason), /Docker/);
+    } finally {
+        fs.rmSync(path.join(root, 'plugin'), { recursive: true, force: true });
+    }
 });
 
 // ── 2. /health：200 + ok:true + version

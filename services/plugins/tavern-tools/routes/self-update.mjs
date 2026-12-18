@@ -15,10 +15,17 @@ export function register(router, ctx) {
         userDir: USER_DIR,
         canManageServices: CAN_MANAGE_SERVICES,
         canSelfUpdate: CAN_SELF_UPDATE = CAN_MANAGE_SERVICES,
+        docker: IS_DOCKER = false,
         checkUpdate,
         applyUpdate,
         maybeRestart,
     } = ctx;
+    const unavailableReason = IS_DOCKER
+        ? 'Docker 部署：后端更新请在宿主机重跑一键安装脚本（容器内不要 git pull）'
+        : '手动安装模式：请 git pull 后重新运行安装器';
+    const unavailableHint = IS_DOCKER
+        ? 'Docker 部署：请在宿主机重跑一键安装脚本；更新镜像后容器重启即可'
+        : '手动安装模式：请在仓库目录 git pull，再重新运行安装器';
 
     // ── 后端自更新 ──────────────────────────────────────────
     // 只读：找仓库 + git fetch + 算落后几个提交。
@@ -43,8 +50,8 @@ export function register(router, ctx) {
     router.get('/update/check', async (_req, res) => {
         if (!CAN_SELF_UPDATE) {
             return res.status(409).json({
-                ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
-                hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
+                ok: false, reason: unavailableReason, version: VERSION,
+                hint: unavailableHint,
             });
         }
         const report = await checkUpdateCached();
@@ -56,8 +63,8 @@ export function register(router, ctx) {
     router.post('/update', async (req, res) => {
         if (!CAN_SELF_UPDATE) {
             return res.status(409).json({
-                ok: false, reason: '手动安装模式：请 git pull 后重新运行安装器', version: VERSION,
-                hint: '手动安装模式：请在仓库目录 git pull，再重新运行安装器',
+                ok: false, reason: unavailableReason, version: VERSION,
+                hint: unavailableHint,
             });
         }
         const dryRun = req.body?.dryRun !== false;

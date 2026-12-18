@@ -1,3 +1,32 @@
+## 0.8.82 — 2026-12-18
+
+### 新增（Docker 官方镜像：插件识别 Docker + 重建容器自动恢复已启用补丁）
+
+- `tavern-tools` 识别 Docker 运行时：优先认 `install.mjs` 写进插件桩的 `TT_DOCKER=1`，兜底看 `/.dockerenv` /
+  `/proc/1/cgroup`。Docker 下 `CAN_MANAGE_SERVICES` / `CAN_SELF_UPDATE` 一律为 false（即使镜像里碰巧有
+  `/etc/systemd/system`）；`/status` 与 `/env` 都带 `docker: true`。
+- `/status` 的 `selfUpdate` / `tavernUpdate` / `control` 在 Docker 下给 Docker 专属原因（重跑宿主机一键脚本、
+  `docker restart`、更新镜像），不再说「请 git pull / 手动重启酒馆」；直接调 `/update/check`、`/update`、
+  `/update/tavern` 的 409 文案也同步。`park` 的 hint 也改成 Docker 重启提示。
+- 增加 Python+Pillow 探测（`spawnSync(PY, ['-c','import PIL'])`，进程内缓存一次）：头像能力在缺 Python/Pillow 时
+  直接 `available:false` 并带原因（Docker 官方镜像默认没有 Python），不再先报可用、点进去才失败。其他平台的
+  头像能力也据此更准确。`test-routes` 加 Docker 模式用例（20/20 通过）。
+- `scripts/oneclick-install.sh` Docker 模式：后端源码仓库落在 `plugins` 卷
+  `plugins/.tavern-tools-repo`（容器内 `/home/node/app/plugins/.tavern-tools-repo`），不再 `docker cp` 到
+  `/tmp` 后删除；`.update.json` 的 `repoDir` 指向这个持久路径，面板「一键卸载后端」的 `findRepo` 能找到它。
+  源码仓库位置仍在 plugins 卷里，宿主机上也能看到（便于重跑脚本更新）。
+- 新增 Docker 启动钩子：安装器写 `plugins/.tavern-tools/docker-entrypoint.sh`；默认 compose 项目（单配置文件、
+  官方 entrypoint、文件名为 `docker-compose.yml`/`compose.yml` 等）会自动生成
+  `docker-compose.override.yml`（或对应的 override）。下次 `docker compose up -d` 重建/换镜像时，入口先按
+  `state/patches.json` 的已启用开关跑 `materialize.mjs --patches materialized`，再 `exec tini -- docker-entrypoint.sh`。
+  只在 `backup/materialized/journal.json` 的 `files` 非空（之前确实物化过补丁）时才重放；首次没启用过、
+  「补丁总开关」关掉后（`revertAll` 清空 journal.files）或 `parked.json`（已封存）都跳过；materialize 失败只记日志，不阻塞酒馆启动。
+  日志：`plugins/.tavern-tools/logs/docker-startup.log`。不可自动写 override 的情形（多个 `-f`、已有自定义 override、
+  非默认 entrypoint、非 compose 容器）只提示手动加 entrypoint，不改用户的 compose 配置。
+- 本地真实 Docker（WSL2 Ubuntu + 官方 `ghcr.io/sillytavern/sillytavern:1.19.1`）验证：安装、更新、重启、
+  `docker compose up -d --force-recreate` 后启动钩子自动重放 `world-info.js` 补丁、`ready v0.8.82`；
+  卸载 `install.mjs --uninstall --purge` 从持久源码仓库运行成功并可重新一键安装。
+
 ## 0.8.81 — 2026-12-18
 
 ### 新增（Docker 官方镜像：一键安装器适配宿主机四卷布局）

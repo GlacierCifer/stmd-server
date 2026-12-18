@@ -112,17 +112,55 @@ const activeCaptures = new Map();
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
 /**
+ * 是不是跑在 Docker 容器里（官方 SillyTavern 镜像的 /home/node/app）。
+ * 优先认 install.mjs 写进插件桩的 TT_DOCKER=1；老安装或手动安装时退回运行时标志。
+ * Docker 里没有可用的 systemd / supervisorctl：即使某个镜像里碰巧有 /etc/systemd/system，
+ * 也绝不能把这台机器当成「能自己重启酒馆、能 git pull 自更新」的宿主机。
+ */
+function detectDockerRuntime() {
+    if (String(process.env.TT_DOCKER || '') === '1') return true;
+    try { if (fs.existsSync('/.dockerenv')) return true; } catch { /* ignore */ }
+    try {
+        const cgroup = fs.readFileSync('/proc/1/cgroup', 'utf8');
+        if (/(?:docker|containerd|kubepods|libpod)/i.test(cgroup)) return true;
+    } catch { /* 非 Linux / 读不到 cgroup 都按非 Docker 处理 */ }
+    return false;
+}
+const IS_DOCKER = detectDockerRuntime();
+const DOCKER_RESTART_HINT = 'Docker 部署：请到宿主机执行 docker restart <容器名>（或在 1Panel 里重启容器）';
+const DOCKER_UPDATE_HINT = 'Docker 部署：请在宿主机重跑一键安装脚本更新后端；酒馆本体请更新镜像（docker compose pull && docker compose up -d）';
+const MANUAL_REASON = IS_DOCKER
+    ? `${DOCKER_UPDATE_HINT}；重启：${DOCKER_RESTART_HINT}`
+    : '手动安装模式：请 git pull 后重新运行安装器；重启酒馆请手动操作';
+/**
  * 手动安装模式（Windows / macOS / Termux / 无 systemd）：插件功能都在，但「自动重启 / 自更新 / 酒馆升级」
  * 这三件需要 install.sh + 服务管理器，做不到。统一在这里判定，接口和面板据此置灰。
  */
-const CAN_MANAGE_SERVICES = process.platform === 'linux' && fs.existsSync('/etc/systemd/system');
+const CAN_MANAGE_SERVICES = !IS_DOCKER && process.platform === 'linux' && fs.existsSync('/etc/systemd/system');
 // Termux 没有 systemd，但后端更新本身只要 git + install.mjs + 能在本机重启酒馆就能做。
 // 酒馆本体升级 / 整体服务控制仍只给有 systemd / supervisord 的部署。
 const IS_TERMUX = process.platform === 'android' || /com\.termux\/files\/usr/.test(String(process.env.PREFIX || ''));
-const CAN_SELF_UPDATE = CAN_MANAGE_SERVICES || IS_TERMUX;
+const CAN_SELF_UPDATE = !IS_DOCKER && (CAN_MANAGE_SERVICES || IS_TERMUX);
 // 跨平台：Windows 上通常叫 python，Linux/Termux 上是 python3。
 // install.mjs 会把自己的探测结果写进插件桩的 TT_PYTHON，这里的兜底只负责常见情况。
 const PY = process.env.TT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+let pythonReadyCache = null;
+/**
+ * 图像类功能（头像缩图 / 背景压缩 / 预模糊）都依赖 Python + Pillow。
+ * 官方 Docker 镜像默认没有 Python，如果不探测，/status 会先报「头像优化可用」，
+ * 点进去才在 /avatar/check 里失败——前端体验像后端坏了。这里只缓存一次探测结果。
+ */
+function pythonAndPillowReady() {
+    if (pythonReadyCache !== null) return pythonReadyCache;
+    try {
+        pythonReadyCache = spawnSync(PY, ['-c', 'import PIL'], {
+            timeout: 5000, windowsHide: true, stdio: 'ignore',
+        }).status === 0;
+    } catch {
+        pythonReadyCache = false;
+    }
+    return pythonReadyCache;
+}
 const SHRINK = process.env.TT_SHRINK || path.join(ROOT, 'services', 'bg-shrink.py');
 /** 预模糊服务（Python），原路径 /blur/*；这里把它变成插件路由，直连 8000 的人也能用。 */
 const BLUR_BASE = process.env.TT_BLUR_BASE || 'http://127.0.0.1:8932/blur';
@@ -274,7 +312,8 @@ export async function init(router) {
     registerStatus(router, {
         version: VERSION, pluginId: info.id, stRoot: ST_ROOT, userDir: USER_DIR, root: ROOT, here: HERE,
         backupDir: BACKUP_DIR, keep: KEEP_BACKUPS, canManageServices: CAN_MANAGE_SERVICES, canSelfUpdate: CAN_SELF_UPDATE,
-        shrink: SHRINK, runScript, probeLocal, dirMB, settingsFingerprint,
+        shrink: SHRINK, runScript, probeLocal, dirMB, settingsFingerprint, docker: IS_DOCKER,
+        pythonReady: pythonAndPillowReady,
     });
     // ── 角色卡头像优化：原独立 tavern-avatar 插件，现已并入主插件 ──────────
     registerAvatar(router, {
@@ -291,7 +330,7 @@ export async function init(router) {
     registerExtensions(router, { version: VERSION, stRoot: ST_ROOT, userDir: USER_DIR, listExtensions, scanExtension, cleanExtension });
 
     // ── 健康检查 / 环境检测 → routes/health.mjs ──────────────
-    registerHealth(router, { version: VERSION, pluginId: info.id });
+    registerHealth(router, { version: VERSION, pluginId: info.id, docker: IS_DOCKER });
     // ── 设置跨会话复用 → routes/settings-cache.mjs ──────────
     registerSettingsCache(router, { version: VERSION, stRoot: ST_ROOT, here: HERE, settingsFingerprint });
 
@@ -300,6 +339,7 @@ export async function init(router) {
         version: VERSION, root: ROOT, stRoot: ST_ROOT, userDir: USER_DIR,
         canManageServices: CAN_MANAGE_SERVICES, canSelfUpdate: CAN_SELF_UPDATE, checkUpdate, applyUpdate,
         maybeRestart: (requested) => maybeRestart(requested, { stRoot: ST_ROOT, root: ROOT, manual: IS_TERMUX }),
+        docker: IS_DOCKER,
     });
 
     // ── 酒馆本体：检查版本 / 升级 ─────────────────────────────
@@ -379,14 +419,18 @@ export async function init(router) {
     };
 
     // 酒馆本体升级需要 ST_ROOT 是 git checkout；Termux 手动模式同样能做（由 worker 执行）。
-    const tavernUpdateAllowed = () => CAN_MANAGE_SERVICES
-        || (IS_TERMUX && fs.existsSync(path.join(ST_ROOT, '.git')));
+    const tavernUpdateAllowed = () => !IS_DOCKER && (
+        CAN_MANAGE_SERVICES || (IS_TERMUX && fs.existsSync(path.join(ST_ROOT, '.git')))
+    );
+    const tavernUpdateUnavailableReason = IS_DOCKER
+        ? DOCKER_UPDATE_HINT
+        : (IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）');
 
     router.get('/update/tavern', async (_req, res) => {
         if (!tavernUpdateAllowed()) {
             return res.status(409).json({
                 ok: false,
-                reason: IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）',
+                reason: tavernUpdateUnavailableReason,
                 version: VERSION,
             });
         }
@@ -427,7 +471,7 @@ export async function init(router) {
         if (!tavernUpdateAllowed()) {
             return res.status(409).json({
                 ok: false,
-                reason: IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）',
+                reason: tavernUpdateUnavailableReason,
                 version: VERSION,
             });
         }
@@ -1000,7 +1044,8 @@ export async function init(router) {
                 ok: true, parked: !dryRun, dryRun, restored: revert.restored,
                 needsReload: true, needsRestart: true,
                 restartSupported: CAN_MANAGE_SERVICES,
-                hint: CAN_MANAGE_SERVICES ? undefined : '源码已还原；手动模式不会自动重启，请手动重启酒馆',
+                hint: CAN_MANAGE_SERVICES ? undefined
+                    : (IS_DOCKER ? `源码已还原；${DOCKER_RESTART_HINT}` : '源码已还原；手动模式不会自动重启，请手动重启酒馆'),
                 version: VERSION,
             });
             if (!dryRun && CAN_MANAGE_SERVICES) {

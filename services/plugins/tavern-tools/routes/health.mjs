@@ -7,7 +7,7 @@
  * ctx: { version, pluginId }
  */
 export function register(router, ctx) {
-    const { version: VERSION, pluginId } = ctx;
+    const { version: VERSION, pluginId, docker = false } = ctx;
 
     // ── 极轻健康检查：给前端「能力发现」用 ─────────────────────
     // 不跑任何子进程、不读大文件，毫秒级返回；/status 会跑 python 探测，慢机器上不该用来做发现。
@@ -27,6 +27,7 @@ export function register(router, ctx) {
             server: String(req.headers['server'] || ''),
             host: String(req.headers.host || ''),
             version: VERSION,
+            docker: Boolean(docker),
         });
     });
 }
