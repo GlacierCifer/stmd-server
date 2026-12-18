@@ -56,6 +56,7 @@ DOCKER_GID="0"
 DOCKER_RESTART_AT=""
 DOCKER_HOOK_STATE="none"
 DOCKER_HAS_PYTHON=0
+DOCKER_HTTP_OK=0
 UNINSTALL=0
 PURGE=0
 DOCKER_OVERRIDE_REMOVED=0
@@ -397,14 +398,28 @@ docker_start_aux_services() {
     return 0
 }
 
-docker_wait_http() {
-    local secs="$1" i code
+docker_wait_ready() {
+    # 先认宿主机 HTTP；没有端口映射/只走反代时，认本轮启动日志里的就绪标记。
+    # 返回 0 时 DOCKER_WAIT_MODE=http 或 log；超时/容器退出返回 1。
+    local secs="$1" pattern="${2:-}" i code scheme
+    DOCKER_WAIT_MODE=""
+    DOCKER_WAIT_CODE=""
     for ((i=1; i<=secs; i++)); do
-        code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${PORT}/" 2>/dev/null || true)"
-        case "$code" in
-            2??|3??) return 0 ;;
-        esac
-        if [ "$code" = "403" ]; then return 0; fi
+        for scheme in https http; do
+            code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 2 "${scheme}://127.0.0.1:${PORT}/" 2>/dev/null || true)"
+            case "$code" in
+                2??|3??|403)
+                    DOCKER_WAIT_MODE="http"; DOCKER_WAIT_CODE="$code"; return 0 ;;
+            esac
+        done
+        if [ -n "$pattern" ] && docker logs --since "$DOCKER_RESTART_AT" "$CONTAINER" 2>&1 | grep -qE "$pattern"; then
+            DOCKER_WAIT_MODE="log"
+            return 0
+        fi
+        if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" != "true" ]; then
+            return 1
+        fi
+        if [ $((i % 15)) -eq 0 ]; then say "  · 仍在等待容器就绪（${i}/${secs} 秒）…"; fi
         sleep 1
     done
     return 1
@@ -699,13 +714,18 @@ if [ "$UNINSTALL" = 1 ]; then
     docker_remove_generated_override
     if [ "$DOCKER_OVERRIDE_REMOVED" = 1 ] && [ -n "$DOCKER_COMPOSE_FILE" ]; then
         step "按官方入口重建容器"
+        DOCKER_RESTART_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
         if ! ( cd "$(dirname "$DOCKER_COMPOSE_FILE")" && docker compose -f "$DOCKER_COMPOSE_FILE" up -d --force-recreate ) >>"$LOG" 2>&1; then
             fail "卸载已完成，但按官方入口重建容器失败。请手动 cd 到 compose 目录执行 docker compose up -d；补丁已还原，数据不会丢。" 1
         fi
-        if ! docker_wait_http 90; then
-            fail "卸载完成但重建后 90 秒内没有响应；请查看 docker logs $CONTAINER。" 1
+        if ! docker_wait_ready 90 'SillyTavern is listening'; then
+            fail "卸载完成但重建后 90 秒内既没有 HTTP 响应，日志里也没看到 SillyTavern is listening；请查看 docker logs $CONTAINER。" 1
         fi
-        say "  ✓ 容器已重建为官方入口并响应：http://127.0.0.1:${PORT}/"
+        if [ "$DOCKER_WAIT_MODE" = "http" ]; then
+            say "  ✓ 容器已重建为官方入口并响应：http://127.0.0.1:${PORT}/（HTTP ${DOCKER_WAIT_CODE}）"
+        else
+            say "  ✓ 容器已重建并启动（日志出现 SillyTavern is listening）；宿主机 127.0.0.1:${PORT} 没有响应，已跳过 HTTP 检查"
+        fi
         if [ "$PURGE" = 1 ] && [ -f "$ST/plugins/.tavern-tools/docker-entrypoint.sh" ]; then
             # 官方入口已接管容器，--purge 后只剩给旧 entrypoint 兜底的直通钩子壳，可以清掉。
             rm -rf "$ST/plugins/.tavern-tools" || true
@@ -1151,11 +1171,18 @@ if [ "$DOCKER" = 1 ]; then
     docker restart "$CONTAINER" >>"$LOG" 2>&1 \
         || fail "docker restart $CONTAINER 失败。请手动在面板重启酒馆后刷新页面；把这一屏发给发布者。" 1 "docker restart $CONTAINER"
     say "  · 已执行 docker restart $CONTAINER（保留容器可写层；docker compose up 重建容器才会丢补丁）"
-    if ! wait_http 180; then
+    if ! docker_wait_ready 180 '\[tavern-tools\] ready'; then
         docker logs --tail 30 "$CONTAINER" 2>&1 | tee -a "$LOG" >&2 || true
-        fail "容器重启后 180 秒内 127.0.0.1:${PORT} 没有响应。若你把端口映射到了别的地址/端口，请手动打开酒馆看「小优化集」是否出现；把这一屏发给发布者。" 1 "docker restart $CONTAINER"
+        fail "容器重启后 180 秒内既没有在 127.0.0.1:${PORT} 响应，本轮日志里也没出现 [tavern-tools] ready。请把上面日志和 docker logs $CONTAINER 发给发布者。" 1 "docker restart $CONTAINER"
     fi
-    say "  ✓ 酒馆容器已重启并响应：http://127.0.0.1:${PORT}/"
+    if [ "$DOCKER_WAIT_MODE" = "http" ]; then
+        DOCKER_HTTP_OK=1
+        say "  ✓ 酒馆容器已重启并响应：http://127.0.0.1:${PORT}/（HTTP ${DOCKER_WAIT_CODE}）"
+    else
+        say "  ✓ 容器已重启：日志出现 [tavern-tools] ready，后端插件已加载"
+        say "  ⚠ 宿主机 127.0.0.1:${PORT} 没有响应（可能没发布这个端口、只绑定了别的地址，或酒馆只走反向代理入口）。"
+        say "  · 已跳过 HTTP 探测，继续安装与自检；请用你平时访问酒馆的地址打开「小优化集」确认。"
+    fi
 elif [ "$PLATFORM" = "termux" ]; then
     step "启动服务并等待酒馆就绪"
     # 可选辅助服务（Python/Pillow 已在前面补齐）
@@ -1262,7 +1289,11 @@ say ""
 say "================ 全部完成 ================"
 say "后端版本：$(tr -d '[:space:]' < "$REPO/VERSION" 2>/dev/null || echo ?)"
 say "小美化集：${FRONT_VER}"
-say "酒馆地址：http://127.0.0.1:${PORT}/"
+if [ "$DOCKER" = 1 ] && [ "$DOCKER_HTTP_OK" != 1 ]; then
+    say "酒馆地址：请用你平时访问酒馆的地址（宿主机 127.0.0.1:${PORT} 无响应，可能没有端口映射或只走反代入口）"
+else
+    say "酒馆地址：http://127.0.0.1:${PORT}/"
+fi
 say "接下来：到酒馆「扩展 → 小美化集 → 测试中」勾选「这台机器装了后端扩展」。"
 if [ "$DOCKER" = 1 ]; then
     say "Docker：容器 $CONTAINER 已重启。小优化集补丁写在容器可写层：docker restart 保留。"
