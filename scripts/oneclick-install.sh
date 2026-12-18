@@ -21,6 +21,11 @@
 #   bash oneclick-install.sh --uninstall --st /path/to/docker
 #   有本脚本生成的 docker-compose.override.yml 时会移除它，并按官方入口重建容器。
 #
+# Docker 全套图像功能（头像缩图 / 去重 / 背景压缩 / 预模糊）——加 --with-python：
+#   curl -fsSL <脚本地址> | sudo bash -s -- --with-python
+#   会自动用仓库里的 docker/Dockerfile 构建带 Python/Pillow 的镜像，改好 compose 的 image 并重建，
+#   不需要用户手敲 docker build 或编辑 compose（原 compose 文件会先备份）。
+#
 # 老用户重跑同一个脚本就是更新；没装过的会自动 clone。
 set -Eeuo pipefail
 
@@ -61,6 +66,7 @@ UNINSTALL=0
 PURGE=0
 DOCKER_OVERRIDE_REMOVED=0
 DOCKER_COMPOSE_FILE=""
+WITH_PYTHON=0
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -118,6 +124,10 @@ while [ $# -gt 0 ]; do
             PURGE=1
             shift
             ;;
+        --with-python)
+            WITH_PYTHON=1
+            shift
+            ;;
         -h|--help)
             usage
             ;;
@@ -126,6 +136,10 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+if [ "$UNINSTALL" = 1 ] && [ "$WITH_PYTHON" = 1 ]; then
+    fail "--uninstall 和 --with-python 不能同时使用。" 2
+fi
 
 say "小美化集 · 一键安装/更新（脚本 ${SCRIPT_VERSION}）"
 say "正在识别环境…"
@@ -303,6 +317,10 @@ if [ "$DOCKER" = 1 ]; then
     say "  · 容器内酒馆根：$CONTAINER_ST；后端程序目录：$CONTAINER_ROOT（在 plugins 卷）"
 fi
 
+if [ "$WITH_PYTHON" = 1 ] && [ "$DOCKER" != 1 ]; then
+    fail "--with-python 只支持 Docker 四目录部署。" 2
+fi
+
 CONFIG_YAML="$ST/config.yaml"
 if [ ! -f "$CONFIG_YAML" ]; then
     CONFIG_YAML="$ST/config/config.yaml"
@@ -325,28 +343,30 @@ ask_reinstall() {
     fi
     local reply=""
     while true; do
-        printf '\n检测到旧版插件冲突，是否允许卸载旧版插件并全量重新安装（含图像处理 / 头像优化插件）？[y/N] ' > /dev/tty
+        printf '\n安装没成功，多半是以前装过旧版，旧文件和新文件打架了。\n' > /dev/tty
+        printf '要我先把旧版清理掉，再重新装一次吗？（聊天记录、角色卡、你保存的设置都不会删）\n' > /dev/tty
+        printf '输入 1 = 清理后重新装一次；输入 2 = 先不弄了，退出（默认 2）：' > /dev/tty
         IFS= read -r reply < /dev/tty || reply=""
         case "$reply" in
-            y|Y|yes|YES|是) return 0 ;;
-            n|N|no|NO|否|'') return 1 ;;
-            *) printf '请输入 y 或 n。\n' > /dev/tty ;;
+            1|y|Y|yes|YES|是) return 0 ;;
+            2|n|N|no|NO|否|'') return 1 ;;
+            *) printf '请只输入 1 或 2，然后按回车。\n' > /dev/tty ;;
         esac
     done
 }
 
 reinstall_backend_if_conflict() {
-    say "  ✗ 后端安装器执行失败，可能是旧版本插件冲突。"
-    say "  ---- 安装器最后几行 ----"
+    say "  ✗ 安装没有成功，可能是以前装过旧版留下的文件在打架。"
+    say "  ---- 最后几行报错（看不懂没关系，截图给发布者）----"
     tail -n 12 "$LOG" >&2 || true
     say ""
     if ! [ -r /dev/tty ]; then
-        fail "安装器失败，且当前没有可交互的终端询问是否重装。请在手机终端 / 云终端里重新运行本脚本。" 1
+        fail "安装没成功，而且这里不能接收你的回答（没法问你要不要重装）。请在能打字、能按回车的终端里重新运行本脚本。" 1
     fi
     if ! ask_reinstall; then
-        fail "已取消全量重装。旧版插件冲突尚未处理，本次没有继续改别的。" 1
+        fail "好的，已经停下：没有重装，也没有改动别的东西。可以把这一屏发给发布者看看。" 1
     fi
-    say "  · 你已同意：先卸载旧版插件，再全量重新安装（含图像处理 / 头像优化插件）…"
+    say "  · 好，先清理旧版，再重新装一次…"
     if [ "$DOCKER" = 1 ]; then
         if ! run_docker_backend_install --uninstall --purge; then
             fail "Docker 容器里的卸载失败，没有继续。请看日志最后几行。" 1
@@ -619,6 +639,73 @@ EOF
     say "  ✓ 已写 compose override：$override（下次 docker compose up -d 重建容器时启用启动钩子）"
     DOCKER_HOOK_STATE="override"
     return 0
+}
+
+# --with-python：一键把 Docker 宿主机从「官方无 Python 镜像」切到仓库 Dockerfile 构建的带 Python/Pillow 镜像。
+# 只改主 compose 的 image（以及停用指向本地源码的 build 行），原文件先备份；
+# 然后按现有 compose 配置重建容器并等它监听，后面照常走安装器（会探测到 python3）。
+docker_switch_to_python_image() {
+    local repo_host="$REPO"
+    local dockerfile="$repo_host/docker/Dockerfile"
+    local stver tag mirror raw f base=""
+    local -a files=() build_args=() cargs=()
+    if [ ! -f "$dockerfile" ]; then
+        fail "源码仓库里没有 docker/Dockerfile（$dockerfile），无法自动制作带 Python 的镜像。请先把一键脚本更新到最新再试。" 2
+    fi
+    stver="$(docker exec -u 0 "$CONTAINER" node -p "require('/home/node/app/package.json').version" 2>/dev/null | tr -d '\r' || true)"
+    [ -n "$stver" ] || stver="1.19.1"
+    tag="sillytavern-stmd:${stver}"
+    mirror="${TT_ALPINE_MIRROR-https://mirrors.aliyun.com/alpine}"
+    build_args=(build --build-arg "ST_IMAGE=ghcr.io/sillytavern/sillytavern:${stver}")
+    if [ -n "$mirror" ]; then build_args+=(--build-arg "ALPINE_MIRROR=${mirror}"); fi
+    build_args+=(-t "$tag" -f "$dockerfile" "$repo_host")
+    say "  · 正在制作带 Python/Pillow 的镜像 $tag（第一次要几分钟，屏幕不动也请等）…"
+    if ! docker "${build_args[@]}" >>"$LOG" 2>&1; then
+        say "  ! 镜像制作失败。日志最后几行："
+        tail -n 15 "$LOG" 2>/dev/null | tee -a "$LOG" >&2 || true
+        fail "--with-python 的镜像制作失败；把上面的报错和 $LOG 最后几行发给发布者。" 1 "docker build"
+    fi
+    say "  ✓ 镜像已做好：$tag"
+
+    raw="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$CONTAINER" 2>/dev/null | tr -d '\r' || true)"
+    if [ -z "$raw" ]; then
+        fail "这个容器不是 docker compose 管理的，没法自动切换镜像；请把 docker-compose 配置发来。" 2
+    fi
+    local IFS=','
+    read -r -a files <<< "$raw"
+    unset IFS
+    for f in "${files[@]}"; do
+        [ -f "$f" ] || continue
+        if grep -q 'stmd-server docker entrypoint override' "$f" 2>/dev/null; then continue; fi
+        base="$f"
+        break
+    done
+    if [ -z "$base" ]; then
+        fail "找不到主 compose 文件（config_files=$raw），没法自动切换镜像。" 2
+    fi
+    cp -a "$base" "${base}.bak-stmd-$(date +%Y%m%d-%H%M%S)" || true
+    sed -i -E "s|^([[:space:]]*)image:[[:space:]]*.*sillytavern.*$|\\1image: ${tag}|" "$base"
+    sed -i -E 's|^[[:space:]]*build:[[:space:]]*\.\.?[[:space:]]*$|# build disabled: using sillytavern-stmd image|' "$base"
+    if ! grep -q "image: ${tag}" "$base"; then
+        fail "没在 $base 里找到可替换的 image（含 sillytavern 的那行），没法自动切换镜像。请把该文件的 image 行发给发布者。" 1
+    fi
+    say "  · 已把 $(basename "$base") 的 image 改成 ${tag}（原文件已备份 $base.bak-stmd-*）"
+
+    for f in "${files[@]}"; do
+        [ -f "$f" ] && cargs+=(-f "$f")
+    done
+    DOCKER_RESTART_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    if ! ( cd "$(dirname "$base")" && docker compose "${cargs[@]}" up -d --force-recreate ) >>"$LOG" 2>&1; then
+        fail "用新镜像重建容器失败；原 compose 文件已备份（$base.bak-stmd-*）。把日志最后几行发给发布者。" 1 "docker compose up -d --force-recreate"
+    fi
+    if ! docker_wait_ready 180 'SillyTavern is listening'; then
+        fail "新镜像的容器启动后 180 秒内没有看到 SillyTavern is listening；看 docker logs $CONTAINER。" 1
+    fi
+    if ! docker exec -u 0 "$CONTAINER" python3 -c 'import PIL' >>"$LOG" 2>&1; then
+        fail "新镜像启动了，但容器里 python3 仍不能 import PIL；把 docker build 日志发给发布者。" 1
+    fi
+    DOCKER_HAS_PYTHON=1
+    say "  ✓ 已切换到带 Python/Pillow 的镜像并重启完成"
 }
 
 # ── 3. 别名 / 帮助函数 ─────────────────────────────────────
@@ -962,6 +1049,14 @@ else
     clone_repo "$STMD_GITHUB" "$STMD_MIRROR" "$REPO" "后端源码"
 fi
 repo_worktree_ok "$REPO" "${BACKEND_REQUIRED[@]}" || fail "后端源码已拉取，但仍缺少 install.mjs / VERSION / 内置插件等关键文件。请把这一屏和日志发给发布者。" 2
+
+# --with-python：在装插件之前先把运行容器换成带 Python/Pillow 的镜像（随后的安装器就能探测到 python3）。
+if [ "$WITH_PYTHON" = 1 ] && [ "$DOCKER" = 1 ] && [ "$DOCKER_HAS_PYTHON" != 1 ]; then
+    step "Docker 全套图像功能：构建带 Python/Pillow 的镜像并切换"
+    docker_switch_to_python_image
+elif [ "$WITH_PYTHON" = 1 ] && [ "$DOCKER" = 1 ]; then
+    say "  · 容器里已经有 Python/Pillow，无需重新制作镜像"
+fi
 
 # ── 6. 停掉 Termux 上旧的酒馆进程（如果有）──────────────
 stop_termux_st() {

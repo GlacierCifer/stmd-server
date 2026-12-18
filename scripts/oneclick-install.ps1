@@ -380,8 +380,11 @@ function Ask-ReinstallByConflict {
     Say '  ---- 日志最后几行 ----'
     try { Get-Content -LiteralPath $script:Log -Tail 12 | ForEach-Object { Say $_ } } catch { }
     Say ''
-    $reply = Read-Host '检测到旧版插件冲突，是否允许卸载旧版插件并全量重新安装（含图像处理 / 头像优化插件）？[y/N]'
-    if ($reply -notmatch '^(y|yes|是)$') { return $false }
+    Write-Host ''
+    Write-Host '安装没成功，多半是以前装过旧版，旧文件和新文件打架了。'
+    Write-Host '要我先把旧版清理掉，再重新装一次吗？（聊天记录、角色卡、你保存的设置都不会删）'
+    $reply = Read-Host '输入 1 = 清理后重新装一次；输入 2 = 先不弄了，退出（默认 2）'
+    if ($reply -notmatch '^(1|y|yes|是)$') { return $false }
     return $true
 }
 

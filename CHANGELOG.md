@@ -1,3 +1,24 @@
+## 0.8.86 — 2026-12-18
+
+### 新增（Docker 一键 `--with-python`：不再需要用户理解镜像/编辑 compose；重试询问改成人话）
+
+- `oneclick-install.sh` 新增 `--with-python`：
+  `curl -fsSL <脚本地址> | sudo bash -s -- --with-python`
+  - Docker 官方镜像没有 Python/Pillow 时：用 `plugins/.tavern-tools-repo/docker/Dockerfile` 在宿主机
+    `docker build` 出 `sillytavern-stmd:<当前 ST 版本>`（带 `ST_IMAGE` 当前版本；默认用阿里云 Alpine 镜像，可用
+    `TT_ALPINE_MIRROR` 覆盖），备份主 compose（`.bak-stmd-<时间戳>`），把 `image:`（含 sillytavern 的那行）改成新 tag，
+    顺手注释掉指向本地源码的 `build: ..` / `build: .` 行，按现有 compose 配置文件 `up -d --force-recreate`，
+    用日志确认 `SillyTavern is listening` 且 `python3 -c import PIL` 成功，再继续原本的安装（安装器会探测到 python3）。
+  - 已经有 Python/Pillow 的容器直接跳过制作；非 Docker 不支持该参数；`--uninstall` 与它互斥。
+  - 不再要求小白自己理解「镜像 / build 行 / compose 文件」：失败时给出日志路径和原因；重复运行不会反复写 `build` 注释。
+- `oneclick-install.sh` / `oneclick-install.ps1` 的旧版冲突重试询问改成大白话（数字 1/2）：
+  「安装没成功，多半是以前装过旧版，旧文件和新文件打架了。要我先把旧版清理掉，再重新装一次吗？
+  （聊天记录、角色卡、你保存的设置都不会删）输入 1 = 清理后重新装一次；输入 2 = 先不弄了，退出（默认 2）」。
+  输入 1 或 y/是 继续；2/否/回车取消；输错只重问，不会误解成同意。
+- 本地 WSL2 真 Docker 验证：官方 1.19.1 镜像 + 仅发布 18000:8000 的 compose，`--with-python` 一键成功后
+  compose image 已改为 `sillytavern-stmd:1.19.1`、备份存在、插件桩 `TT_PYTHON=python3`、`/status` 的
+  `avatar/bgShrink/dedupe` 全部 available=true、辅助服务已起。
+
 ## 0.8.85 — 2026-12-18
 
 ### 修复（Docker：宿主机 127.0.0.1:PORT 不通时不再误报启动失败）

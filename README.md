@@ -125,6 +125,18 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
 仓库里已经放好 [`docker/Dockerfile`](docker/Dockerfile)（只加 `python3`、`py3-pillow`、`bash` 三个 Alpine 包，
 不复制插件、不改入口；装的仍是你 compose 里原来的官方酒馆）：
 
+**纯新手直接用这一条命令（推荐）**：在能看到 `config/data/plugins/extensions` 的宿主机终端执行，
+脚本会自动制作带 Python 的镜像、备份并修改 compose、重建容器，再继续安装；以后重复执行会自动判断是否已有 Python。
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash -s -- --with-python
+```
+
+自动化会：优先用阿里云 Alpine 源（要换源可设 `TT_ALPINE_MIRROR=...`，设为空用官方源）→ `docker build`
+`sillytavern-stmd:<当前版本>` → 原 compose 备份为 `*.bak-stmd-<时间戳>`，把那行 `image:` 换成新 tag，
+停用指向本地源码的 `build: ..` 行 → `docker compose up -d --force-recreate` → 检查
+`python3 -c import PIL` → 继续安装。若自动流程因自定义 compose 失败，下面的手动步骤仍可照做。
+
 ```bash
 # 1) 在 stmd-server 仓库根目录（本仓库源码所在目录）构建，约 1–2 分钟
 docker build -t sillytavern-stmd:1.19.1 -f docker/Dockerfile .
