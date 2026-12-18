@@ -1,0 +1,13 @@
+{
+  "id": "static-swr-cache",
+  "title": "静态资源 stale-while-revalidate：刷新时先用本地副本，不再等 304",
+  "target": "src/server-main.js",
+  "upstream": "SillyTavern/SillyTavern 1.19.1",
+  "why": "express.static 默认给所有静态文件 Cache-Control: public, max-age=0 + ETag → 每次刷新/重开都要对上百个 js/css/图片先发 304 确认一次；跨境链路上每个 304 都是一个 RTT。暖启动和冷启动同量级的原因之一。",
+  "fix": "给 express.static 加 setHeaders：js/mjs/css/字体/图片 这些静态资源设成 public, max-age=0, stale-while-revalidate=86400 —— 浏览器先用本地副本直接显示，同时后台用 ETag 验证（没变就 304 续期，有变下次用新的）。HTML 入口、user.css、接口 JSON 不受影响。",
+  "risk": "SWR 窗口内用的是本地旧副本：酒馆升级后第一次刷新可能短暂用到旧脚本（下一次刷新才换新）。所以先上 86400 秒（一天）窗口，判断不稳可降到几小时或关掉；不支持 SWR 的浏览器退回现在的每次 304 行为。改服务端文件 → 应用后要重启酒馆。",
+  "supports": [
+    "1.19.1-1.19.1"
+  ],
+  "restart": true
+}

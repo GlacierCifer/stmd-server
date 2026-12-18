@@ -1,3 +1,18 @@
+## 0.8.77 — 2026-12-18
+
+### 新增（性能补丁：静态资源 stale-while-revalidate）
+
+- 新补丁 `static-swr-cache`（`src/server-main.js`，改服务端 → 应用后要重启；只声明支持 1.19.1）：
+  express.static 默认给 `Cache-Control: public, max-age=0` + ETag，每次刷新/重开都要对上百个 js/css/图片
+  先 304 确认。现在 js/mjs/css/字体/图片 设成 `public, max-age=0, stale-while-revalidate=86400`：
+  先用本地副本秒开，同时后台用 ETag 验证（没变 → 304 续期）。
+- HTML 入口、user.css（不经过这个中间件）、接口 JSON 都不受影响。沙盒实测 `/script.js`、`/style.css`
+  带 SWR 头；`/` 仍是 `max-age=0`。
+- 为这个新目标文件扩展了 **1.19.1 的原版归档**（加入 `src/server-main.js`，内容和 sha1 来自官方 tag
+  82b64a4 的 git 对象），所以版本声明只到 1.19.1；其它版本的归档尚未收该文件。
+- 风险：SWR 窗口内用本地旧副本——酒馆升级后第一次刷新可能短暂用到旧脚本，下一次刷新换新；
+  判断不稳可调小窗口或关掉。
+
 ## 0.8.76 — 2026-12-18
 
 ### 新增（性能补丁：流式渲染改用 morphdom 局部更新）

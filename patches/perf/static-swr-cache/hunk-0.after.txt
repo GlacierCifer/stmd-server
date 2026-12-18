@@ -1,0 +1,11 @@
+// [tavern-tools] static-swr-cache：express.static 默认是 `Cache-Control: public, max-age=0`（+ ETag），
+// 浏览器每次打开/刷新都要对上百个脚本先 304 确认一次。加 stale-while-revalidate：先用本地副本秒开，
+// 同时后台拿 ETag 去验证；没变就续期。只给可缓存的静态资源加，HTML 入口 / user.css（不经过这里）/ 接口 JSON 不给。
+app.use(express.static(path.join(serverDirectory, 'public'), {
+    setHeaders: (res, filePath) => {
+        const ext = path.extname(String(filePath)).toLowerCase();
+        if (['.js', '.mjs', '.css', '.woff', '.woff2', '.ttf', '.otf', '.png', '.jpg', '.jpeg', '.webp', '.gif', '.svg', '.ico'].includes(ext)) {
+            res.setHeader('Cache-Control', 'public, max-age=0, stale-while-revalidate=86400');
+        }
+    },
+}));
