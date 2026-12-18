@@ -370,6 +370,8 @@ if (UNINSTALL) {
     log('摘掉插件桩');
     const stubDir = path.join(ST, 'plugins', 'tavern-tools');
     const avatarDir = path.join(ST, 'plugins', 'tavern-avatar');
+    const dockerHook = path.join(ROOT, 'docker-entrypoint.sh');
+    const hadDockerHook = DOCKER_RUNTIME && fs.existsSync(dockerHook);
     if (!DRY) {
         const services = process.platform === 'win32'
             ? path.join(ROOT, 'services.ps1')
@@ -393,6 +395,26 @@ if (UNINSTALL) {
         fs.rmSync(avatarDir, { recursive: true, force: true });
         fs.rmSync(stubDir, { recursive: true, force: true });
         if (PURGE) fs.rmSync(ROOT, { recursive: true, force: true });
+        if (hadDockerHook) {
+            // 容器 entrypoint 可能仍指向旧钩子（compose override / docker run 自定义入口）。
+            // 卸载后留一个直通官方的壳，避免下次启动报找不到 entrypoint；正式清掉 override 请用改好的 --uninstall 脚本。
+            try {
+                fs.mkdirSync(ROOT, { recursive: true });
+                fs.writeFileSync(dockerHook, [
+                    '#!/bin/sh',
+                    '# tavern-tools 已卸载：直通官方入口，保证容器还能启动。',
+                    'if command -v tini >/dev/null 2>&1; then',
+                    '    exec tini -- /home/node/app/docker-entrypoint.sh "$@"',
+                    'fi',
+                    'exec /home/node/app/docker-entrypoint.sh "$@"',
+                    '',
+                ].join('\n'), { mode: 0o755 });
+                fs.chmodSync(dockerHook, 0o755);
+                console.log('  · Docker entrypoint 曾指向插件启动钩子：已写回「直通官方入口」的壳，容器仍可启动');
+            } catch (error) {
+                console.warn('  ! 写回 Docker entrypoint 直通壳失败：', error?.message || error);
+            }
+        }
     }
     ok(PURGE ? '插件已摘掉，程序目录已删除' : '插件已摘掉（程序与数据保留在 ROOT，要删加 --purge）');
     process.exit(0);

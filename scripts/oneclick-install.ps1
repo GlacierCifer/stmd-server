@@ -67,6 +67,16 @@ function Test-StRoot([string]$Dir) {
     } catch { return $false }
 }
 
+function Test-DockerRoot([string]$Dir) {
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    try {
+        return ((Test-Path -LiteralPath (Join-Path $Dir 'config\config.yaml') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $Dir 'data') -PathType Container) -and
+                (Test-Path -LiteralPath (Join-Path $Dir 'plugins') -PathType Container) -and
+                -not (Test-Path -LiteralPath (Join-Path $Dir 'server.js') -PathType Leaf))
+    } catch { return $false }
+}
+
 function Find-StRoot {
     if (-not [string]::IsNullOrWhiteSpace($St)) {
         if (-not (Test-Path -LiteralPath $St -PathType Container)) { throw "你给的酒馆目录不存在：$St" }
@@ -378,6 +388,22 @@ function Ask-ReinstallByConflict {
 $exitCode = 0
 try {
     Say '小美化集 · Windows 一键安装/更新'
+    $dockerCandidate = $null
+    if (-not [string]::IsNullOrWhiteSpace($St) -and (Test-DockerRoot $St)) {
+        $dockerCandidate = $St
+    } elseif (Test-DockerRoot (Get-Location).Path) {
+        $dockerCandidate = (Get-Location).Path
+    }
+    if ($dockerCandidate) {
+        Say ''
+        Say "检测到 Docker 四卷布局（config / data / plugins / extensions）：$dockerCandidate"
+        Say 'Windows PowerShell 版一键脚本还没有直接操作 Docker 容器的安装/卸载逻辑，请改用 WSL 里的 Linux bash 版：'
+        Say '  wsl'
+        Say '  curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash'
+        Say '或在 Linux 宿主机执行同一条命令；详见 README 的 Docker 章节。'
+        Say '（这个限制不影响普通 Windows 酒馆安装；普通安装继续用本脚本即可。）'
+        exit 2
+    }
     Step '识别环境并查找酒馆目录'
     $ST = Find-StRoot
     Set-Location -LiteralPath $ST

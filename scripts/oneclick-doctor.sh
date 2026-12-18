@@ -9,7 +9,7 @@
 
 set -uo pipefail
 
-SCRIPT_TAG="doctor-2026-12-15"
+SCRIPT_TAG="doctor-2026-12-18"
 REPORT="${ONECLICK_DOCTOR_REPORT:-$HOME/tavern-health-report.txt}"
 if ! ( : > "$REPORT" ) 2>/dev/null; then
     REPORT="${TMPDIR:-/tmp}/tavern-health-report.txt"
@@ -47,6 +47,234 @@ else
     say ""
     say "[X] 这个脚本支持 Android Termux 和 Linux 云酒馆。Windows 请用 PowerShell 版。"
     exit 2
+fi
+
+# ── Docker 官方四卷布局识别（只读）──────────────────────────
+# 宿主机只看到 config/data/plugins/extensions；完整酒馆源码在容器内 /home/node/app。
+# 下面这些函数不会改任何文件。
+canon_dir() {
+    if [ -d "$1" ]; then ( cd "$1" 2>/dev/null && pwd -P ); else printf '%s\n' "$1"; fi
+}
+looks_docker_st() {
+    [ -d "$1/data" ] && [ -d "$1/plugins" ] && [ -f "$1/config/config.yaml" ] && [ ! -f "$1/server.js" ]
+}
+docker_config_source() {
+    docker inspect -f '{{range .Mounts}}{{if eq .Destination "/home/node/app/config"}}{{.Source}}{{end}}{{end}}' "$1" 2>/dev/null || true
+}
+docker_containers_for_root() {
+    local want="$1" c src
+    want="$(canon_dir "$want/config")"
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        src="$(docker_config_source "$c")"
+        [ -n "$src" ] || continue
+        if [ "$(canon_dir "$src")" = "$want" ]; then printf '%s\n' "$c"; fi
+    done < <(docker ps --format '{{.Names}}' 2>/dev/null || true)
+}
+docker_auto_roots() {
+    local c src root
+    while IFS= read -r c; do
+        [ -n "$c" ] || continue
+        src="$(docker_config_source "$c")"
+        [ -n "$src" ] || continue
+        root="$(dirname -- "$src")"
+        looks_docker_st "$root" || continue
+        canon_dir "$root"
+    done < <(docker ps --format '{{.Names}}' 2>/dev/null || true) | sort -u
+}
+docker_mount_matches() {
+    local c="$1" dest="$2" want="$3" src
+    src="$(docker inspect -f "{{range .Mounts}}{{if eq .Destination \"$dest\"}}{{.Source}}{{end}}{{end}}" "$c" 2>/dev/null || true)"
+    [ -n "$src" ] && [ "$(canon_dir "$src")" = "$(canon_dir "$want")" ]
+}
+
+run_docker_doctor() {
+    local DR="$1" DC="$2"
+    local cfg="$DR/config/config.yaml" port="" cport="" mapped="" code="" started=""
+    local ver="" stver="" nv="" pv="" front="" hook="" ep="" cfiles="" override=""
+
+    section "0. Docker 部署识别"
+    info "宿主机四目录：$DR"
+    info "容器：$DC（$(docker --version 2>&1 | cut -d, -f1)）"
+    info "平台：Linux Docker 宿主机"
+
+    section "1. 四卷挂载与关键目录"
+    if [ -d "$DR/config" ]; then ok "config/ 存在"; else bad "config/ 不存在：$DR/config"; fi
+    if [ -d "$DR/data" ]; then ok "data/ 存在"; else bad "data/ 不存在：$DR/data"; fi
+    if [ -d "$DR/plugins" ]; then ok "plugins/ 存在"; else bad "plugins/ 不存在：$DR/plugins"; fi
+    if [ -d "$DR/extensions" ]; then ok "extensions/ 存在"; else warn "extensions/ 不存在（全局扩展卷可选）"; fi
+    for pair in "/home/node/app/config|$DR/config|config" "/home/node/app/data|$DR/data|data" "/home/node/app/plugins|$DR/plugins|plugins"; do
+        dest="${pair%%|*}"; rest="${pair#*|}"; want="${rest%%|*}"; label="${rest##*|}"
+        if docker_mount_matches "$DC" "$dest" "$want"; then ok "容器 $dest ← 宿主机 $label/"; else bad "容器 $dest 没有挂到 $DR/$label（看 docker inspect 的 Mounts）"; fi
+    done
+    if docker_mount_matches "$DC" "/home/node/app/public/scripts/extensions/third-party" "$DR/extensions"; then
+        ok "容器 public/scripts/extensions/third-party ← 宿主机 extensions/"
+    else
+        warn "extensions/ 没有挂到全局扩展目录（只用 data/<user>/extensions 也能装小美化集）"
+    fi
+
+    section "2. 酒馆本体与版本（容器内）"
+    if docker exec -u 0 "$DC" sh -c 'test -f /home/node/app/server.js && test -d /home/node/app/src && test -f /home/node/app/package.json' >/dev/null 2>&1; then
+        ok "容器内 /home/node/app 有 server.js / src / package.json"
+    else
+        bad "容器内 /home/node/app 看不到 server.js / src / package.json（不像官方镜像）"
+    fi
+    stver="$(docker exec -u 0 "$DC" node -p "require('/home/node/app/package.json').version" 2>/dev/null | tr -d '\r' || true)"
+    nv="$(docker exec -u 0 "$DC" node -v 2>/dev/null | tr -d '\r' || true)"
+    if [ -n "$stver" ]; then info "酒馆本体版本：$stver"; else warn "读不到酒馆版本"; fi
+    if [ -n "$nv" ]; then ok "容器内 Node：$nv"; else bad "容器内 Node 跑不起来"; fi
+
+    section "3. 插件与前端"
+    if [ -f "$DR/plugins/tavern-tools/index.mjs" ]; then ok "插件桩：plugins/tavern-tools/index.mjs"; else bad "缺少插件桩：plugins/tavern-tools/index.mjs"; fi
+    if [ -f "$DR/plugins/.tavern-tools/VERSION" ]; then
+        ver="$(tr -d '[:space:]' < "$DR/plugins/.tavern-tools/VERSION" 2>/dev/null || true)"
+        ok "后端程序：plugins/.tavern-tools（版本 ${ver:-?}）"
+    else
+        bad "缺少后端程序：plugins/.tavern-tools/VERSION"
+    fi
+    if [ -f "$DR/plugins/.tavern-tools-repo/install.mjs" ]; then
+        ok "持久源码仓库：plugins/.tavern-tools-repo"
+    else
+        warn "没看到 plugins/.tavern-tools-repo（旧版安装可能不在持久卷里；重跑一键脚本可补）"
+    fi
+    if [ -f "$DR/plugins/.tavern-tools/docker-entrypoint.sh" ]; then
+        ok "启动钩子文件：plugins/.tavern-tools/docker-entrypoint.sh"
+    else
+        warn "没有启动钩子文件（重建容器后不会自动重放补丁；重跑一键脚本可写）"
+    fi
+    front=""
+    for fd in "$DR/data/default-user/extensions/ST-Model-Display" "$DR/extensions/ST-Model-Display" "$DR"/data/*/extensions/ST-Model-Display; do
+        if [ -d "$fd" ]; then front="$fd"; break; fi
+    done
+    if [ -n "$front" ]; then
+        pver="$(sed -nE 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' "$front/manifest.json" 2>/dev/null | head -n1 || true)"
+        ok "小美化集前端：$front（${pver:-版本读不到}）"
+    else
+        bad "没找到小美化集前端（data/default-user/extensions/ST-Model-Display 或 extensions/ST-Model-Display）"
+    fi
+
+    section "4. 配置、服务与能力"
+    if grep -Eq '^[[:space:]]*enableServerPlugins[[:space:]]*:[[:space:]]*true' "$cfg" 2>/dev/null; then
+        ok "config/config.yaml 的 enableServerPlugins: true"
+    else
+        bad "config/config.yaml 的 enableServerPlugins 不是 true（重启后服务端插件不会加载）"
+    fi
+    if docker exec -u 0 "$DC" python3 -c 'import PIL' >/dev/null 2>&1; then
+        pv="$(docker exec -u 0 "$DC" python3 -c 'import PIL; print(PIL.__version__)' 2>/dev/null | tr -d '\r' || true)"
+        ok "容器内 Python + Pillow 可用（${pv:-?}）：头像缩图 / 去重 / 背景压缩 / 预模糊"
+        if docker exec -u 0 "$DC" sh -c 'for n in maintenance blur; do f=/home/node/app/plugins/.tavern-tools/state/$n.pid; [ -f "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null || exit 1; done' >/dev/null 2>&1; then
+            ok "辅助服务（维护 API :8931 / 预模糊 :8932）在运行"
+        else
+            warn "Python 可用但辅助服务没在运行：重跑一键脚本，或在容器里 bash /home/node/app/plugins/.tavern-tools/services.sh start"
+        fi
+    else
+        warn "官方镜像没有 Python/Pillow：头像缩图 / 去重 / 背景压缩 / 预模糊不可用；可 docker build -f docker/Dockerfile 补上后再跑一键脚本"
+    fi
+    started="$(docker inspect -f '{{.State.StartedAt}}' "$DC" 2>/dev/null || true)"
+    if [ -n "$started" ] && docker logs --since "$started" "$DC" 2>&1 | grep -q '\[tavern-tools\] ready'; then
+        ok "本轮启动的容器日志有 [tavern-tools] ready"
+    else
+        bad "本轮启动的容器日志没有 [tavern-tools] ready（看 docker logs $DC）"
+    fi
+    ep="$(docker inspect -f '{{json .Config.Entrypoint}}' "$DC" 2>/dev/null || true)"
+    cfiles="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$DC" 2>/dev/null | tr -d '\r' || true)"
+    override=""
+    if [ -n "$cfiles" ]; then
+        info "compose 配置文件：$cfiles"
+        case "$cfiles" in
+            *,*|*$'\n'*) : ;;
+            *docker-compose.yml) override="${cfiles%docker-compose.yml}docker-compose.override.yml" ;;
+            *docker-compose.yaml) override="${cfiles%docker-compose.yaml}docker-compose.override.yaml" ;;
+            *compose.yml) override="${cfiles%compose.yml}compose.override.yml" ;;
+            *compose.yaml) override="${cfiles%compose.yaml}compose.override.yaml" ;;
+        esac
+        if [ -n "$override" ] && grep -q 'stmd-server docker entrypoint override' "$override" 2>/dev/null; then
+            ok "compose override：$override"
+        elif [ -n "$override" ]; then
+            info "没看到本脚本生成的 compose override（$override）"
+        fi
+    else
+        warn "容器不是 docker compose 管理的：没有 compose override；手动 entrypoint 见 README"
+    fi
+    case "$ep" in
+        *tavern-tools/docker-entrypoint.sh*) ok "容器入口使用启动钩子（重建时自动重放已物化补丁）" ;;
+        *)
+            if [ -n "$override" ] && grep -q 'stmd-server docker entrypoint override' "$override" 2>/dev/null; then
+                info "当前容器还是旧入口；override 已写好，下次 docker compose up -d 重建容器后启用启动钩子"
+            else
+                warn "容器入口不是启动钩子（重建容器后补丁不会自动重放；重跑一键脚本写入 override）"
+            fi
+            ;;
+    esac
+    hook="$DR/plugins/.tavern-tools/logs/docker-startup.log"
+    if [ -f "$hook" ]; then info "启动钩子日志最后一行：$(tail -n 1 "$hook" 2>/dev/null | cut -c 1-160)"; fi
+
+    section "5. 酒馆 Web"
+    cport="$(sed -nE 's/^[[:space:]]*port:[[:space:]]*([0-9]+).*/\1/p' "$cfg" 2>/dev/null | head -n 1 || true)"
+    [ -n "$cport" ] || cport=8000
+    mapped="$(docker port "$DC" "${cport}/tcp" 2>/dev/null | head -n 1 | sed 's/.*://' || true)"
+    if [ -n "$mapped" ] && has curl; then
+        port="${mapped:-$cport}"
+        code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:${port}/" 2>/dev/null || true)"
+        case "$code" in
+            2??|3??) ok "酒馆 Web 有响应（HTTP $code，127.0.0.1:$port）" ;;
+            403) ok "酒馆 Web 有响应（HTTP 403：默认 whitelist 挡了宿主机来源，属正常）" ;;
+            *) bad "酒馆 Web 在 127.0.0.1:$port 没有正常响应（HTTP ${code:-?}）" ;;
+        esac
+    else
+        warn "看不到发布端口映射（docker port ${cport}/tcp）：可能只走反代网络；跳过本机 HTTP 探测"
+    fi
+
+    say ""
+    say "================ 结论 ================"
+    if [ "$FAIL" -eq 0 ]; then
+        say "Docker 部署没有发现会卡住插件的问题。"
+        say "如果面板仍有功能显示「后端不可用」，把上面输出一起发给发布者。"
+    else
+        say "发现 ${FAIL} 个问题（[X]），${WARN} 个提醒（[!]）。"
+        say "可以先重跑一键安装脚本；不行请把这一屏（或报告文件）发给发布者。"
+    fi
+    say "报告文件：${REPORT:-（未能写入文件，请直接截图这一屏）}"
+    if [ "$FAIL" -gt 0 ]; then return 1; fi
+    return 0
+}
+
+DOCKER_ROOT=""
+DOCKER_CONTAINER=""
+if [ "$PLATFORM" = "linux" ] && has docker && docker ps >/dev/null 2>&1; then
+    if [ -n "$ST_ARG" ] && looks_docker_st "$ST_ARG"; then
+        DOCKER_ROOT="$(cd "$ST_ARG" && pwd -P)"
+    elif looks_docker_st "$PWD"; then
+        DOCKER_ROOT="$(pwd -P)"
+    elif [ -z "$ST_ARG" ] && ! ( [ -f "$PWD/server.js" ] && [ -f "$PWD/config.yaml" ] && [ -d "$PWD/data" ] ); then
+        _droots=()
+        while IFS= read -r _r; do [ -n "$_r" ] && _droots+=("$_r"); done < <(docker_auto_roots)
+        if [ ${#_droots[@]} -eq 1 ]; then
+            DOCKER_ROOT="${_droots[0]}"
+        elif [ ${#_droots[@]} -gt 1 ]; then
+            say ""
+            say "【1. Docker 酒馆目录】"
+            warn "找到多个 Docker 酒馆目录，请 cd 到要检查的那个或用 --st 指定；下面按第一个检查"
+            for _r in "${_droots[@]}"; do info "候选：$_r"; done
+            DOCKER_ROOT="${_droots[0]}"
+        fi
+    fi
+fi
+
+if [ -n "$DOCKER_ROOT" ]; then
+    DOCKER_CONTAINER="$(docker_containers_for_root "$DOCKER_ROOT" | head -n 1)"
+    if [ -z "$DOCKER_CONTAINER" ]; then
+        say ""
+        say "【1. Docker 酒馆目录】"
+        bad "找到了四目录 $DOCKER_ROOT，但没有正在运行、且把它挂到 /home/node/app/config 的容器。先 docker compose up -d 再体检。"
+        say ""
+        say "================ 结论 ================"
+        say "发现 1 个问题（[X]）。"
+        say "报告文件：${REPORT:-（未能写入文件，请直接截图这一屏）}"
+        exit 1
+    fi
+    run_docker_doctor "$DOCKER_ROOT" "$DOCKER_CONTAINER"
+    exit $?
 fi
 
 say ""

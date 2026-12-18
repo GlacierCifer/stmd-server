@@ -81,6 +81,29 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
   脚本不会改 compose 配置，只打印需要手动加的 `entrypoint: ["/bin/sh", "/home/node/app/plugins/.tavern-tools/docker-entrypoint.sh"]`。
   删除这个 override 文件即可还原官方启动入口。
 
+**Docker 卸载 / 体检**
+
+- 命令行一键卸载（在宿主机跑；`--uninstall` 需要 curl 喂给 `bash -s --`）：
+
+  ```bash
+  # 摘掉插件，保留 ROOT 备份/程序与源码仓库（之后再跑安装就是重装）
+  curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash -s -- --uninstall
+  # 连 ROOT 一起删（源码仓库 plugins/.tavern-tools-repo 仍保留，方便重装；要彻底删可手动删它）
+  curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash -s -- --uninstall --purge
+  # 不在四目录里时加 --st /四目录路径
+  ```
+
+  脚本在容器内调用 `install.mjs --uninstall` 还原补丁、摘插件桩，再移除**本脚本生成的** `docker-compose.override.yml`
+  并按官方入口重建容器（`--force-recreate`）等它就绪。`--purge` 后源码仓库保留。若 entrypoint 是你手动配置的
+  （多个 `-f`、自定义 override、非 compose 容器等），脚本不自动重建，只把启动钩子文件改成「直通官方入口」的壳保证容器能启动。
+  在面板点「一键卸载后端」也安全：`install.mjs` 卸载后若发现原来的 Docker 启动钩子会写回直通壳，容器仍可启动；
+  但面板不会替你重启容器，需要到宿主机 `docker restart`。
+- 一键体检 `oneclick-doctor.sh` 也认 Docker 四目录（自动从挂载找酒馆容器，或 `--st /四目录路径`）：
+  只读检查四卷挂载、容器内酒馆版本、Node、插件的持久仓库/程序/桩、小美化集版本、`enableServerPlugins`、
+  Python/Pillow、辅助服务、`[tavern-tools] ready` 日志、启动钩子/override、本机 Web 响应。
+- Windows PowerShell 版 `oneclick-install.ps1` / `oneclick-doctor.ps1` 和 `stmd-wizard.mjs` 不会直接操作 Docker 容器；
+  在四卷目录里运行它们会提示改用 WSL/Linux 的 bash 脚本，避免误报「没找到酒馆目录」。
+
 **Docker 下的代价**
 
 - 官方镜像没有 Python / Pillow：**头像缩图、角色卡去重、背景图自动压缩、预模糊不可用**；小优化集的源码补丁、

@@ -1,3 +1,20 @@
+## 0.8.84 — 2026-12-18
+
+### 新增（Docker 一键卸载 + Docker 体检；其它脚本的 Docker 边界）
+
+- `oneclick-install.sh` 新增 `--uninstall` / `--purge`（`--st` 可用；只支持 Docker 四目录）：
+  容器内调持久仓库的 `install.mjs --uninstall`（默认保留 ROOT；`--purge` 删 ROOT）；
+  移除本脚本生成的 `docker-compose.override.yml` 后用 `docker compose up -d --force-recreate` 按官方入口重建容器并等 HTTP；
+  手动 entrypoint / 多 `-f` / 已有自定义 override 时不自动改 compose，只把启动钩子写成直通官方入口的壳，保证容器仍能启动。
+- `install.mjs --uninstall` 安全兜底：Docker 下若原来有启动钩子（`ROOT/docker-entrypoint.sh`），删 ROOT/桩之后会写回一个
+  「直通官方入口」的小壳，避免面板/CLI 卸载后容器 entrypoint 指向已删文件、下次启动失败。面板一键卸载不再会弄坏 Docker 重启。
+- `oneclick-doctor.sh` 加 Docker 四目录分支（自动按挂载找容器 / `--st`）：只读检查四卷挂载、容器内酒馆版本和 Node、
+  持久源码仓库、`plugins/.tavern-tools` 版本、小美化集版本、`enableServerPlugins`、Python/Pillow、辅助服务 PID、
+  `[tavern-tools] ready` 日志、启动钩子/override、HTTP 状态（403 默认 whitelist 也认作有响应）。
+- `oneclick-install.ps1` / `oneclick-doctor.ps1` 检测到 Docker 四目录时不再误报「没找到酒馆目录」，
+  明确提示改用 WSL/Linux bash 脚本；`stmd-wizard.mjs` `detectContext` 增加 `dockerRoot`，在 Docker 宿主机上打印对应的一键安装/卸载命令。
+- README Docker 章节补 `--uninstall` / `--uninstall --purge` 的 curl 命令、面板卸载后的重启说明与 Docker 体检说明。
+
 ## 0.8.83 — 2026-12-18
 
 ### 新增（Docker 自定义镜像：补 Python/Pillow，自动起辅助服务）

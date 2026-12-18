@@ -15,6 +15,12 @@
 #   不需要宿主机有 Node / Python，也不会把酒馆源码目录当成安装根。
 #   也可以指定四目录所在的宿主机目录：bash oneclick-install.sh --st /path/to/docker
 #
+# Docker 卸载（在宿主机运行；会先确认容器/仓库，再调容器内 install.mjs --uninstall）：
+#   bash oneclick-install.sh --uninstall                 # 摘掉插件，保留 ROOT 备份/源码仓库
+#   bash oneclick-install.sh --uninstall --purge         # 连 ROOT 一起删（源码仓库保留，便于重装/更新）
+#   bash oneclick-install.sh --uninstall --st /path/to/docker
+#   有本脚本生成的 docker-compose.override.yml 时会移除它，并按官方入口重建容器。
+#
 # 老用户重跑同一个脚本就是更新；没装过的会自动 clone。
 set -Eeuo pipefail
 
@@ -50,6 +56,10 @@ DOCKER_GID="0"
 DOCKER_RESTART_AT=""
 DOCKER_HOOK_STATE="none"
 DOCKER_HAS_PYTHON=0
+UNINSTALL=0
+PURGE=0
+DOCKER_OVERRIDE_REMOVED=0
+DOCKER_COMPOSE_FILE=""
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -98,6 +108,14 @@ while [ $# -gt 0 ]; do
             [ $# -ge 2 ] || fail "--st 后面需要一个酒馆目录" 2
             ST_ARG="$2"
             shift 2
+            ;;
+        --uninstall)
+            UNINSTALL=1
+            shift
+            ;;
+        --purge)
+            PURGE=1
+            shift
             ;;
         -h|--help)
             usage
@@ -379,6 +397,75 @@ docker_start_aux_services() {
     return 0
 }
 
+docker_wait_http() {
+    local secs="$1" i code
+    for ((i=1; i<=secs; i++)); do
+        code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${PORT}/" 2>/dev/null || true)"
+        case "$code" in
+            2??|3??) return 0 ;;
+        esac
+        if [ "$code" = "403" ]; then return 0; fi
+        sleep 1
+    done
+    return 1
+}
+
+# --uninstall 用：只移除「本脚本生成」的 compose override；手写的/别的 override 不碰。
+docker_remove_generated_override() {
+    local config_files compose_file dir base override
+    config_files="$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$CONTAINER" 2>/dev/null | tr -d '\r' || true)"
+    if [ -z "$config_files" ]; then
+        say "  · 容器不是 docker compose 管理的：没有可移除的 compose override（手动 entrypoint 见 README 说明）"
+        return 0
+    fi
+    case "$config_files" in
+        *,*|*$'\n'*)
+            say "  · compose 用了多个 -f 配置文件：本脚本不乱改，override 你手动处理；直通钩子壳已写好，容器仍可启动"
+            return 0
+            ;;
+    esac
+    compose_file="$config_files"
+    if [ ! -f "$compose_file" ]; then
+        say "  · 找不到 compose 文件（$compose_file）：没有移除 override；直通钩子壳已写好，容器仍可启动"
+        return 0
+    fi
+    dir="$(dirname "$compose_file")"
+    base="$(basename "$compose_file")"
+    case "$base" in
+        docker-compose.yml) override="$dir/docker-compose.override.yml" ;;
+        docker-compose.yaml) override="$dir/docker-compose.override.yaml" ;;
+        compose.yml) override="$dir/compose.override.yml" ;;
+        compose.yaml) override="$dir/compose.override.yaml" ;;
+        *) say "  · compose 文件名是 $base（非默认）：没有移除 override；直通钩子壳已写好，容器仍可启动"; return 0 ;;
+    esac
+    if [ -f "$override" ] && grep -q 'stmd-server docker entrypoint override' "$override" 2>/dev/null; then
+        if rm -f "$override"; then
+            DOCKER_OVERRIDE_REMOVED=1
+            DOCKER_COMPOSE_FILE="$compose_file"
+            say "  ✓ 已移除本脚本生成的 compose override：$override"
+        else
+            say "  ! 移除 compose override 失败：$override；直通钩子壳已写好，容器仍可启动，可手动删该文件"
+        fi
+    else
+        say "  · 没有找到本脚本生成的 override（可能你手动配置了 entrypoint）：不改 compose 配置；直通钩子壳已写好，容器仍可启动"
+    fi
+    return 0
+}
+
+docker_write_passthrough_hook() {
+    local f="$ST/plugins/.tavern-tools/docker-entrypoint.sh"
+    [ -f "$f" ] || return 0
+    cat > "$f" <<'STMD_DOCKER_PASSTHROUGH_HOOK'
+#!/bin/sh
+# tavern-tools 已卸载：直通官方入口，保证容器仍能启动。
+if command -v tini >/dev/null 2>&1; then
+    exec tini -- /home/node/app/docker-entrypoint.sh "$@"
+fi
+exec /home/node/app/docker-entrypoint.sh "$@"
+STMD_DOCKER_PASSTHROUGH_HOOK
+    chmod 755 "$f" 2>/dev/null || true
+}
+
 # Docker 容器每次启动时，先按 state/patches.json 里保存的开关把源码补丁重新物化，再交给官方入口。
 # 为什么不能放插件 init：酒馆启动时先 import src/** 模块，插件 init 在之后才跑；那时候写磁盘只对下次重启生效。
 # 是否该重放看 journal.files：它非空 = 之前确实物化过补丁；首次没启用过、总开关关掉后
@@ -586,6 +673,53 @@ termux_try_mirrors_install() {
     fi
     return 1
 }
+
+# ── Docker 一键卸载（--uninstall [--purge]）─────────────────
+if [ "$UNINSTALL" = 1 ]; then
+    if [ "$DOCKER" != 1 ]; then
+        fail "--uninstall 目前只支持 Docker 四目录部署；普通安装请用面板「一键卸载后端」或按 README 的卸载命令。" 2
+    fi
+    if [ "$PURGE" = 1 ]; then
+        say "  · 模式：--uninstall --purge（会删 ROOT；源码仓库保留，方便之后重装/更新）"
+    else
+        say "  · 模式：--uninstall（保留 ROOT 备份/程序与源码仓库，只摘插件）"
+    fi
+    if [ ! -f "$ST/plugins/.tavern-tools-repo/install.mjs" ]; then
+        fail "找不到持久源码仓库 $ST/plugins/.tavern-tools-repo/install.mjs。请先重跑一次不带 --uninstall 的一键脚本升级/修复，再卸载。" 2
+    fi
+    step "在容器内卸载后端（还原已物化补丁 → 停辅助服务 → 摘插件桩）"
+    uninstall_args=(--uninstall)
+    [ "$PURGE" = 1 ] && uninstall_args+=(--purge)
+    uninstall_args+=(--st "$CONTAINER_ST" --user default-user --root "$CONTAINER_ROOT")
+    if ! docker exec -u 0 "$CONTAINER" node "$DOCKER_REPO_CONTAINER/install.mjs" "${uninstall_args[@]}" >>"$LOG" 2>&1; then
+        fail "容器内卸载失败；插件/数据没有被后续步骤删除，请看日志最后几行。" 1
+    fi
+    say "  ✓ 容器内卸载完成"
+    docker_write_passthrough_hook
+    docker_remove_generated_override
+    if [ "$DOCKER_OVERRIDE_REMOVED" = 1 ] && [ -n "$DOCKER_COMPOSE_FILE" ]; then
+        step "按官方入口重建容器"
+        if ! ( cd "$(dirname "$DOCKER_COMPOSE_FILE")" && docker compose -f "$DOCKER_COMPOSE_FILE" up -d --force-recreate ) >>"$LOG" 2>&1; then
+            fail "卸载已完成，但按官方入口重建容器失败。请手动 cd 到 compose 目录执行 docker compose up -d；补丁已还原，数据不会丢。" 1
+        fi
+        if ! docker_wait_http 90; then
+            fail "卸载完成但重建后 90 秒内没有响应；请查看 docker logs $CONTAINER。" 1
+        fi
+        say "  ✓ 容器已重建为官方入口并响应：http://127.0.0.1:${PORT}/"
+        if [ "$PURGE" = 1 ] && [ -f "$ST/plugins/.tavern-tools/docker-entrypoint.sh" ]; then
+            # 官方入口已接管容器，--purge 后只剩给旧 entrypoint 兜底的直通钩子壳，可以清掉。
+            rm -rf "$ST/plugins/.tavern-tools" || true
+        fi
+    else
+        say "  · 未自动重建容器：如果入口是你手动配置的，仍会指向直通官方入口的钩子壳（能正常启动）；在 compose 里删掉 entrypoint 后 recreate 即可完全还原。"
+    fi
+    say ""
+    say "================ 卸载完成 ================"
+    say "插件桩已摘掉，源码补丁已还原，小美化集前端与聊天/数据保留。"
+    say "源码仓库留在 $ST/plugins/.tavern-tools-repo，方便之后重跑一键脚本重装；彻底删除可手动删这个目录。"
+    say "日志：$LOG"
+    exit 0
+fi
 
 # ── 4. 依赖（Termux 自动补齐 Python/Pillow；云酒馆用 apt 补 Python/Pillow）──
 if [ "$PLATFORM" = "termux" ]; then

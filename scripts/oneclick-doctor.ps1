@@ -55,6 +55,16 @@ function Test-StRoot([string]$Dir) {
     } catch { return $false }
 }
 
+function Test-DockerRoot([string]$Dir) {
+    if ([string]::IsNullOrWhiteSpace($Dir)) { return $false }
+    try {
+        return ((Test-Path -LiteralPath (Join-Path $Dir 'config\config.yaml') -PathType Leaf) -and
+                (Test-Path -LiteralPath (Join-Path $Dir 'data') -PathType Container) -and
+                (Test-Path -LiteralPath (Join-Path $Dir 'plugins') -PathType Container) -and
+                -not (Test-Path -LiteralPath (Join-Path $Dir 'server.js') -PathType Leaf))
+    } catch { return $false }
+}
+
 function Find-StRoot {
     if (-not [string]::IsNullOrWhiteSpace($StArg)) {
         if (Test-Path -LiteralPath $StArg -PathType Container) {
@@ -121,6 +131,18 @@ function Invoke-Doctor {
     Say '小美化集 · Windows 一键体检报告'
     Say '只读诊断，不改动文件'
     Say "时间：$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
+
+    $dockerCandidate = $null
+    if (-not [string]::IsNullOrWhiteSpace($StArg) -and (Test-DockerRoot $StArg)) { $dockerCandidate = $StArg }
+    elseif (Test-DockerRoot (Get-Location).Path) { $dockerCandidate = (Get-Location).Path }
+    if ($dockerCandidate) {
+        Section '0. Docker 四卷布局'
+        Warn "检测到 Docker 四卷布局：$dockerCandidate"
+        Info 'Windows PowerShell 版体检还没有 Docker 分支；请在 WSL / Linux 终端运行 bash 版体检：'
+        Info '  curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-doctor.sh | bash'
+        Info '或在四目录里执行：bash oneclick-doctor.sh --st /path/to/docker'
+        return
+    }
 
     Section '0. 设备 / 系统'
     Info "平台：Windows PowerShell $($PSVersionTable.PSVersion)"

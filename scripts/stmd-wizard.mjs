@@ -35,6 +35,15 @@ function looksLikeSt(dir) {
     try { return fs.existsSync(path.join(dir, 'server.js')) && fs.existsSync(path.join(dir, 'data')); } catch { return false; }
 }
 
+function looksLikeDockerSt(dir) {
+    try {
+        return fs.existsSync(path.join(dir, 'config', 'config.yaml'))
+            && fs.existsSync(path.join(dir, 'data'))
+            && fs.existsSync(path.join(dir, 'plugins'))
+            && !fs.existsSync(path.join(dir, 'server.js'));
+    } catch { return false; }
+}
+
 function readTrim(file) {
     try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; }
 }
@@ -54,6 +63,13 @@ export function detectContext({
         const resolved = path.resolve(candidate);
         if (looksLikeSt(resolved)) { st = resolved; break; }
     }
+    // 宿主机只有四卷目录：本向导是给普通/云/安卓安装用的（要在宿主机有 Node 并读写酒馆源码），
+    // 不在这里硬适配；识别到就告诉用户用一键安装脚本的 Docker 模式。
+    let dockerRoot = '';
+    for (const candidate of candidates) {
+        const resolved = path.resolve(candidate);
+        if (looksLikeDockerSt(resolved)) { dockerRoot = resolved; break; }
+    }
     let root = env.STMD_ROOT || env.TT_ROOT || '';
     if (!root) {
         if (isWin || isTermux) root = path.join(homedir, '.tavern-tools');
@@ -61,7 +77,7 @@ export function detectContext({
     }
     root = path.resolve(root);
     return {
-        st, stKnown: Boolean(st), root, repo: REPO, platform, isWin, isTermux,
+        st, stKnown: Boolean(st), dockerRoot, root, repo: REPO, platform, isWin, isTermux,
         user: env.TT_USER || DEFAULT_USER,
         installed: Boolean(st) && fs.existsSync(path.join(root, 'VERSION')) && fs.existsSync(path.join(st, 'plugins', 'tavern-tools', 'index.mjs')),
     };
@@ -354,6 +370,13 @@ async function main() {
         return;
     }
     const ctx = detectContext({ stArg: args.st });
+    if (ctx.dockerRoot) {
+        console.log('检测到 Docker 四卷布局：' + ctx.dockerRoot);
+        console.log('本向导只适用于普通 / 云 / 安卓安装（需要宿主机有酒馆源码）。Docker 请在宿主机运行：');
+        console.log('  curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash');
+        console.log('要卸载请加 --uninstall（保留备份）或 --uninstall --purge（连程序目录一起删）；详见 README Docker 章节。');
+        return;
+    }
     const prompter = createPrompter();
     const stop = () => { prompter.close(); process.exitCode = 130; };
     process.once('SIGINT', stop);
