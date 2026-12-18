@@ -1,3 +1,23 @@
+## 0.8.81 — 2026-12-18
+
+### 新增（Docker 官方镜像：一键安装器适配宿主机四卷布局）
+
+- `scripts/oneclick-install.sh` 支持官方 Docker 部署的宿主机目录：只有 `config / data / plugins / extensions`
+  四个挂载卷、没有 `server.js` / `src` / `public` 时，不再误报「不是酒馆目录」。
+- 自动用 `docker ps` + `docker inspect` 按挂载（`<宿主机>/config` → `/home/node/app/config`）找到正在运行的
+  酒馆容器；也可以在四目录里直接运行，或 `--st /四目录路径`。多容器/找不到/容器未启动会给明确原因。
+- 后端不在宿主机装：脚本把已克隆好的 `stmd-server` 用 `docker cp` 送进容器，在容器里用自带 Node 执行
+  `install.mjs --st /home/node/app --root /home/node/app/plugins/.tavern-tools`。程序、补丁、回滚备份都落在
+  `plugins` 卷（重建容器不丢）；插件桩在 `plugins/tavern-tools/index.mjs`；前端小美化集照旧落 `data` 卷
+  （也兼容 `extensions` 全局卷）。宿主机不需要 Node / Python。
+- `config/config.yaml` 的 `enableServerPlugins` 由安装器备份后打开；装完 `docker restart` 并等 HTTP 就绪，
+  自检看容器日志里的 `[tavern-tools] ready`。重跑同一脚本即更新；旧版冲突时可交互选择全量重装（容器内
+  `install.mjs --uninstall --purge` 再装）。
+- 安装器把写入 volume 的文件属主改成容器内 `data/default-user` 的 uid/gid（PUID/PGID 模式也能写状态）。
+- README 新增 Docker 章节，写明限制：官方镜像没有 Python/Pillow（头像缩图/去重/背景压缩/预模糊不可用，
+  小优化集补丁等 JS 功能正常）；补丁写容器可写层，`docker restart` 保留、重建容器后回到原版，重跑脚本
+  再在「小优化集」重开补丁即可。
+
 ## 0.8.80 — 2026-12-18
 
 ### 新增（性能补丁：聊天历史 token 计数并发预热，只支持 1.19.1）

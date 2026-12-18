@@ -21,7 +21,7 @@
 
 ### 推荐给普通用户：一键脚本（不用 cd、不用判断首次/更新）
 
-同一个脚本会自动找酒馆目录、判断首次安装或旧版更新、补齐依赖（含 Python / Pillow）、
+同一个脚本会自动找酒馆目录（Docker 四目录宿主机见本节末尾的 Docker 小节）、判断首次安装或旧版更新、补齐依赖（含 Python / Pillow）、
 直连失败自动换 Git 镜像、更新前端、启动并等待 HTTP 就绪。出错时会打印步骤、命令、退出码和日志最后几行。
 安装器失败时若怀疑旧版插件冲突，会询问是否允许卸载旧版插件并全量重新装（含图像处理 / 头像优化插件）。
 
@@ -46,6 +46,37 @@ $wc=New-Object Net.WebClient;$wc.Encoding=[Text.Encoding]::UTF8;$wc.DownloadStri
 如果云酒馆直连 GitHub 超时，把上面的 `https://raw.githubusercontent.com/` 换成镜像：
 `curl -fsSL https://gh.catmak.name/github.com/GlacierCifer/stmd-server/raw/main/scripts/oneclick-install.sh | sudo bash`。
 脚本源码在 `scripts/oneclick-install.sh` / `scripts/oneclick-install.ps1`。下面的手动步骤仍然可用于排查。
+
+### Docker 官方镜像（宿主机四卷布局：config / data / plugins / extensions）
+
+官方 `docker compose` 用的 `ghcr.io/sillytavern/sillytavern` 镜像，宿主机上只有 `config/`、`data/`、
+`plugins/`、`extensions/` 四个挂载目录；`server.js`、`src/`、`public/` 都在镜像里。**不要**为了让安装器通过
+在宿主机伪造 `server.js`，也不要把宿主机目录硬挂到源码上。四目录宿主机直接跑和 Linux 云酒馆同一条一键命令：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash
+```
+
+- 脚本按挂载自动找正在运行的酒馆容器（把四目录的 `config/` 挂到 `/home/node/app/config` 的那个）。也可以
+  `cd` 到四目录所在目录后运行，或 `--st /四目录的宿主机路径` 指定。
+- 宿主机不需要 Node / Python。脚本把后端源码 `docker cp` 进容器，用容器里的 Node 运行
+  `install.mjs --st /home/node/app --root /home/node/app/plugins/.tavern-tools`：后端程序、补丁、备份都落在
+  `plugins` 卷里（插件桩是 `plugins/tavern-tools/index.mjs`，容器内 `/home/node/app/plugins/tavern-tools/index.mjs`）。
+  小美化集前端装到 `data/default-user/extensions/ST-Model-Display`；`extensions/ST-Model-Display` 全局卷也能识别和更新。
+- 脚本会备份并打开 `config/config.yaml` 的 `enableServerPlugins`，再 `docker restart` 容器并等待页面/日志里的
+  `[tavern-tools] ready`。更新时重跑同一条命令即可。运行前容器必须是启动状态、宿主机终端能执行 `docker`
+  （SSH / 1Panel 宿主机终端均可）。
+
+**Docker 下的代价**
+
+- 官方镜像没有 Python / Pillow：**头像缩图、角色卡去重、背景图自动压缩、预模糊不可用**；小优化集的源码补丁、
+  设置缓存、备份清理、扩展清理等 JS 功能正常。要让 Docker 里也能用 Python 功能，需要另做带 Python/Pillow 的镜像。
+- 小优化集的补丁写进容器可写层里的 `public/`、`src/`：`docker restart` 保留；`docker compose down`、
+  `docker compose pull && docker compose up -d` 等**重建容器**会回到镜像原版。重建后重跑一遍一键脚本，
+  再到「小优化集」重新打开补丁即可（升级镜像前也可以先在面板还原补丁）。
+- 脚本只处理 Docker Engine（Linux 宿主机）；Windows / macOS Docker Desktop 没有可直接运行的 bash，请在
+  WSL / Linux 终端里操作。只有网页文件管理器、完全拿不到 Docker 命令时，不能跑一键脚本，需要让有宿主机
+  终端权限的人执行，或在 1Panel 容器终端里按容器内路径手动安装。
 
 ### 交互式：小美化集助手（安装 / 更新 / 卸载 菜单）
 
