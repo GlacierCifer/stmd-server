@@ -193,6 +193,34 @@ test('关掉一个补丁：只重放受影响文件，其它文件不动', () =>
     writeState({});
 });
 
+test('关掉 wi-token-budget：预算代码回到原样，同文件的 world-info-reuse 仍保留', () => {
+    cleanMine();
+    const first = materialize(ROOT, ST);
+    assert.equal(first.ok, true, JSON.stringify(first.errors));
+    const before = fs.readFileSync(path.join(ST, 'public/scripts/world-info.js'), 'utf8');
+    assert.ok(before.includes('newContentTokens'), '启用时应有 wi-token-budget 的代码');
+
+    writeState({ 'wi-token-budget': false });
+    try {
+        const result = materialize(ROOT, ST);
+        assert.equal(result.ok, true, JSON.stringify(result.errors));
+        const after = fs.readFileSync(path.join(ST, 'public/scripts/world-info.js'), 'utf8');
+        assert.ok(!after.includes('newContentTokens'), '关掉后不该还留着 wi-token-budget 的代码/注释');
+        assert.ok(!after.includes('[tavern-tools] 世界书预算'), '关掉后不该还留着预算补丁的注释');
+        assert.ok(after.includes('getTokenCountAsync(newContent)'), '原始预算计数代码应回来');
+        assert.ok(after.includes('复用 getSettings() 已经取回的整份负载'), '同文件其它补丁必须保留');
+        assert.equal((after.match(/\[stmd-patched:/g) || []).length, 1, '文件尾标记应只剩一个');
+
+        writeState({});
+        const again = materialize(ROOT, ST);
+        assert.equal(again.ok, true, JSON.stringify(again.errors));
+        assert.equal(fs.readFileSync(path.join(ST, 'public/scripts/world-info.js'), 'utf8'), before, '重新启用应完全回到之前那份文件');
+    } finally {
+        writeState({});
+        cleanMine();
+    }
+});
+
 test('journal 丢失：status 报 unmanaged，off 必须失败（不能假成功）', () => {
     cleanMine();
     materialize(ROOT, ST);
