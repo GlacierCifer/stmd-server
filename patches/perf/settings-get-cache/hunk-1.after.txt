@@ -1,0 +1,26 @@
+// Wintermute's code
+router.post('/get', (request, response) => {
+    // [tavern-tools] settings-get-cache：签名没变就直接把上次的 payload 发回去（跳过后面的读盘 + 拼包）。
+    const stmdDirs = request.user.directories;
+    const stmdSignature = stmdSettingsSignature(stmdDirs);
+    const stmdCached = stmdSettingsCache.get(stmdDirs.root);
+    if (stmdCached && stmdCached.signature === stmdSignature) {
+        response.set('X-Stmd-Settings-Cache', 'hit');
+        return response.send(stmdCached.payload);
+    }
+
+    // 这次会重新拼包：把 response.send 包一层记下最终 payload（不动下面原有的 response.send(...) 写法，
+    // 这样和其它改同一文件的补丁——预设/主题按需——互不影响）。
+    const stmdSend = response.send.bind(response);
+    response.send = (stmdPayload) => {
+        if (stmdPayload && typeof stmdPayload === 'object' && !Buffer.isBuffer(stmdPayload)) {
+            stmdSettingsCache.delete(stmdDirs.root);
+            stmdSettingsCache.set(stmdDirs.root, { signature: stmdSignature, payload: stmdPayload });
+            if (stmdSettingsCache.size > STMD_SETTINGS_CACHE_MAX) {
+                stmdSettingsCache.delete(stmdSettingsCache.keys().next().value);
+            }
+            response.set('X-Stmd-Settings-Cache', 'miss');
+        }
+        return stmdSend(stmdPayload);
+    };
+    let settings;

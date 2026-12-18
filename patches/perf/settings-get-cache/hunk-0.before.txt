@@ -1,0 +1,1 @@
+const AUTOSAVE_FUNCTIONS = new Map();

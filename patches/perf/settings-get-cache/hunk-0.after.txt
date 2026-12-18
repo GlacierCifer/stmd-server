@@ -1,0 +1,26 @@
+const AUTOSAVE_FUNCTIONS = new Map();
+
+// [tavern-tools] settings-get-cache：/api/settings/get 每次读 settings.json + 12 个目录再拼包。
+// 用「文件名 + 大小 + mtime/ctime」做签名；同一用户签名没变就直接发上次的 payload（跳过读盘/解析/拼包）。
+const STMD_SETTINGS_CACHE_MAX = 8;
+const stmdSettingsCache = new Map();
+const STMD_SETTINGS_DIRS = ['novelAI_Settings', 'openAI_Settings', 'textGen_Settings', 'koboldAI_Settings', 'worlds', 'themes', 'movingUI', 'quickreplies', 'instruct', 'context', 'sysprompt', 'reasoning'];
+
+function stmdSettingsSignature(dirs) {
+    const statSig = (file) => {
+        try {
+            const s = fs.statSync(file);
+            return `${s.size}:${s.mtimeMs}:${s.ctimeMs}`;
+        } catch {
+            return "missing";
+        }
+    };
+    const dirSig = (dir) => {
+        try {
+            return fs.readdirSync(dir).sort().map((name) => `${name}=${statSig(path.join(dir, name))}`).join(';');
+        } catch {
+            return "missing";
+        }
+    };
+    return [statSig(path.join(dirs.root, SETTINGS_FILE)), ...STMD_SETTINGS_DIRS.map((key) => `${key}:${dirSig(dirs[key])}`)].join('\n');
+}

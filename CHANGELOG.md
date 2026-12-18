@@ -1,3 +1,18 @@
+## 0.8.74 — 2026-12-18
+
+### 新增（性能补丁：`/api/settings/get` 服务端响应缓存）
+
+- 新补丁 `settings-get-cache`（`src/endpoints/settings.js`，改服务端 → 应用后要重启酒馆）：
+  每次 `/api/settings/get` 都把 settings.json（约 4.5 MB）+ 12 个目录（约 137 个文件）全量读盘 / 解析 / 拼包。
+  现在按「文件名 + size + mtime + ctime」算签名，按用户缓存上一次 `response.send` 的 payload（最多 8 个用户，LRU）；
+  签名没变就直接发回，第一次仍是完整生成，顺手存下来。
+- 响应体字段一个没改，只多 `X-Stmd-Settings-Cache: hit|miss` 头方便验证；保存设置 / 预设 / 主题 / 快捷回复
+  等任何会改到这些文件的操作都会让 mtime/size 变 → 自动失效。
+- 没有改「预设/主题按需」两个补丁的写法：用包一层 `response.send` 收集 payload，因此同一文件上的三个补丁可以同开。
+- `upstream/compatibility.json` 同步：1.12.14–1.19.1 全部锚点命中（1.19.1 = 21 个）。
+- 沙盒实测（1.19.1，settings 仅 52 KB）：第一发 miss 15.4 ms，后两发 hit 7.5 / 6.8 ms；
+  文件改动后签名变 → 下一次 miss 重算。云端 4.5 MB 的 settings 差距只会更大。
+
 ## 0.8.73 — 2026-12-18
 
 ### 新增（性能补丁：世界书预算逐条计 token）

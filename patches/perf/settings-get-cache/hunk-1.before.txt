@@ -1,0 +1,3 @@
+// Wintermute's code
+router.post('/get', (request, response) => {
+    let settings;
