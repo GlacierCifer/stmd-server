@@ -1,0 +1,32 @@
+        const stmdEmitStart = performance.now();
+        const stmdSlow = [];
+        for (i = 0; i < length; i++) {
+            const stmdListenerStart = performance.now();
+            let stmdThrew = false;
+            try {
+                await listeners[i].apply(this, args);
+            }
+            catch (err) {
+                stmdThrew = true;
+                console.error(err);
+                console.trace('Error in event listener');
+            }
+            const stmdListenerMs = performance.now() - stmdListenerStart;
+            if (stmdListenerMs >= 50) {
+                stmdSlow.push(`${listeners[i].name || 'anonymous'} ${stmdListenerMs.toFixed(1)}ms${stmdThrew ? ' (threw)' : ''}`);
+            }
+        }
+        const stmdEmitMs = performance.now() - stmdEmitStart;
+        if (stmdSlow.length > 0 || stmdEmitMs >= 200) {
+            // [tavern-tools] event-slow-log：只量、只 console.warn，不改变调度/顺序/异常语义。
+            // 同一个事件 5 秒内只打一条，免得 STREAM_TOKEN_RECEIVED 这种每 token 的事件刷屏。
+            const stmdSlowLog = this.stmdSlowLogAt || (this.stmdSlowLogAt = new Map());
+            const stmdSlowNow = Date.now();
+            if (stmdSlowNow - (stmdSlowLog.get(event) || 0) >= 5000) {
+                stmdSlowLog.set(event, stmdSlowNow);
+                console.warn(`[tavern-tools] 慢事件 ${String(event)}: 总 ${stmdEmitMs.toFixed(1)}ms · ${length} 个监听器` + (stmdSlow.length ? ' · 慢的: ' + stmdSlow.join('; ') : ''));
+            }
+        }
+    }
+
+    if (this.autoFireAfterEmit.has(event)) {

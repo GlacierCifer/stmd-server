@@ -1,0 +1,12 @@
+        for (i = 0; i < length; i++) {
+            try {
+                await listeners[i].apply(this, args);
+            }
+            catch (err) {
+                console.error(err);
+                console.trace('Error in event listener');
+            }
+        }
+    }
+
+    if (this.autoFireAfterEmit.has(event)) {
