@@ -1,0 +1,13 @@
+{
+    "id": "prompt-manager-lazy-render",
+    "title": "Prompt Manager：面板收着时不重建 DOM，等打开再补画",
+    "target": "public/scripts/openai.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "每次 OpenAI 生成结束（getChatCompletion 的 finally）都无条件 promptManager.render(false)：把整棵 Prompt Manager 的 header/footer/列表重新 innerHTML 一遍并重绑事件。实测这个面板默认是收起的（#completion_prompt_manager 的 getClientRects 长度为 0），用户根本看不见。",
+    "fix": "渲染前先看 containerElement.getClientRects().length 是否为 0：为 0 就只记 stmdRenderPending，不重建；挂一个 1.5s 的轻量轮询，一旦面板可见就补一次 render(false) 并让轮询自己停掉。可见时的行为与原来一模一样。",
+    "risk": "如果某个扩展/脚本依赖「生成后 Prompt Manager 的 DOM 一定已更新」（即使面板藏着），会拿到旧的 DOM；正常用户打开面板时轮询会在 1.5s 内补画。改的是 public 前端文件 → 刷新页面生效；无需重启。",
+    "supports": [
+        "1.12.14-1.19.1"
+    ],
+    "restart": false
+}

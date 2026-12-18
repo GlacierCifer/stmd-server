@@ -1,3 +1,15 @@
+## 0.8.75 — 2026-12-18
+
+### 新增（性能补丁：Prompt Manager 不可见时不重建 DOM）
+
+- 新补丁 `prompt-manager-lazy-render`（`public/scripts/openai.js`，改前端 → 刷新页面生效）：
+  `getChatCompletion` 每次 OpenAI 生成结束都无条件 `promptManager.render(false)` —— 整棵 Prompt Manager 的
+  header/footer/列表重新 innerHTML + 重绑监听。实测该面板默认收着（`#completion_prompt_manager` 的
+  `getClientRects` 长度为 0），用户根本看不见。
+- 现在渲染前先看 `containerElement.getClientRects().length`：为 0 就只记 `stmdRenderPending`，不重建；
+  挂一个 1.5s 的轻量轮询，一旦面板可见就补一次 `render(false)` 并让轮询自己停。可见时行为与原来一致。
+- 兼容：1.12.14–1.19.1 全部归档锚点命中（1.19.1 = 22 个）；`upstream/compatibility.json` 同步。
+
 ## 0.8.74 — 2026-12-18
 
 ### 新增（性能补丁：`/api/settings/get` 服务端响应缓存）

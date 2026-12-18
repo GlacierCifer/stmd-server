@@ -1,0 +1,27 @@
+        // All information is up-to-date, render.
+        // [tavern-tools] prompt-manager-lazy-render：设置面板里的 Prompt Manager 通常是收起的，
+        // 这里无条件重建整棵 DOM（几十个 prompt 条目 + 重新绑监听）纯属白做。不可见时只记 pending，
+        // 每 1.5s 看一眼有没有变可见；可见了再补一次 render(false)。可见的老用户行为完全不变。
+        if (false === dryRun) {
+            const stmdPmEl = promptManager.containerElement;
+            const stmdPmHidden = stmdPmEl && stmdPmEl.getClientRects().length === 0;
+            if (stmdPmHidden) {
+                promptManager.stmdRenderPending = true;
+                if (!promptManager.stmdRenderTimer) {
+                    promptManager.stmdRenderTimer = setInterval(() => {
+                        if (!promptManager.stmdRenderPending) {
+                            clearInterval(promptManager.stmdRenderTimer);
+                            promptManager.stmdRenderTimer = null;
+                            return;
+                        }
+                        const el = promptManager.containerElement;
+                        if (el && el.getClientRects().length > 0) {
+                            promptManager.stmdRenderPending = false;
+                            promptManager.render(false);
+                        }
+                    }, 1500);
+                }
+            } else {
+                promptManager.render(false);
+            }
+        }

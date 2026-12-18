@@ -7,6 +7,7 @@
       "commit": "689637b36c178478545b46a4bec0f25ae3b97471",
       "promisedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -16,6 +17,7 @@
       ],
       "verifiedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -29,6 +31,7 @@
       "commit": "90eb74545c5071ddc614d838d163c0a164f73382",
       "promisedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -38,6 +41,7 @@
       ],
       "verifiedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -51,6 +55,7 @@
       "commit": "a2efd8792c1cd0791c63bf6fa39ab03dada5d4bd",
       "promisedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -60,6 +65,7 @@
       ],
       "verifiedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -73,6 +79,7 @@
       "commit": "9a191c41e8b8fa7d203974c0b0debdfe1146a7a0",
       "promisedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -82,6 +89,7 @@
       ],
       "verifiedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -95,6 +103,7 @@
       "commit": "1a1f57e00ead3b7e4a30269caf4b1c756310206b",
       "promisedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -105,6 +114,7 @@
       ],
       "verifiedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -119,6 +129,7 @@
       "commit": "6dabf12ed785087cfe50b8027c582b16faa2ac4d",
       "promisedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -129,6 +140,7 @@
       ],
       "verifiedPatches": [
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -144,6 +156,7 @@
       "promisedPatches": [
         "defer-system-extensions",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -155,6 +168,7 @@
       "verifiedPatches": [
         "defer-system-extensions",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -170,6 +184,7 @@
       "promisedPatches": [
         "defer-system-extensions",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -181,6 +196,7 @@
       "verifiedPatches": [
         "defer-system-extensions",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -197,6 +213,7 @@
         "defer-system-extensions",
         "openai-presets-lazy-client",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -210,6 +227,7 @@
         "defer-system-extensions",
         "openai-presets-lazy-client",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -227,6 +245,7 @@
         "defer-system-extensions",
         "openai-presets-lazy-client",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -241,6 +260,7 @@
         "defer-system-extensions",
         "openai-presets-lazy-client",
         "openai-presets-lazy-server",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -263,6 +283,7 @@
         "openai-presets-lazy-server",
         "parallel-activate-extensions",
         "parallel-startup-init",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -281,6 +302,7 @@
         "openai-presets-lazy-server",
         "parallel-activate-extensions",
         "parallel-startup-init",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -303,6 +325,7 @@
         "openai-presets-lazy-server",
         "parallel-activate-extensions",
         "parallel-startup-init",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -321,6 +344,7 @@
         "openai-presets-lazy-server",
         "parallel-activate-extensions",
         "parallel-startup-init",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -346,6 +370,7 @@
         "openai-presets-lazy-server",
         "parallel-activate-extensions",
         "parallel-startup-init",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -368,6 +393,7 @@
         "openai-presets-lazy-server",
         "parallel-activate-extensions",
         "parallel-startup-init",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -395,6 +421,7 @@
         "parallel-activate-extensions",
         "parallel-startup-init",
         "persona-avatar-lazy",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
@@ -418,6 +445,7 @@
         "parallel-activate-extensions",
         "parallel-startup-init",
         "persona-avatar-lazy",
+        "prompt-manager-lazy-render",
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
