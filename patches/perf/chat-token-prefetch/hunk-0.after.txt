@@ -1,0 +1,45 @@
+    // Insert chat messages as long as there is budget available
+    const chatPool = [...messages].reverse();
+    // [tavern-tools] chat-token-prefetch：下面每条消息的 Message.createAsync 都会
+    // → tokenHandler.countAsync → countTokensOpenAIAsync → 一次 POST /api/tokenizers/openai/count。
+    // 串行 await N 次 = N 个 RTT（换模型 / 新聊天 / 正则改写历史后 tokenCache 全 miss 时最明显）。
+    // 这里先把 preparePrompt 的结果算好、对最多 80 条候选的 token 计数并发预热（每次 6 个）——
+    // 之后 loop 里的 countAsync 直接命中 tokenCache，不再发请求。失败则静默回到原路径。
+    // Chat Completion 不论 source（OpenAI / Claude / Gemini / DeepSeek / … 官方直连）都走这条。
+    const stmdPreparedChatPrompts = new Array(chatPool.length);
+    const stmdPrepareChatPromptAt = (stmdIndex) => {
+        if (!stmdPreparedChatPrompts[stmdIndex]) {
+            const stmdPrompt = new Prompt(chatPool[stmdIndex]);
+            stmdPrompt.identifier = `chatHistory-${messages.length - stmdIndex}`;
+            stmdPreparedChatPrompts[stmdIndex] = promptManager.preparePrompt(stmdPrompt);
+        }
+        return stmdPreparedChatPrompts[stmdIndex];
+    };
+    const stmdPrefetchLimit = Math.min(chatPool.length, 80);
+    for (let k = 0; k < stmdPrefetchLimit; k++) stmdPrepareChatPromptAt(k);
+    if (chatPool.length > 1) {
+        try {
+            const stmdPayloads = [];
+            const stmdSeen = new Set();
+            for (let k = 0; k < stmdPrefetchLimit; k++) {
+                const stmdPrepared = stmdPreparedChatPrompts[k];
+                if (typeof stmdPrepared.content === 'string' && stmdPrepared.content.length > 0) {
+                    const stmdPayload = { role: stmdPrepared.role, content: stmdPrepared.content };
+                    const stmdKey = JSON.stringify(stmdPayload);
+                    if (!stmdSeen.has(stmdKey)) {
+                        stmdSeen.add(stmdKey);
+                        stmdPayloads.push(stmdPayload);
+                    }
+                }
+            }
+            for (let k = 0; k < stmdPayloads.length; k += 6) {
+                await Promise.all(stmdPayloads.slice(k, k + 6).map((stmdPayload) => countTokensOpenAIAsync(stmdPayload)));
+            }
+        } catch (error) {
+            console.warn('[tavern-tools] chat token prefetch failed（不影响正常计数）', error);
+        }
+    }
+    for (let index = 0; index < chatPool.length; index++) {
+        const chatPrompt = chatPool[index];
+
+        const chatMessage = await Message.fromPromptAsync(stmdPrepareChatPromptAt(index));

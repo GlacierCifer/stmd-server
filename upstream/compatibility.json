@@ -420,6 +420,7 @@
       "promisedPatches": [
         "chat-append-client",
         "chat-append-server",
+        "chat-token-prefetch",
         "defer-heavy-init",
         "defer-system-extensions",
         "early-bridge",
@@ -448,6 +449,7 @@
       "verifiedPatches": [
         "chat-append-client",
         "chat-append-server",
+        "chat-token-prefetch",
         "defer-heavy-init",
         "defer-system-extensions",
         "early-bridge",

@@ -1,0 +1,9 @@
+    // Insert chat messages as long as there is budget available
+    const chatPool = [...messages].reverse();
+    for (let index = 0; index < chatPool.length; index++) {
+        const chatPrompt = chatPool[index];
+
+        // We do not want to mutate the prompt
+        const prompt = new Prompt(chatPrompt);
+        prompt.identifier = `chatHistory-${messages.length - index}`;
+        const chatMessage = await Message.fromPromptAsync(promptManager.preparePrompt(prompt));

@@ -1,0 +1,13 @@
+{
+    "id": "chat-token-prefetch",
+    "title": "聊天历史 token 计数：并发预热缓存，不再每条消息串行一个请求",
+    "target": "public/scripts/openai.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "Chat Completion（所有官方直连 source 都走 main_api=openai 这一层）建 prompt 时，每条 chatHistory 消息都走 Message.createAsync → tokenHandler.countAsync → countTokensOpenAIAsync → 一次 POST /api/tokenizers/openai/count。串行 await N 次 = N 个 RTT；换模型 / 新聊天 / 正则改写历史导致 tokenCache 全 miss 时最明显。",
+    "fix": "进入 chatPool 循环前，先把 preparePrompt 的结果算好（循环里复用同一份，不重复算）。把最多 80 条候选消息的 {role, content} 组出，按 6 个一组并发调用 countTokensOpenAIAsync 预热 tokenCache；之后循环里的 countAsync 命中 cache，不再发请求。只处理字符串 content（图片/多模态那条原路走）。",
+    "risk": "并发预热是「猜」：如果 substituteParams 的随机宏让两次结果不同，cache miss → 原逻辑照常逐条请求，只是浪费一次预热。preparePrompt 对所有候选消息（最多 80）提前算，而不是等预算不够就 break —— 多了一点纯 CPU（宏替换）；超大聊天最多多算 80 条。失败 catch 只 warn，不影响原路径。所有 source 都用 getTokenizerModel() 的既有分支；不改 token 数语义（缓存里存的就是原来的 data.token_count）。",
+    "supports": [
+        "1.19.1-1.19.1"
+    ],
+    "restart": false
+}

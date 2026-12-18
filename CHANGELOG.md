@@ -1,3 +1,17 @@
+## 0.8.80 — 2026-12-18
+
+### 新增（性能补丁：聊天历史 token 计数并发预热，只支持 1.19.1）
+
+- 新补丁 `chat-token-prefetch`（`public/scripts/openai.js`，改前端 → 刷新生效）：进入 chatPool 预算循环前，
+  先把 `preparePrompt` 的结果算好（循环里复用同一份）；取最多 80 条候选消息的 `{role, content}`，以 **6 个一组并发**
+  调用 `countTokensOpenAIAsync` 预热 tokenCache；随后循环里 `Message.createAsync` → `tokenHandler.countAsync`
+  → `countTokensOpenAIAsync` 命中 cache，不再每条消息串行一个 HTTP 请求。
+- Chat Completion 的所有 source 都走这一层（`main_api='openai'`；OpenAI / Claude / Gemini / DeepSeek / OpenRouter
+  … 官方直连），`getTokenizerModel()` 按 source 选各自分词器。
+- 只对字符串 content 预热（多模态/图片那条原样走）；若随机宏让 `preparePrompt` 两次结果不同 → cache miss →
+  原逻辑照常逐条请求（只是预热白费）。失败只 `console.warn`。预算判断与 token 数语义没变（cache 存的仍是原来的 `data.token_count`）。
+- 目标 openai.js 已在归档中（无需再扩）；1.19.1 审计 27 个全命中；`test-materialize` 36/36。
+
 ## 0.8.79 — 2026-12-18
 
 ### 新增（事件系统：慢监听器日志，只支持 1.19.1）
