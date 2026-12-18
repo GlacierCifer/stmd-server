@@ -49,6 +49,7 @@ DOCKER_UID="0"
 DOCKER_GID="0"
 DOCKER_RESTART_AT=""
 DOCKER_HOOK_STATE="none"
+DOCKER_HAS_PYTHON=0
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -276,6 +277,9 @@ if [ "$DOCKER" = 1 ]; then
     DOCKER_GID="$(docker exec -u 0 "$CONTAINER" stat -c '%g' "$CONTAINER_ST/data/default-user" 2>/dev/null | tr -d '\r' || true)"
     [[ "$DOCKER_UID" =~ ^[0-9]+$ ]] || DOCKER_UID=0
     [[ "$DOCKER_GID" =~ ^[0-9]+$ ]] || DOCKER_GID=0
+    if docker exec -u 0 "$CONTAINER" python3 -c 'import PIL' >>"$LOG" 2>&1; then
+        DOCKER_HAS_PYTHON=1
+    fi
     say "  · 部署方式：Docker（容器 $CONTAINER）"
     say "  · 容器内酒馆根：$CONTAINER_ST；后端程序目录：$CONTAINER_ROOT（在 plugins 卷）"
 fi
@@ -358,6 +362,23 @@ run_docker_backend_install() {
     return "$rc"
 }
 
+# 带 Python+Pillow+bash 的自定义镜像（docker/Dockerfile）里，启动维护 API / 预模糊两个辅助服务。
+# 官方镜像没有 Python，直接跳过；由面板代理的同源路由 /maintenance/* /blur/* 才能在 Docker 里用。
+docker_start_aux_services() {
+    [ "$DOCKER_HAS_PYTHON" = 1 ] || return 0
+    docker exec -u 0 "$CONTAINER" test -f "$CONTAINER_ROOT/services.sh" >>"$LOG" 2>&1 || return 0
+    if ! docker exec -u 0 "$CONTAINER" sh -c 'command -v bash >/dev/null 2>&1' >>"$LOG" 2>&1; then
+        say "  ⚠ 容器有 Python/Pillow 但没有 bash：辅助服务不会自启（请用仓库 docker/Dockerfile 构建的镜像）"
+        return 0
+    fi
+    if docker exec -u 0 "$CONTAINER" bash "$CONTAINER_ROOT/services.sh" start >>"$LOG" 2>&1; then
+        say "  ✓ 容器内辅助服务已就绪（角色卡去重 API :8931 / 背景预模糊 :8932）"
+    else
+        say "  ⚠ 容器内辅助服务没有启动成功；小优化集等核心功能不受影响，报错见日志"
+    fi
+    return 0
+}
+
 # Docker 容器每次启动时，先按 state/patches.json 里保存的开关把源码补丁重新物化，再交给官方入口。
 # 为什么不能放插件 init：酒馆启动时先 import src/** 模块，插件 init 在之后才跑；那时候写磁盘只对下次重启生效。
 # 是否该重放看 journal.files：它非空 = 之前确实物化过补丁；首次没启用过、总开关关掉后
@@ -382,6 +403,15 @@ mkdir -p "$(dirname "$LOG")" 2>/dev/null || true
         echo "  materialize rc=$?"
     else
         echo "  没有已物化的补丁记录（首次没启用过 / 总开关已关 / 已还原）或 materialize.mjs 缺失：跳过自动物化"
+    fi
+    if command -v bash >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 \
+        && python3 -c 'import PIL' >/dev/null 2>&1 && [ -f "$ROOT/services.sh" ]; then
+        # 重新进入容器时旧 PID 文件已经没有意义（新容器里可能撞到别的进程号），先清掉再起。
+        rm -f "$ROOT/state/maintenance.pid" "$ROOT/state/blur.pid"
+        bash "$ROOT/services.sh" start
+        echo "  aux services rc=$?"
+    else
+        echo "  skip aux services（需要带 Python+Pillow+bash 的自定义镜像；官方镜像默认没有）"
     fi
 } >> "$LOG" 2>&1
 if command -v tini >/dev/null 2>&1; then
@@ -629,7 +659,11 @@ elif [ "$DOCKER" = 1 ]; then
     docker exec -u 0 "$CONTAINER" node -v >>"$LOG" 2>&1 \
         || fail "容器 $CONTAINER 里 Node 跑不起来（官方镜像自带 Node，不该缺）；请把这一屏发给发布者。" 2
     say "  · 已找到：$(docker --version 2>&1 | cut -d, -f1) · $(git --version 2>&1 | awk '{print $1, $3}') · 容器内 $(docker exec -u 0 "$CONTAINER" node -v 2>/dev/null | tr -d '\r')"
-    say "  · 宿主机不需要 Node / Python；官方镜像没有 Python/Pillow，头像缩图 / 去重 / 背景压缩 / 预模糊会不可用（小优化集补丁等 JS 功能不受影响）"
+    if [ "$DOCKER_HAS_PYTHON" = 1 ]; then
+        say "  · 宿主机不需要 Node / Python；容器内 Python+Pillow 可用（自定义镜像）：头像缩图 / 去重 / 背景压缩 / 预模糊可用"
+    else
+        say "  · 宿主机不需要 Node / Python；官方镜像没有 Python/Pillow，头像缩图 / 去重 / 背景压缩 / 预模糊会不可用（小优化集补丁等 JS 功能不受影响；要补齐用 docker/Dockerfile 建自定义镜像）"
+    fi
 else
     step "检查云酒馆依赖（Node / Git / Python3 / Pillow）"
     for c in node git curl python3; do
@@ -1059,7 +1093,12 @@ if [ "$DOCKER" = 1 ]; then
         docker logs --tail 25 "$CONTAINER" 2>&1 | tee -a "$LOG" || true
         say "  · 请到酒馆「扩展 → 小美化集 → 测试中」看后端是否显示可用；若不可用请把这一屏发给发布者。"
     fi
-    say "  · 官方 Docker 镜像不含 Python/Pillow：头像缩图 / 角色卡去重 / 背景压缩 / 预模糊不可用；小优化集补丁等 JS 功能不受影响。"
+    docker_start_aux_services
+    if [ "$DOCKER_HAS_PYTHON" = 1 ]; then
+        say "  · 容器内 Python/Pillow 可用：头像缩图 / 角色卡去重 / 背景压缩 / 预模糊可用（辅助服务见上一行）"
+    else
+        say "  · 官方 Docker 镜像不含 Python/Pillow：头像缩图 / 角色卡去重 / 背景压缩 / 预模糊不可用；小优化集补丁等 JS 功能不受影响。要补齐请用 docker/Dockerfile 构建自定义镜像后再重跑本脚本。"
+    fi
 else
     step "安装后自检：图像 / 去重能力"
     check_capabilities

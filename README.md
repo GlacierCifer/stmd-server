@@ -93,6 +93,43 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
   WSL / Linux 终端里操作。只有网页文件管理器、完全拿不到 Docker 命令时，不能跑一键脚本，需要让有宿主机
   终端权限的人执行，或在 1Panel 容器终端里按容器内路径手动安装。
 
+### 可选：给 Docker 镜像补上 Python / Pillow（完整图像功能）
+
+官方镜像没有 Python/Pillow，想用头像缩图、角色卡去重、背景图压缩、预模糊，就在官方镜像上叠一层。
+仓库里已经放好 [`docker/Dockerfile`](docker/Dockerfile)（只加 `python3`、`py3-pillow`、`bash` 三个 Alpine 包，
+不复制插件、不改入口；装的仍是你 compose 里原来的官方酒馆）：
+
+```bash
+# 1) 在 stmd-server 仓库根目录（本仓库源码所在目录）构建，约 1–2 分钟
+docker build -t sillytavern-stmd:1.19.1 -f docker/Dockerfile .
+# 想跟别的 ST 版本：加 --build-arg ST_IMAGE=ghcr.io/sillytavern/sillytavern:<版本>，tag 也改对应版本
+# 国内网络 apk 下载慢：再加 --build-arg ALPINE_MIRROR=https://mirrors.aliyun.com/alpine
+
+# 2) 验证镜像里 Pillow 真能导入
+docker run --rm --entrypoint python3 sillytavern-stmd:1.19.1 -c "import PIL; print('Pillow', PIL.__version__)"
+```
+
+然后把现有 `docker-compose.yml` 里酒馆服务的 `image:` 改成刚构建的 tag（改前备份），`container_name`、`ports`、
+四卷 `volumes` 都保持原样：
+
+```yaml
+    image: sillytavern-stmd:1.19.1
+```
+
+```bash
+docker compose up -d          # 用新镜像重建容器；启动钩子会按已保存开关自动重放补丁
+curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scripts/oneclick-install.sh | sudo bash
+```
+
+重跑一次一键脚本是为了让容器里的安装器探测到 Python/Pillow 并写入插件桩（`TT_PYTHON=python3`）；
+脚本还会在容器里启动维护 API（去重）和预模糊两个辅助服务，启动钩子以后每次容器启动也会自动起它们。
+完成后到「小优化集 → 测试中」应能看到头像、去重、背景压缩等恢复可用（背景压缩仍没有 systemd 定时器，
+在面板点「立即压缩一轮」，或在容器里运行 `bash /home/node/app/plugins/.tavern-tools/services.sh shrink`）。
+
+以后升级酒馆：用新版本号做 `--build-arg ST_IMAGE=...` 重建镜像、更新 compose 的 `image:`、再 `docker compose up -d`
+（新镜像里如果版本已超出补丁 `supports`，启动钩子会自动跳过并照常以原版启动；之后按正常流程适配补丁）。
+不要直接 `docker compose pull` 拉这个自定义 tag；它是你本地 `docker build` 出来的。
+
 ### 交互式：小美化集助手（安装 / 更新 / 卸载 菜单）
 
 已装过、有 Node 的机器（安卓 Termux 在酒馆目录输入；Windows 把 `node` 后面的斜杠改成 `\`）：

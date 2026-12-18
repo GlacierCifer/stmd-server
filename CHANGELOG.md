@@ -1,3 +1,19 @@
+## 0.8.83 — 2026-12-18
+
+### 新增（Docker 自定义镜像：补 Python/Pillow，自动起辅助服务）
+
+- 新增 `docker/Dockerfile`：基于官方 `ghcr.io/sillytavern/sillytavern:1.19.1`（可用 `--build-arg ST_IMAGE=...`
+  换版本），只 `apk add --no-cache python3 py3-pillow bash`，并在构建期 `python3 -c "import PIL"` 自检。
+  这样 Docker 用户也能用头像缩图、角色卡去重、背景图自动压缩、预模糊。
+- `scripts/oneclick-install.sh` Docker 模式会探测容器内 `python3 -c "import PIL"`（`DOCKER_HAS_PYTHON`）：
+  - 有 Python/Pillow 时提示图像能力可用；安装后自动在容器内跑 `services.sh start`，拉起维护 API :8931 / 预模糊 :8932
+    （面板通过同源 `/api/plugins/tavern-tools/maintenance/*`、`/blur/*` 访问，不需要额外暴露端口）。
+  - 启动钩子 `plugins/.tavern-tools/docker-entrypoint.sh` 在重建容器时除了重放补丁，也会清掉旧 PID 后
+    运行 `services.sh start`（仅当有 bash + python3 + Pillow；官方镜像自动跳过）。
+  - 官方镜像没有 Python 时仍给出原来的不可用说明，指向 `docker/Dockerfile`。
+- README Docker 章节新增「给 Docker 镜像补 Python/Pillow」步骤：构建 tag → 改 compose 的 `image:` → `docker compose up -d`
+  → 重跑一键脚本。说明背景压缩仍无 systemd 定时器，用面板「立即压缩一轮」或 `services.sh shrink`。
+
 ## 0.8.82 — 2026-12-18
 
 ### 新增（Docker 官方镜像：插件识别 Docker + 重建容器自动恢复已启用补丁）
