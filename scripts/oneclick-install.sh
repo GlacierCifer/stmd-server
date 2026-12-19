@@ -428,7 +428,7 @@ docker_wait_ready() {
         for scheme in https http; do
             code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 2 "${scheme}://127.0.0.1:${PORT}/" 2>/dev/null || true)"
             case "$code" in
-                2??|3??|403)
+                2??|3??|4??)
                     DOCKER_WAIT_MODE="http"; DOCKER_WAIT_CODE="$code"; return 0 ;;
             esac
         done
@@ -1202,14 +1202,10 @@ wait_http() {
         # 云酒馆可能开了 HTTPS（本机自签证书）；Termux 是 HTTP。两种都试，只打本机。
         for scheme in https http; do
             code="$(curl -ksS -o /dev/null -w '%{http_code}' --max-time 2 "${scheme}://127.0.0.1:${PORT}/" 2>/dev/null || true)"
+            # 收到 2xx/3xx/4xx 都说明酒馆已在监听：401/403 只是要登录或白名单拦截，不是没启动。
             case "$code" in
-                2??|3??) return 0 ;;
+                2??|3??|4??) WAIT_HTTP_CODE="$code"; return 0 ;;
             esac
-            # Docker 官方镜像默认 whitelist 只放行容器内 127.0.0.1，宿主机经端口映射访问时
-            # 源 IP 是 docker 网桥网关，会收到 403。403 已经说明酒馆在响应，算启动就绪。
-            if [ "$DOCKER" = 1 ] && [ "$code" = "403" ]; then
-                return 0
-            fi
         done
         if [ "$PLATFORM" = "termux" ] && [ -n "$SERVER_PID" ] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
             return 1
@@ -1256,7 +1252,12 @@ check_capabilities() {
     done
     rm -f "$tmp" 2>/dev/null || true
     if [ "$json_ok" -eq 0 ]; then
-        say "  ⚠ 自动读取功能状态没有成功（HTTP ${code:-?}）。请到酒馆「测试中」看哪一项显示「后端不可用」，有就截图发给发布者。"
+        if [ "$code" = "401" ] || [ "$code" = "403" ]; then
+            say "  · 酒馆已经启动，但访问需要登录（HTTP ${code}），所以脚本没法自动读取功能状态。"
+            say "    这不是失败：登录酒馆后到「小美化集 → 测试中」看各项是否可用即可。"
+        else
+            say "  ⚠ 自动读取功能状态没有成功（HTTP ${code:-?}）。请到酒馆「测试中」看哪一项显示「后端不可用」，有就截图发给发布者。"
+        fi
     fi
 }
 
@@ -1329,7 +1330,11 @@ else
     if ! wait_http 150; then
         fail "酒馆重启后 150 秒内没有响应。请查看你的酒馆日志，并把这一屏发给发布者。" 1 "supervisorctl/systemctl restart"
     fi
-    say "  ✓ 酒馆已重启并响应"
+    if [ "${WAIT_HTTP_CODE:-}" = "401" ] || [ "${WAIT_HTTP_CODE:-}" = "403" ]; then
+        say "  ✓ 酒馆已重启并响应（HTTP ${WAIT_HTTP_CODE}：需要登录，不是失败）"
+    else
+        say "  ✓ 酒馆已重启并响应"
+    fi
 fi
 
 if [ "$DOCKER" = 1 ]; then

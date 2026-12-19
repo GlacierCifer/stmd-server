@@ -70,6 +70,8 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
   如果宿主机没有把酒馆端口发布到 `127.0.0.1`（只走反代、容器网络内部访问或端口绑在别的地址），脚本会自动改用
   **本轮容器日志**里的 `[tavern-tools] ready` 判定就绪，不会因为 `127.0.0.1:8000` 不通而误报失败（`--uninstall`
   重建后的等待同样认日志里的 `SillyTavern is listening`）。日志里的 `127.0.0.1:8000` 是容器内地址，不等同宿主机。
+- Linux 云酒馆/标准版重启后如果根路径返回 `401` 或 `403`（需要登录或白名单），也视为「已启动、已响应」，
+  脚本不会再因为把 401 不当成功而误报 150 秒超时；登录后到「小美化集 → 测试中」查看功能即可。
 - 插件自己会识别 Docker（插件桩写 `TT_DOCKER=1`，兜底看 `/.dockerenv`）：`/status` 与 `/env` 都带 `docker: true`；
   面板的「后端更新 / 酒馆本体升级 / 服务控制」标为不可用并给 Docker 文案（请在宿主机重跑一键脚本 / 更新镜像），
   不会在容器里执行 systemctl 或 git pull；缺 Python/Pillow 时 `avatar` 也会明确标不可用并说明原因。
