@@ -274,6 +274,20 @@ function manifestVersion(dir) {
     }
 }
 
+/** 从远端 CHANGELOG 里取出版本比本地新的条目（标题 + 正文），只用于更新说明。 */
+function changesSince(changelog, localVersion) {
+    const out = [];
+    for (const part of String(changelog || '').split(/^##\s+/m).slice(1)) {
+        const lineEnd = part.indexOf('\n');
+        const heading = (lineEnd < 0 ? part : part.slice(0, lineEnd)).trim();
+        const version = (heading.match(/^v?(\d+(?:\.\d+)+)/) || [])[1] || '';
+        if (!version || !versionIsNewer(version, localVersion)) continue;
+        const body = (lineEnd < 0 ? '' : part.slice(lineEnd + 1)).trim();
+        if (body) out.push({ version, title: heading, body });
+    }
+    return out;
+}
+
 /**
  * 小美化集前端也是 git 安装时，比较它工作区 manifest 的版本与远端默认分支。
  * 不用 `HEAD..origin/main` 的提交差：本地文件可能直接更新过但没 commit，
@@ -283,7 +297,7 @@ async function checkFrontends(stRoot) {
     if (!stRoot) return [];
     const out = [];
     for (const dir of findFrontRepos(stRoot)) {
-        const info = { dir, localVersion: manifestVersion(dir), remoteVersion: '', needsUpdate: false };
+        const info = { dir, localVersion: manifestVersion(dir), remoteVersion: '', needsUpdate: false, changes: [] };
         const fetched = await run('git', ['fetch', '--quiet', 'origin'], dir, 60_000);
         if (fetched.code !== 0) {
             Object.assign(info, { ok: false, reason: 'fetch-failed', detail: fetched.out.slice(-300) });
@@ -304,6 +318,10 @@ async function checkFrontends(stRoot) {
         info.ok = true;
         info.remoteVersion = remoteVersion;
         info.needsUpdate = versionIsNewer(remoteVersion, info.localVersion);
+        if (info.needsUpdate) {
+            const log = await run('git', ['show', `${remoteRef}:CHANGELOG.md`], dir, 15_000);
+            if (log.code === 0) info.changes = changesSince(log.out, info.localVersion);
+        }
         out.push(info);
     }
     return out;
@@ -329,6 +347,12 @@ export async function checkUpdate(ROOT, ST_ROOT = process.env.TT_ST || '') {
     const remoteBranchHead = await run('git', ['rev-parse', '--short', 'origin/main'], repo.dir, 15_000);
     const behind = await run('git', ['rev-list', '--count', 'HEAD..origin/main'], repo.dir, 15_000);
     const remoteVersion = await run('git', ['show', 'origin/main:VERSION'], repo.dir, 15_000);
+    const needsUpdate = Number(behind.out.trim() || 0) > 0;
+    let changes = [];
+    if (needsUpdate) {
+        const remoteLog = await run('git', ['show', 'origin/main:CHANGELOG.md'], repo.dir, 15_000);
+        if (remoteLog.code === 0) changes = changesSince(remoteLog.out, local || '');
+    }
     return {
         ok: true,
         local,
@@ -339,7 +363,8 @@ export async function checkUpdate(ROOT, ST_ROOT = process.env.TT_ST || '') {
         head: remoteHead.out.trim(),
         originHead: remoteBranchHead.out.trim(),
         behindCommits: Number(behind.out.trim() || 0),
-        needsUpdate: Number(behind.out.trim() || 0) > 0,
+        needsUpdate,
+        changes,
         frontends,
         frontNeedsUpdate,
     };

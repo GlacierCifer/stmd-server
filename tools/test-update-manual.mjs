@@ -54,22 +54,28 @@ try {
         "fs.writeFileSync(path.join(root, 'VERSION'), fs.readFileSync(new URL('./VERSION', import.meta.url), 'utf8'));",
         "fs.writeFileSync(path.join(root, 'installed-args.json'), JSON.stringify({ args, st }), 'utf8');",
     ].join('\n'));
+    fs.writeFileSync(path.join(work, 'CHANGELOG.md'), '## 0.8.45 — old\n\n- old backend change\n');
     commit(work, 'initial');
     git(work, 'push', 'origin', 'HEAD:main');
     git(tmp, 'clone', remote, local);
 
     // 远端再走一个提交（VERSION 0.8.46）
     fs.writeFileSync(path.join(work, 'VERSION'), '0.8.46\n');
+    fs.writeFileSync(path.join(work, 'CHANGELOG.md'),
+        '## 0.8.46 — new\n\n### 新功能\n\n- new backend change\n\n## 0.8.45 — old\n\n- old backend change\n');
     commit(work, 'bump 0.8.46');
     git(work, 'push', 'origin', 'HEAD:main');
     // 前端扩展也是 git 安装：更新时一起快进。
     git(tmp, 'init', '--bare', '--initial-branch=main', frontRemote);
     git(tmp, 'clone', frontRemote, frontWork);
     fs.writeFileSync(path.join(frontWork, 'manifest.json'), JSON.stringify({ version: '1.17.201' }));
+    fs.writeFileSync(path.join(frontWork, 'CHANGELOG.md'), '## 1.17.201 — old\n\n- old front change\n');
     commit(frontWork, 'front 1.17.201');
     git(frontWork, 'push', 'origin', 'HEAD:main');
     git(tmp, 'clone', frontRemote, frontLocal);
     fs.writeFileSync(path.join(frontWork, 'manifest.json'), JSON.stringify({ version: '1.17.202' }));
+    fs.writeFileSync(path.join(frontWork, 'CHANGELOG.md'),
+        '## 1.17.202 — new\n\n### 修复\n\n- new front change\n\n## 1.17.201 — old\n\n- old front change\n');
     commit(frontWork, 'front 1.17.202');
     git(frontWork, 'push', 'origin', 'HEAD:main');
     fs.writeFileSync(path.join(root, '.update.json'), JSON.stringify({ repoDir: local, version: '0.8.45' }));
@@ -86,6 +92,13 @@ try {
     assert.equal(check.frontends[0].remoteVersion, '1.17.202');
     assert.equal(check.frontends[0].needsUpdate, true);
     assert.equal(check.frontNeedsUpdate, true);
+    assert.equal(check.changes.length, 1);
+    assert.equal(check.changes[0].version, '0.8.46');
+    assert.match(check.changes[0].body, /new backend change/);
+    assert.doesNotMatch(check.changes[0].body, /old backend change/);
+    assert.equal(check.frontends[0].changes.length, 1);
+    assert.equal(check.frontends[0].changes[0].version, '1.17.202');
+    assert.match(check.frontends[0].changes[0].body, /new front change/);
 
     const preview = await applyUpdate(root, stRoot, 'tester', { dryRun: true, manual: true });
     assert.ok(preview.steps.some((step) => step.action === 'frontend'), '预览应说明前端也会一起更新');
