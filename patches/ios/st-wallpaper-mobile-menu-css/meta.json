@@ -1,0 +1,13 @@
+{
+    "hunks": 1,
+    "fix": "移动端 .bg_example.mobile-menu-open .jg-menu 里补回 opacity:1; visibility:visible; transform:scale(1)。",
+    "risk": "改的是酒馆 public 前端文件；酒馆升级会覆盖，补丁状态会回到\"未应用\"，重新应用即可。",
+    "why": "酒馆基础样式把 .bg_example .jg-menu 默认设为 opacity:0; visibility:hidden; transform:scale(.9)，只在 hover / focus-within 时显示。移动端规则只用 .mobile-menu-open 补了 display:flex 和 z-index:4，漏了那三个属性，所以手机点背景缩略图右上角 ⋮ 后菜单仍看不见、点不到。",
+    "title": "换壁纸：手机点 ⋮ 后菜单看不见",
+    "target": "public/css/mobile-styles.css",
+    "id": "st-wallpaper-mobile-menu-css",
+    "upstream": "",
+    "supports": [
+        "1.13.5-1.20.1"
+    ]
+}

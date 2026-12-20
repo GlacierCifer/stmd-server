@@ -307,8 +307,8 @@
       "tag": "1.13.5",
       "commit": "74c158bd2e98b8b4dc54d2bb0d088c5a5e918826",
       "archive": "files/1.13.5.json.gz",
-      "archiveSha256": "824fb087381f26c195b12420c4f1b33e7f05fc96d1c560699cebae6f9b844930",
-      "archiveBytes": 364179,
+      "archiveSha256": "3853a5c05a7a0f8f0e6262cc0305279d21c19d948d482ba3e26f3be7a04f2982",
+      "archiveBytes": 366813,
       "files": {
         "public/index.html": {
           "sha1": "58d47f3fa2c7f199df73bef7e1bf5ce4422e8377",
@@ -349,6 +349,10 @@
         "src/endpoints/settings.js": {
           "sha1": "11f2cc3ac938862fc1c13c3231b5064bcc24bfdb",
           "size": 12300
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "f18568ff25aa4039765339b94ee84bad1fcfc2a7",
+          "size": 12442
         }
       },
       "absent": []
@@ -357,8 +361,8 @@
       "tag": "1.14.0",
       "commit": "9c9be90821ffd6132b40b5f04982522a61d7ad30",
       "archive": "files/1.14.0.json.gz",
-      "archiveSha256": "664176ffc8105945abf131c98af70be22623a08df9af71c19676d593a9402507",
-      "archiveBytes": 374731,
+      "archiveSha256": "0d6efefc3a5c518146b903cdcd4c7534c495f4917d10ee8775a355c52d15e54f",
+      "archiveBytes": 377397,
       "files": {
         "public/index.html": {
           "sha1": "85c5a0a5221391591bb7ba0f4628f66001aa4920",
@@ -399,6 +403,10 @@
         "src/endpoints/settings.js": {
           "sha1": "11f2cc3ac938862fc1c13c3231b5064bcc24bfdb",
           "size": 12300
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "f18568ff25aa4039765339b94ee84bad1fcfc2a7",
+          "size": 12442
         }
       },
       "absent": []
@@ -407,8 +415,8 @@
       "tag": "1.15.0",
       "commit": "1c0e7ea9556afcc3ae55c888287dff67a6aa42fc",
       "archive": "files/1.15.0.json.gz",
-      "archiveSha256": "0b10bc6f8d887a37d81426f6826548f0cbe0b982ea50cec9112cb383124d51ab",
-      "archiveBytes": 383071,
+      "archiveSha256": "f634e148085b9ba45df309d0c340634a70be582b689084ab5d6e4c566d012460",
+      "archiveBytes": 385805,
       "files": {
         "public/index.html": {
           "sha1": "7b9d1bb829ae7988b7031dcc9926c433296c3f5e",
@@ -449,6 +457,10 @@
         "src/endpoints/settings.js": {
           "sha1": "11f2cc3ac938862fc1c13c3231b5064bcc24bfdb",
           "size": 12300
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "53b3bcc45ed5f273ed98d6aa1b025d6756e8adc1",
+          "size": 12612
         }
       },
       "absent": []
@@ -457,8 +469,8 @@
       "tag": "1.16.0",
       "commit": "e3b866b5d2bcc7fbaa889bb926fbb567cd1ed25b",
       "archive": "files/1.16.0.json.gz",
-      "archiveSha256": "a9278a46ed3ae134766f28f70dab1c0068069b2b038a7e02d311c13096c5f8ab",
-      "archiveBytes": 388777,
+      "archiveSha256": "7fbd159ea05b0f915e1f67b099bd9183637110479fbaf15c9012f37011005e4e",
+      "archiveBytes": 391441,
       "files": {
         "public/index.html": {
           "sha1": "8edf5eb07c0f92630ca9658f01fd98c0adabe3dc",
@@ -499,6 +511,10 @@
         "src/endpoints/settings.js": {
           "sha1": "11f2cc3ac938862fc1c13c3231b5064bcc24bfdb",
           "size": 12300
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "53b3bcc45ed5f273ed98d6aa1b025d6756e8adc1",
+          "size": 12612
         }
       },
       "absent": []
@@ -507,8 +523,8 @@
       "tag": "1.17.0",
       "commit": "e3f41666c69db032e17e079fcddcf40cf47e8593",
       "archive": "files/1.17.0.json.gz",
-      "archiveSha256": "b62faff6ae004b98ad3d6344ab9ceef99d3e02d5ea2711060740a817ce0efeee",
-      "archiveBytes": 400309,
+      "archiveSha256": "1f732a8cfd8bba8e1e55803554433c6850bc7a902bb8dcd93cad2bb2bbdc1f0e",
+      "archiveBytes": 403215,
       "files": {
         "public/index.html": {
           "sha1": "3c868526be633c90da3f60964866f350740a8ecf",
@@ -549,6 +565,10 @@
         "src/endpoints/settings.js": {
           "sha1": "d3dc213d04aec398b1d33e7f6eb9d04c982d61ce",
           "size": 13048
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "eaff83b9bba857c0e83b1b067110dacbd539e453",
+          "size": 14261
         }
       },
       "absent": []
@@ -557,8 +577,8 @@
       "tag": "1.18.0",
       "commit": "51ad27fb86d39a3daca3adaa970375c9670c12df",
       "archive": "files/1.18.0.json.gz",
-      "archiveSha256": "c0a39537a2eeaddb7172e491eb219522cb1acdfaaf127728b662a64764578973",
-      "archiveBytes": 415005,
+      "archiveSha256": "a863473e22f9e71d608d8de5d549a32c423b248e606e7f77f00f88d05f830443",
+      "archiveBytes": 417884,
       "files": {
         "public/index.html": {
           "sha1": "e429cf65065235f0c46456d0aa2fcf5b7463b305",
@@ -599,6 +619,10 @@
         "src/endpoints/settings.js": {
           "sha1": "d3dc213d04aec398b1d33e7f6eb9d04c982d61ce",
           "size": 13048
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
+          "size": 14343
         }
       },
       "absent": []
@@ -607,8 +631,8 @@
       "tag": "1.19.0",
       "commit": "7e8663cd9c184a550b37238218bdd32c6efc68e9",
       "archive": "files/1.19.0.json.gz",
-      "archiveSha256": "b34e6e325209aef05125746a0ec442d27747d151e4005c3fce696e665f827122",
-      "archiveBytes": 419042,
+      "archiveSha256": "a139b5d155ba834ce8617e8282678e5a2e29d0a9ba93f832757346b8be2903f3",
+      "archiveBytes": 421936,
       "files": {
         "public/index.html": {
           "sha1": "dd95a2c728a1a1e37fc7fa8e2fb88416757946e9",
@@ -649,6 +673,10 @@
         "src/endpoints/settings.js": {
           "sha1": "d3dc213d04aec398b1d33e7f6eb9d04c982d61ce",
           "size": 13048
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
+          "size": 14343
         }
       },
       "absent": []
@@ -657,8 +685,8 @@
       "tag": "1.19.1",
       "commit": "82b64a45c34facbc98ff4b9f33c067d3ccab6a17",
       "archive": "files/1.19.1.json.gz",
-      "archiveSha256": "3e828a54bf9cf33dc5e98d0a2325379b9f82baf52dd97d9620fbefb75cee5582",
-      "archiveBytes": 433022,
+      "archiveSha256": "102a0ee28940a774eb472b8dad828c5d3bea643ad1e70312a34ddb3d9d690066",
+      "archiveBytes": 432139,
       "files": {
         "public/index.html": {
           "sha1": "dd95a2c728a1a1e37fc7fa8e2fb88416757946e9",
@@ -707,6 +735,134 @@
         "public/lib/eventemitter.js": {
           "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
           "size": 5097
+        },
+        "public/css/mobile-styles.css": {
+          "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
+          "size": 14343
+        }
+      },
+      "absent": []
+    },
+    "1.20.0": {
+      "tag": "1.20.0",
+      "commit": "474801c4f8bb74425e8f62bbe4c81c52bf0bc5e4",
+      "archive": "files/1.20.0.json.gz",
+      "archiveSha256": "d3951e3b39702e04b6211ee0bf122df77ea56cf421605b5a6930f9f84dbe0b6b",
+      "archiveBytes": 457985,
+      "files": {
+        "public/css/mobile-styles.css": {
+          "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
+          "size": 14343
+        },
+        "public/index.html": {
+          "sha1": "30ca0e29d4a37bbc67b588de2803ccd4a3648dd5",
+          "size": 746236
+        },
+        "public/lib/eventemitter.js": {
+          "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+          "size": 5097
+        },
+        "public/script.js": {
+          "sha1": "0f6b5ce96c8e74d51baf686505fa7867dd7cb9d1",
+          "size": 520088
+        },
+        "public/scripts/backgrounds.js": {
+          "sha1": "ba2c37c813f27b52ce789a04884cfc780409bc98",
+          "size": 66045
+        },
+        "public/scripts/extensions.js": {
+          "sha1": "95b38a6e5e29c3a649e398d63fba5e066a5b8787",
+          "size": 89246
+        },
+        "public/scripts/extensions/quick-reply/index.js": {
+          "sha1": "4585308bbcc409614185501b5e389509cf50f822",
+          "size": 11538
+        },
+        "public/scripts/openai.js": {
+          "sha1": "815c20255a00d34499d6d59b390e161d35717d54",
+          "size": 348558
+        },
+        "public/scripts/personas.js": {
+          "sha1": "d04f71d620046db2edca402ea8b0bf9e2acf295b",
+          "size": 123727
+        },
+        "public/scripts/power-user.js": {
+          "sha1": "bade1aa10a4e147d367daa14f937c3cfd45f2070",
+          "size": 175633
+        },
+        "public/scripts/world-info.js": {
+          "sha1": "fa12d510063dbd5f534f038e094750406cf5573d",
+          "size": 278557
+        },
+        "src/endpoints/chats.js": {
+          "sha1": "e58d0149df3670ad45a4282ab39e282c954de296",
+          "size": 51958
+        },
+        "src/endpoints/settings.js": {
+          "sha1": "6eb5704f5ebb427c6d99e241b7509d41c68af0d5",
+          "size": 13765
+        }
+      },
+      "absent": []
+    },
+    "1.20.1": {
+      "tag": "1.20.1",
+      "commit": "591f1ebe607ef8939317be695b4c6235b98ae4fc",
+      "archive": "files/1.20.1.json.gz",
+      "archiveSha256": "ec78b5df4bd429642e44b3b14679474b07f19fd12652b2e034fade663ccc094c",
+      "archiveBytes": 457985,
+      "files": {
+        "public/css/mobile-styles.css": {
+          "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
+          "size": 14343
+        },
+        "public/index.html": {
+          "sha1": "30ca0e29d4a37bbc67b588de2803ccd4a3648dd5",
+          "size": 746236
+        },
+        "public/lib/eventemitter.js": {
+          "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+          "size": 5097
+        },
+        "public/script.js": {
+          "sha1": "0f6b5ce96c8e74d51baf686505fa7867dd7cb9d1",
+          "size": 520088
+        },
+        "public/scripts/backgrounds.js": {
+          "sha1": "ba2c37c813f27b52ce789a04884cfc780409bc98",
+          "size": 66045
+        },
+        "public/scripts/extensions.js": {
+          "sha1": "95b38a6e5e29c3a649e398d63fba5e066a5b8787",
+          "size": 89246
+        },
+        "public/scripts/extensions/quick-reply/index.js": {
+          "sha1": "4585308bbcc409614185501b5e389509cf50f822",
+          "size": 11538
+        },
+        "public/scripts/openai.js": {
+          "sha1": "815c20255a00d34499d6d59b390e161d35717d54",
+          "size": 348558
+        },
+        "public/scripts/personas.js": {
+          "sha1": "d04f71d620046db2edca402ea8b0bf9e2acf295b",
+          "size": 123727
+        },
+        "public/scripts/power-user.js": {
+          "sha1": "bade1aa10a4e147d367daa14f937c3cfd45f2070",
+          "size": 175633
+        },
+        "public/scripts/world-info.js": {
+          "sha1": "fa12d510063dbd5f534f038e094750406cf5573d",
+          "size": 278557
+        },
+        "src/endpoints/chats.js": {
+          "sha1": "e58d0149df3670ad45a4282ab39e282c954de296",
+          "size": 51958
+        },
+        "src/endpoints/settings.js": {
+          "sha1": "6eb5704f5ebb427c6d99e241b7509d41c68af0d5",
+          "size": 13765
         }
       },
       "absent": []

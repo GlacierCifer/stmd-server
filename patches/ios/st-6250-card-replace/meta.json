@@ -7,6 +7,7 @@
     "target": "public/script.js",
     "why": "iOS 上文件选择器会挂起页面 JS。原代码在 await 一个弹窗之后才触发 file input 的 click()，此时用户手势已经失效，iOS 会静默忽略——表现就是点「替换角色卡」毫无反应。",
     "id": "st-6250-card-replace",
+    "upstreamFixedIn": "1.20.0",
     "supports": [
         "1.16.0-1.19.1"
     ]

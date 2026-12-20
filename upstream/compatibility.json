@@ -160,6 +160,7 @@
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
+        "st-wallpaper-mobile-menu-css",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
@@ -172,6 +173,7 @@
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
+        "st-wallpaper-mobile-menu-css",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
@@ -188,6 +190,7 @@
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
+        "st-wallpaper-mobile-menu-css",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
@@ -200,6 +203,7 @@
         "quick-reply-reuse",
         "settings-get-cache",
         "settings-payload-cache",
+        "st-wallpaper-mobile-menu-css",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
@@ -218,6 +222,7 @@
         "settings-get-cache",
         "settings-payload-cache",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
@@ -232,6 +237,7 @@
         "settings-get-cache",
         "settings-payload-cache",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
@@ -251,6 +257,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "themes-lazy-client",
         "themes-lazy-server",
@@ -267,6 +274,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "themes-lazy-client",
         "themes-lazy-server",
@@ -291,6 +299,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "themes-lazy-client",
         "themes-lazy-server",
@@ -311,6 +320,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "themes-lazy-client",
         "themes-lazy-server",
@@ -335,6 +345,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "themes-lazy-client",
         "themes-lazy-server",
@@ -355,6 +366,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "themes-lazy-client",
         "themes-lazy-server",
@@ -382,6 +394,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "template-preload",
         "themes-lazy-client",
@@ -406,6 +419,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "template-preload",
         "themes-lazy-client",
@@ -439,6 +453,7 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "template-preload",
         "themes-lazy-client",
@@ -468,12 +483,37 @@
         "settings-payload-cache",
         "st-6250-card-replace",
         "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css",
         "stream-render-morph",
         "template-preload",
         "themes-lazy-client",
         "themes-lazy-server",
         "wi-token-budget",
         "world-info-reuse"
+      ],
+      "missing": []
+    },
+    "1.20.0": {
+      "commit": "474801c4f8bb74425e8f62bbe4c81c52bf0bc5e4",
+      "promisedPatches": [
+        "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css"
+      ],
+      "verifiedPatches": [
+        "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css"
+      ],
+      "missing": []
+    },
+    "1.20.1": {
+      "commit": "591f1ebe607ef8939317be695b4c6235b98ae4fc",
+      "promisedPatches": [
+        "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css"
+      ],
+      "verifiedPatches": [
+        "st-wallpaper-mobile-menu",
+        "st-wallpaper-mobile-menu-css"
       ],
       "missing": []
     }

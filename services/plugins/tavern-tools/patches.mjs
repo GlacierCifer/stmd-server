@@ -81,6 +81,25 @@ function withEol(block, eol) {
     return block.replace(/\r\n/g, '\n').replace(/\n/g, eol);
 }
 
+function readStVersion(ST_ROOT) {
+    try {
+        return String(JSON.parse(fs.readFileSync(path.join(ST_ROOT, 'package.json'), 'utf8')).version || '').trim();
+    } catch {
+        return '';
+    }
+}
+
+/** 数字点分版本比较：a >= b。与 boot/engine.mjs 的 versionAtLeast 同义。 */
+function versionAtLeast(a, b) {
+    const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
+    const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+        const d = (pa[i] || 0) - (pb[i] || 0);
+        if (d !== 0) return d > 0;
+    }
+    return true;
+}
+
 function findBlock(text, block) {
     if (text.includes(block)) {
         return { found: true, index: text.indexOf(block), length: block.length };
@@ -98,6 +117,7 @@ function hunkState(text, hunk) {
 
 export function listPatches(ROOT, ST_ROOT, { group } = {}) {
     const out = [];
+    const stVersion = readStVersion(ST_ROOT);
     for (const root of PATCH_ROOTS) {
         const base = path.join(ROOT, root);
         const rootGroup = path.basename(root);
@@ -117,6 +137,8 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
             const text = exists ? fs.readFileSync(target, 'utf8') : '';
             const hunks = readHunks(dir);
             const states = exists ? hunks.map((hunk) => hunkState(text, hunk)) : hunks.map(() => 'missing');
+            // 上游已经官方修掉的补丁：到它标注的版本起不再显示“冲突”，直接显示“官方修复”。
+            const fixedByUpstream = Boolean(meta.upstreamFixedIn && stVersion && versionAtLeast(stVersion, meta.upstreamFixedIn));
             out.push({
                 id: meta.id || name,
                 title: meta.title || name,
@@ -128,7 +150,9 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
                 risk: meta.risk || '',
                 needsRestart: meta.restart === true,
                 hunks: hunks.length,
-                status: exists ? summarize(states) : 'missing',
+                supports: Array.isArray(meta.supports) ? meta.supports : [],
+                upstreamFixedIn: typeof meta.upstreamFixedIn === 'string' ? meta.upstreamFixedIn : '',
+                status: fixedByUpstream ? 'official-fixed' : (exists ? summarize(states) : 'missing'),
             });
         }
     }

@@ -1,3 +1,18 @@
+## 0.8.94 — 2026-12-21
+
+### 更新撤离：摘掉头像前端注入块
+
+- `withdrawPatchesForUpdate()` 在更新前调用 avatar 模块的 `removeFrontendScript()`，把 `public/index.html` 里的头像脚本块摘掉——它不在 materialize journal 里，不摘的话 `git checkout` 升级仍会因 index.html 有本地改动被拒。更新重启后 avatar 模块会自动重新注入。
+
+## 0.8.93 — 2026-12-21
+
+### iOS 专属修复：背景菜单看不见补丁 + 官方修复状态 + 1.20.1 审计
+
+- 新增 `st-wallpaper-mobile-menu-css`（`public/css/mobile-styles.css`，1.13.5–1.20.1）：手机点背景 ⋮ 后菜单被默认 `opacity:0/visibility:hidden/scale(.9)` 藏住；补回显示。
+- `st-wallpaper-mobile-menu`（`public/scripts/backgrounds.js`）支持区间延长到 1.20.1（1.20.1 仍有原 bug，两个锚点都命中）。
+- `st-6250-card-replace` 加 `upstreamFixedIn: 1.20.0`：`GET /patches` 在 >=1.20.0 返回 `status: 'official-fixed'`，不再被运行模式/开关状态覆盖；supports 仍到 1.19.1。
+- 官方原版归档补 1.20.0、1.20.1（13 个目标），旧版本归档补 `public/css/mobile-styles.css`；`compatibility.json` 已按精确原版重审。
+
 ## 0.8.92 — 2026-12-21
 
 ### 酒馆本体升级进度：到哪一步了

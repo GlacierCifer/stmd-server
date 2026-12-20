@@ -37,7 +37,7 @@ import { register as registerSettingsCache } from './routes/settings-cache.mjs';
 import { register as registerStatus } from './routes/status.mjs';
 import { listPatches, applyPatch, revertPatch } from './patches.mjs';
 import { readBackendLog, startConsoleCaptureIfNeeded } from './backend-log.mjs';
-import { register as registerAvatar, exit as exitAvatar } from './avatar/index.mjs';
+import { register as registerAvatar, exit as exitAvatar, removeFrontendScript } from './avatar/index.mjs';
 startConsoleCaptureIfNeeded();
 // boot/engine.mjs 是「可选件」：没装运行时补丁引擎（或路径不对）时，插件其余功能照常工作，
 // 只有补丁相关的接口降级。绝不能因为这一个文件缺失就让整个后端插件加载失败。
@@ -297,26 +297,35 @@ function withdrawPatchesForUpdate() {
         const summary = { patched: 0, original: 0, modified: 0, unmanaged: 0, missing: 0 };
         for (const file of before.files || []) summary[file.state] = (summary[file.state] || 0) + 1;
         const dirty = summary.patched + summary.modified + summary.unmanaged;
-        if (!dirty) return { ok: true, withdrawn: false, restored: [], summary, services: [] };
-        const report = materialize.revertAll(ROOT, ST_ROOT, {
-            dryRun: false,
-            allowExternal: true,
-            onlyUpstreamOriginal: true,
-            originalsDir,
-        });
-        if (!report.ok) {
-            const first = (report.errors || [])[0];
-            return {
-                ok: false, withdrawn: false, reason: 'withdraw-failed',
-                hint: `更新前自动还原源码失败，已中止更新${first?.target ? `（${first.target}：${first.reason || '未知'}）` : ''}`,
-                report, summary,
-            };
+        let report = null;
+        let restored = [];
+        if (dirty) {
+            report = materialize.revertAll(ROOT, ST_ROOT, {
+                dryRun: false,
+                allowExternal: true,
+                onlyUpstreamOriginal: true,
+                originalsDir,
+            });
+            if (!report.ok) {
+                const first = (report.errors || [])[0];
+                return {
+                    ok: false, withdrawn: false, reason: 'withdraw-failed',
+                    hint: `更新前自动还原源码失败，已中止更新${first?.target ? `（${first.target}：${first.reason || '未知'}）` : ''}`,
+                    report, summary,
+                };
+            }
+            restored = report.restored || [];
         }
+        // 头像前端脚本块是插件启动时注入的（不在 materialize journal 里）。不摘掉的话
+        // public/index.html 仍是「有本地改动」，git checkout 升级会被拒绝。升级重启后
+        // avatar 模块的 installFrontendScript() 会自动重新注入。
+        let avatarRemoved = false;
+        try { avatarRemoved = removeFrontendScript(); } catch { /* 没有注入块也算干净 */ }
         const stopServices = summary.patched > 0 && CAN_MANAGE_SERVICES;
         const services = stopServices ? controlAuxServices('stop') : [];
         return {
-            ok: true, withdrawn: summary.patched > 0, restored: report.restored || [],
-            summary, services, report,
+            ok: true, withdrawn: summary.patched > 0 || avatarRemoved, restored,
+            summary, services, report, avatarRemoved,
         };
     } catch (error) {
         return {
@@ -1041,6 +1050,8 @@ export async function init(router) {
         const runtime = runtimeMode();
         const mat = materializedState(req);
         const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => {
+            // 官方已修复的（如 1.20.0 起角色卡替换 bug）不被开关状态 / 运行模式覆盖。
+            if (patch.status === 'official-fixed') return patch;
             if (runtime) return { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true };
             // 物化模式下「当前状态」只有一个真相：开关文件。逐 hunk 猜状态会误报
             // （比如说 defer-heavy-init 改写过的块，会让 parallel-startup-init 被算成「冲突」）。
