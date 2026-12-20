@@ -1,3 +1,10 @@
+## 0.8.88 — 2026-12-20
+
+- 「检查更新」现在同时报告小美化集前端的版本：读取 git 安装的前端 `manifest.json`，与远端默认分支比较；
+  返回 `frontends`（每份的 `localVersion` / `remoteVersion` / `needsUpdate`）与 `frontNeedsUpdate`。
+- 后端自身补上 `remoteVersion`（`origin/main:VERSION`），前端面板可以在更新说明里写清版本变化。
+- 前端是否更新按版本号比较，不按本地 git 提交数：部署时直接上传过文件的工作区也能得到正确结论。
+
 ## 0.8.87 — 2026-12-19
 
 ### 修复（酒馆已启动但返回 401/403 时，一键脚本误判「150 秒没响应」）

@@ -11,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { applyUpdate } from '../services/plugins/tavern-tools/selfupdate.mjs';
+import { applyUpdate, checkUpdate } from '../services/plugins/tavern-tools/selfupdate.mjs';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-update-manual-'));
@@ -74,6 +74,18 @@ try {
     git(frontWork, 'push', 'origin', 'HEAD:main');
     fs.writeFileSync(path.join(root, '.update.json'), JSON.stringify({ repoDir: local, version: '0.8.45' }));
     fs.writeFileSync(path.join(root, 'VERSION'), '0.8.45\n');
+
+    // 更新检查要同时报「后端落后」和「前端 extensions 仓库的 manifest 版本落后」。
+    const check = await checkUpdate(root, stRoot);
+    assert.equal(check.ok, true, JSON.stringify(check));
+    assert.equal(check.local, '0.8.45');
+    assert.equal(check.remoteVersion, '0.8.46');
+    assert.equal(check.needsUpdate, true);
+    assert.equal(check.frontends.length, 1);
+    assert.equal(check.frontends[0].localVersion, '1.17.201');
+    assert.equal(check.frontends[0].remoteVersion, '1.17.202');
+    assert.equal(check.frontends[0].needsUpdate, true);
+    assert.equal(check.frontNeedsUpdate, true);
 
     const preview = await applyUpdate(root, stRoot, 'tester', { dryRun: true, manual: true });
     assert.ok(preview.steps.some((step) => step.action === 'frontend'), '预览应说明前端也会一起更新');

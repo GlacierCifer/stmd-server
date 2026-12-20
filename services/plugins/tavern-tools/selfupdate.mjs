@@ -251,32 +251,97 @@ function respawnManually(options) {
     }
 }
 
-export async function checkUpdate(ROOT) {
+/** 只比较数字版本号；远端比本地新才算有更新（目录里有未提交改动不影响版本比较）。 */
+function versionIsNewer(remote, local) {
+    if (!remote || !local) return false;
+    const a = String(remote).split('.').map((n) => parseInt(n, 10) || 0);
+    const b = String(local).split('.').map((n) => parseInt(n, 10) || 0);
+    const len = Math.max(a.length, b.length);
+    for (let i = 0; i < len; i += 1) {
+        const x = a[i] || 0;
+        const y = b[i] || 0;
+        if (x !== y) return x > y;
+    }
+    return false;
+}
+
+function manifestVersion(dir) {
+    try {
+        const manifest = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+        return manifest && typeof manifest.version === 'string' ? manifest.version : '';
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * 小美化集前端也是 git 安装时，比较它工作区 manifest 的版本与远端默认分支。
+ * 不用 `HEAD..origin/main` 的提交差：本地文件可能直接更新过但没 commit，
+ * 这时“版本号还有没有新”才符合面板上显示的当前版本。读不到远端就返回 ok:false，不据此弹更新。
+ */
+async function checkFrontends(stRoot) {
+    if (!stRoot) return [];
+    const out = [];
+    for (const dir of findFrontRepos(stRoot)) {
+        const info = { dir, localVersion: manifestVersion(dir), remoteVersion: '', needsUpdate: false };
+        const fetched = await run('git', ['fetch', '--quiet', 'origin'], dir, 60_000);
+        if (fetched.code !== 0) {
+            Object.assign(info, { ok: false, reason: 'fetch-failed', detail: fetched.out.slice(-300) });
+            out.push(info);
+            continue;
+        }
+        let remoteRef = 'origin/main';
+        const sym = await run('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], dir, 5000);
+        if (sym.code === 0 && sym.out.trim()) remoteRef = sym.out.trim();
+        const shown = await run('git', ['show', `${remoteRef}:manifest.json`], dir, 15_000);
+        let remoteVersion = '';
+        try { remoteVersion = String(JSON.parse(shown.out).version || ''); } catch { /* not JSON */ }
+        if (shown.code !== 0 || !remoteVersion) {
+            Object.assign(info, { ok: false, reason: 'remote-manifest-unreadable', detail: shown.out.slice(-300) });
+            out.push(info);
+            continue;
+        }
+        info.ok = true;
+        info.remoteVersion = remoteVersion;
+        info.needsUpdate = versionIsNewer(remoteVersion, info.localVersion);
+        out.push(info);
+    }
+    return out;
+}
+
+export async function checkUpdate(ROOT, ST_ROOT = process.env.TT_ST || '') {
     const local = (() => { try { return fs.readFileSync(path.join(ROOT, 'VERSION'), 'utf8').trim(); } catch { return null; } })();
+    const frontends = await checkFrontends(ST_ROOT);
+    const frontNeedsUpdate = frontends.some((item) => item.needsUpdate);
     const repo = findRepo(ROOT);
     if (!repo) {
         return {
             ok: true, local, repo: null, needsBootstrap: true,
             hint: '还没有 stmd-server 的 git 仓库；点「立即更新」会自动克隆到 /opt/stmd-server',
+            frontends, frontNeedsUpdate,
         };
     }
     const fetch = await run('git', ['fetch', '--quiet', 'origin'], repo.dir, 60_000);
     if (fetch.code !== 0) {
-        return { ok: false, reason: 'fetch-failed', local, repo: repo.dir, output: fetch.out.slice(-800) };
+        return { ok: false, reason: 'fetch-failed', local, repo: repo.dir, output: fetch.out.slice(-800), frontends, frontNeedsUpdate };
     }
     const remoteHead = await run('git', ['rev-parse', '--short', 'HEAD'], repo.dir, 15_000);
     const remoteBranchHead = await run('git', ['rev-parse', '--short', 'origin/main'], repo.dir, 15_000);
     const behind = await run('git', ['rev-list', '--count', 'HEAD..origin/main'], repo.dir, 15_000);
+    const remoteVersion = await run('git', ['show', 'origin/main:VERSION'], repo.dir, 15_000);
     return {
         ok: true,
         local,
         repo: repo.dir,
         repoFrom: repo.from,
         repoVersion: repoVersion(repo.dir),
+        remoteVersion: remoteVersion.code === 0 ? remoteVersion.out.trim() : '',
         head: remoteHead.out.trim(),
         originHead: remoteBranchHead.out.trim(),
         behindCommits: Number(behind.out.trim() || 0),
         needsUpdate: Number(behind.out.trim() || 0) > 0,
+        frontends,
+        frontNeedsUpdate,
     };
 }
 

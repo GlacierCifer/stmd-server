@@ -36,7 +36,7 @@ export function register(router, ctx) {
         if (updateCheckCache.report && Date.now() - updateCheckCache.at < 30_000) return updateCheckCache.report;
         if (updateCheckInflight) return updateCheckInflight;
         const pending = (async () => {
-            const report = await checkUpdate(ROOT);
+            const report = await checkUpdate(ROOT, ST_ROOT);
             updateCheckCache = { at: Date.now(), report };
             return report;
         })();
