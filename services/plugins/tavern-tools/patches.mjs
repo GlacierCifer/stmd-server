@@ -100,6 +100,14 @@ function versionAtLeast(a, b) {
     return true;
 }
 
+function inRange(version, range) {
+    const text = String(range || '').trim();
+    if (!text) return false;
+    const [from, to] = text.split('-').map((s) => s.trim());
+    if (!versionAtLeast(version, from)) return false;
+    return !to || versionAtLeast(to, version);
+}
+
 function findBlock(text, block) {
     if (text.includes(block)) {
         return { found: true, index: text.indexOf(block), length: block.length };
@@ -137,6 +145,8 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
             const text = exists ? fs.readFileSync(target, 'utf8') : '';
             const hunks = readHunks(dir);
             const states = exists ? hunks.map((hunk) => hunkState(text, hunk)) : hunks.map(() => 'missing');
+            const supports = Array.isArray(meta.supports) ? meta.supports : [];
+            const supported = Boolean(stVersion) && supports.some((range) => inRange(stVersion, range));
             // 上游已经官方修掉的补丁：到它标注的版本起不再显示“冲突”，直接显示“官方修复”。
             const fixedByUpstream = Boolean(meta.upstreamFixedIn && stVersion && versionAtLeast(stVersion, meta.upstreamFixedIn));
             out.push({
@@ -150,7 +160,8 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
                 risk: meta.risk || '',
                 needsRestart: meta.restart === true,
                 hunks: hunks.length,
-                supports: Array.isArray(meta.supports) ? meta.supports : [],
+                supports,
+                supported,
                 upstreamFixedIn: typeof meta.upstreamFixedIn === 'string' ? meta.upstreamFixedIn : '',
                 status: fixedByUpstream ? 'official-fixed' : (exists ? summarize(states) : 'missing'),
             });

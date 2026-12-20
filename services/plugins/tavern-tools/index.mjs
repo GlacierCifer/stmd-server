@@ -1049,9 +1049,13 @@ export async function init(router) {
         const group = typeof req.query?.group === 'string' ? req.query.group : undefined;
         const runtime = runtimeMode();
         const mat = materializedState(req);
+        const stVersion = mat.status?.stVersion || '';
         const patches = listPatches(ROOT, ST_ROOT, { group }).map((patch) => {
             // 官方已修复的（如 1.20.0 起角色卡替换 bug）不被开关状态 / 运行模式覆盖。
             if (patch.status === 'official-fixed') return patch;
+            // 不在已审计区间内：优先显示「未兼容」，不要让它随着总开关的启用/停用
+            // 被改写成 applied / pending（1.20.1 上 25 个性能补丁全是这种情况）。
+            if (patch.supported === false) return { ...patch, status: 'unsupported' };
             if (runtime) return { ...patch, status: runtimePatches.isEnabled(patch.id) ? 'applied' : 'pending', runtime: true };
             // 物化模式下「当前状态」只有一个真相：开关文件。逐 hunk 猜状态会误报
             // （比如说 defer-heavy-init 改写过的块，会让 parallel-startup-init 被算成「冲突」）。
@@ -1063,6 +1067,7 @@ export async function init(router) {
             version: VERSION,
             runtime,
             materialized: mat.active,
+            stVersion,
             patches,
             hint: runtime
                 ? '运行时补丁：开关只改内存，不落盘。前端补丁刷新页面生效，服务端补丁要重启酒馆；关掉再刷新/重启即回到原版。'

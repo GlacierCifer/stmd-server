@@ -1,3 +1,11 @@
+## 0.8.96 — 2026-12-21
+
+### /patches：超出 supports 的补丁返回 unsupported，新增 stVersion
+
+- `listPatches()` 增加 `supported`（`meta.supports` 是否包含当前酒馆版本）；`GET /patches` 对不支持的补丁返回 `status: 'unsupported'`，优先于 runtime / 物化开关的 applied/pending 改写。
+- 修复 1.20.1 上开启物化总开关后，25 个本体性能补丁（都已超支持区间，实际一个也没物化）被误报为 applied 的问题；也不再显示成 23 个已关闭 + 2 个冲突。
+- `/patches` 响应增加 `stVersion`，前端用于显示「不在已审计区间」。
+
 ## 0.8.95 — 2026-12-21
 
 ### 人设头像缩图质量提到与角色卡头像同档
