@@ -199,6 +199,14 @@ export function register(router, ctx) {
             label: '启动加速',
         };
 
+        // 酒馆 Logo 自定义（三个文本补丁 + 上传图）
+        capabilities.logoPatches = {
+            available: fs.existsSync(path.join(ROOT, 'patches', 'logo')),
+            version: VERSION,
+            endpoint: '/api/plugins/tavern-tools/patches?group=logo',
+            label: '酒馆 Logo 替换',
+        };
+
         // 预设按需取：配合「启动瘦身」补丁，单读一个 OpenAI 预设文件
         capabilities.presetOnDemand = {
             available: fs.existsSync(path.join(ST_ROOT, 'data', USER_DIR, 'OpenAI Settings')),

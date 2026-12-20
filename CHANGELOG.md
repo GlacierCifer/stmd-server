@@ -1,3 +1,13 @@
+## 0.8.98 — 2026-12-21
+
+### 酒馆 Logo 替换：上传图片 + 物化补丁
+
+- 新增 `patches/logo` 组（3 个文本补丁，`defaultEnabled:false`）：`st-logo-login`（public/login.html）、`st-logo-welcome`（public/scripts/templates/welcomePanel.html）、`st-logo-splash`（public/script.js）；把 `/img/logo.png` 的引用指到 `/img/stmd-logo.png`，关闭即还原官方引用。
+- 新增上传图：`POST /custom-logo`（data URL，PNG 校验，≤16MB/≤4096px，前端 canvas 转 PNG + 最长边1024）+ `action:'reset'`；图写到 `<ST>/public/img/stmd-logo.png`（公开静态，登录页可读），首次自动从官方 logo.png 复制一份当默认；官方 logo.png 永不改。
+- `GET /patches?group=logo` 返回 `customLogo:{available,custom,size,updatedAt,url}`；新能力 `logoPatches`。
+- 补丁默认启用支持：meta 可写 `defaultEnabled:false`；materialize/engine 的 enabled 判定、`materialize.isEnabled`、`enabledIds` 一起改。`/patches/group` 关闭某一组改成「按当前开关对账」而不是 revertAll（关 perf/logo 不会误还原其它组）。
+- 1.20.1 官方归档补收 `public/login.html`、`public/scripts/templates/welcomePanel.html`；compatibility 1.20.1 声明 32/32。
+
 ## 0.8.97 — 2026-12-21
 
 ### 1.20.1 本体性能补丁兼容性审计

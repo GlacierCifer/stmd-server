@@ -45,7 +45,7 @@ const enginePath = [path.join(HERE, 'boot', 'engine.mjs'), path.resolve(HERE, '.
     .find((candidate) => fs.existsSync(candidate));
 if (!enginePath) throw new Error('找不到补丁引擎 boot/engine.mjs');
 const { applyPatch, inRange } = await import(pathToFileURL(enginePath).href);
-const GROUPS = ['perf', 'ios'];
+const GROUPS = ['perf', 'ios', 'logo'];
 const MARKER_PREFIX = '// [stmd-patched: ';
 const MARKER_RE = /\r?\n?\/\/ \[stmd-patched: [^\]]*\]\r?\n?$/;
 // 主插件的头像模块往 public/index.html 里注入的前端脚本块。它和物化补丁都会改同一个文件：
@@ -119,6 +119,7 @@ function loadPatches(ROOT) {
                 supports: Array.isArray(meta.supports) ? meta.supports : [],
                 requires: Array.isArray(meta.requires) ? meta.requires : [],
                 requiresProxy: meta.requiresProxy === true,
+                defaultEnabled: meta.defaultEnabled !== false,
                 hunks,
             });
         }
@@ -126,9 +127,10 @@ function loadPatches(ROOT) {
     return out.sort((a, b) => a.group.localeCompare(b.group) || a.id.localeCompare(b.id));
 }
 
-function enabledIds(ROOT) {
+function enabledIds(ROOT, patches = []) {
     const state = readJson(path.join(ROOT, 'state', 'patches.json'), {}) || {};
-    return (id) => state[id] !== false;
+    const defaults = new Map(patches.map((patch) => [patch.id, patch.defaultEnabled !== false]));
+    return (id) => (typeof state[id] === 'boolean' ? state[id] : (defaults.get(id) ?? true));
 }
 
 function supportedBy(patch, stVersion) {
@@ -261,7 +263,7 @@ function stateOf(full, entry) {
 export function status(ROOT, ST_ROOT, { viaProxy = false, originalsDir = '' } = {}) {
     const stVersion = stVersionOf(ST_ROOT);
     const patches = loadPatches(ROOT);
-    const isEnabled = enabledIds(ROOT);
+    const isEnabled = enabledIds(ROOT, patches);
     const journal = readJournal(ROOT);
     const officialSet = readOfficialSet(ROOT, stVersion, originalsDir);
     const gitCache = new Map();
@@ -513,7 +515,7 @@ export function materialize(ROOT, ST_ROOT, {
         : { version: stVersion, error: officialSet.reason || 'originals-unavailable' };
 
     const patches = loadPatches(ROOT);
-    const isEnabled = enabledIds(ROOT);
+    const isEnabled = enabledIds(ROOT, patches);
     const enabled = patches.filter((p) => isEnabled(p.id));
     const unsupported = enabled.filter((p) => !supportedBy(p, stVersion));
     const proxyOnly = enabled.filter((p) => p.requiresProxy === true);
@@ -916,7 +918,10 @@ export function readState(ROOT) {
 }
 
 export function isEnabled(ROOT, id) {
-    return readState(ROOT)[id] !== false;
+    const value = readState(ROOT)[id];
+    if (typeof value === 'boolean') return value;
+    const patch = loadPatches(ROOT).find((item) => item.id === id);
+    return patch ? patch.defaultEnabled !== false : true;
 }
 
 /** 开/关某个补丁（只改 <ROOT>/state/patches.json，不动磁盘上的酒馆源码）。 */

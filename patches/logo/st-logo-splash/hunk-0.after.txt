@@ -1,0 +1,1 @@
+    splashLogo.src = '/img/stmd-logo.png';

@@ -17,7 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as safeFs from './safeFs.mjs';
 
-const PATCH_ROOTS = ['patches/ios', 'patches/perf'];
+const PATCH_ROOTS = ['patches/ios', 'patches/perf', 'patches/logo'];
 
 function readMeta(dir) {
     try {
@@ -149,6 +149,7 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
             const supported = Boolean(stVersion) && supports.some((range) => inRange(stVersion, range));
             // 上游已经官方修掉的补丁：到它标注的版本起不再显示“冲突”，直接显示“官方修复”。
             const fixedByUpstream = Boolean(meta.upstreamFixedIn && stVersion && versionAtLeast(stVersion, meta.upstreamFixedIn));
+            const defaultEnabled = meta.defaultEnabled !== false;
             out.push({
                 id: meta.id || name,
                 title: meta.title || name,
@@ -162,6 +163,7 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
                 hunks: hunks.length,
                 supports,
                 supported,
+                defaultEnabled,
                 upstreamFixedIn: typeof meta.upstreamFixedIn === 'string' ? meta.upstreamFixedIn : '',
                 status: fixedByUpstream ? 'official-fixed' : (exists ? summarize(states) : 'missing'),
             });

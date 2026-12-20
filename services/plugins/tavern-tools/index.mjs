@@ -1045,6 +1045,71 @@ export async function init(router) {
         res.json({ ok: true, id, enabled, needsRestart: isServerTarget(id), version: VERSION });
     });
 
+    // ── 酒馆 Logo 自定义（配合 patches/logo 的三个文本补丁）────
+    // 上传图写到 ST 的 public/img/stmd-logo.png（静态公开，登录页未登录也能取到）。
+    // 现用的 logo.png 一律不碰：关闭 logo 补丁后 HTML/JS 指回它，官方 Logo 就回来了。
+    const customLogoFile = () => path.join(ST_ROOT, 'public', 'img', 'stmd-logo.png');
+    const officialLogoFile = () => path.join(ST_ROOT, 'public', 'img', 'logo.png');
+    const ensureCustomLogoFile = () => {
+        try {
+            const custom = customLogoFile();
+            if (fs.existsSync(custom)) return true;
+            if (!fs.existsSync(officialLogoFile())) return false;
+            fs.mkdirSync(path.dirname(custom), { recursive: true });
+            fs.copyFileSync(officialLogoFile(), custom);
+            return true;
+        } catch {
+            return false;
+        }
+    };
+    const customLogoInfo = () => {
+        try {
+            const custom = customLogoFile();
+            if (!fs.existsSync(custom)) return { available: false, custom: false, url: '/img/stmd-logo.png' };
+            const stat = fs.statSync(custom);
+            let customFile = false;
+            if (fs.existsSync(officialLogoFile())) {
+                const sha = (file) => createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+                customFile = sha(custom) !== sha(officialLogoFile());
+            }
+            return { available: true, custom: customFile, size: stat.size, updatedAt: Math.round(stat.mtimeMs), url: '/img/stmd-logo.png' };
+        } catch (error) {
+            return { available: false, custom: false, url: '/img/stmd-logo.png', reason: String(error?.message || error) };
+        }
+    };
+    ensureCustomLogoFile();
+    router.post('/custom-logo', (req, res) => {
+        try {
+            if (!ensureCustomLogoFile()) return res.status(500).json({ ok: false, reason: 'logo-files-missing' });
+            if (req.body?.action === 'reset') {
+                fs.copyFileSync(officialLogoFile(), customLogoFile());
+                return res.json({ ok: true, ...customLogoInfo() });
+            }
+            const dataUrl = String(req.body?.dataUrl || '');
+            if (dataUrl.length > 24 * 1024 * 1024) return res.status(413).json({ ok: false, reason: 'image-too-large' });
+            const match = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
+            if (!match) return res.status(400).json({ ok: false, reason: 'need-png-data-url' });
+            const buffer = Buffer.from(match[1].replace(/\s+/g, ''), 'base64');
+            if (buffer.length < 33 || buffer.length > 16 * 1024 * 1024) return res.status(413).json({ ok: false, reason: 'image-too-large' });
+            if (buffer.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return res.status(400).json({ ok: false, reason: 'not-a-png' });
+            const width = buffer.readUInt32BE(16);
+            const height = buffer.readUInt32BE(20);
+            if (width < 16 || height < 16 || width > 4096 || height > 4096) {
+                return res.status(400).json({ ok: false, reason: 'bad-dimensions', width, height });
+            }
+            const tmp = `${customLogoFile()}.${process.pid}.${Date.now()}.tmp`;
+            try {
+                fs.writeFileSync(tmp, buffer);
+                fs.renameSync(tmp, customLogoFile());
+            } finally {
+                try { fs.rmSync(tmp, { force: true }); } catch { /* 已 rename */ }
+            }
+            return res.json({ ok: true, ...customLogoInfo() });
+        } catch (error) {
+            return res.status(500).json({ ok: false, reason: String(error?.message || error) });
+        }
+    });
+
     router.get('/patches', (req, res) => {
         const group = typeof req.query?.group === 'string' ? req.query.group : undefined;
         const runtime = runtimeMode();
@@ -1069,6 +1134,7 @@ export async function init(router) {
             materialized: mat.active,
             stVersion,
             patches,
+            ...(group === 'logo' ? { customLogo: customLogoInfo() } : {}),
             hint: runtime
                 ? '运行时补丁：开关只改内存，不落盘。前端补丁刷新页面生效，服务端补丁要重启酒馆；关掉再刷新/重启即回到原版。'
                 : '改的是酒馆前端 / 服务端文件：前端补丁刷新页面生效，服务端补丁（needsRestart）要重启酒馆。酒馆升级会覆盖，回来重新应用即可。',
@@ -1120,7 +1186,7 @@ export async function init(router) {
         const group = String(req.body?.group || '');
         const enabled = req.body?.enabled !== false;
         const dryRun = req.body?.dryRun === true;
-        if (!['perf', 'ios'].includes(group)) return res.status(400).json({ ok: false, reason: 'bad-group' });
+        if (!['perf', 'ios', 'logo'].includes(group)) return res.status(400).json({ ok: false, reason: 'bad-group' });
         const list = listPatches(ROOT, ST_ROOT, { group });
         if (!list.length) return res.status(409).json({ ok: false, reason: 'no-patches' });
         const switchBefore = snapshotPatchState();
@@ -1130,9 +1196,9 @@ export async function init(router) {
         const viaProxy = String(req.headers['x-stmd-proxy'] || '') === '1';
         const replaceTargets = Array.isArray(req.body?.replaceExternal) ? req.body.replaceExternal.map(String) : [];
         const skipTargets = Array.isArray(req.body?.skipExternal) ? req.body.skipExternal.map(String) : [];
-        const report = enabled
-            ? materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets })
-            : materialize.revertAll(ROOT, ST_ROOT, { dryRun });
+        // 开/关某一组都走「按当前开关对账」：关掉 perf/logo 只会还原该组影响的文件，
+        // 不能 revertAll（那会把其它仍启用的物化补丁也一起还原掉）。
+        const report = materialize.materialize(ROOT, ST_ROOT, { dryRun, viaProxy, replaceTargets, skipTargets });
         rollbackSwitchIfNoWrite(switchBefore, report, dryRun);
         res.status(report.ok ? 200 : 409).json({
             ...report, group, enabled, materialized: true, dryRun,

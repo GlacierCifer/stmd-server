@@ -809,8 +809,8 @@
             "tag": "1.20.1",
             "commit": "591f1ebe607ef8939317be695b4c6235b98ae4fc",
             "archive": "files/1.20.1.json.gz",
-            "archiveSha256": "a4b32f171e05ad9c00e818c55dbfadb2fc67721a487766e66b0dd83439e61feb",
-            "archiveBytes": 476604,
+            "archiveSha256": "cfb4ccaa873faf1ab6c02d1b1036688d8670cc7d8bd094e4fa1e08cdd6e8ecf9",
+            "archiveBytes": 479073,
             "files": {
                 "public/css/mobile-styles.css": {
                     "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
@@ -871,6 +871,14 @@
                 "public/scripts/extensions/shared.js": {
                     "sha1": "9ca0b8b8695df7419f466cf2d552069ddc45274e",
                     "size": 35893
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "d5ac14d9d34f5463515eac5b1b8a3a03510fb448",
+                    "size": 5548
                 }
             },
             "absent": []

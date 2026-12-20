@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { materialize, revertAll, status } from '../services/plugins/tavern-tools/materialize.mjs';
-import { applyPatch } from '../services/plugins/tavern-tools/boot/engine.mjs';
+import { applyPatch, inRange } from '../services/plugins/tavern-tools/boot/engine.mjs';
 import { loadVersion } from '../services/plugins/tavern-tools/originals.mjs';
 import * as safeFs from '../services/plugins/tavern-tools/safeFs.mjs';
 
@@ -39,10 +39,23 @@ function sh(cmd, args, cwd) {
 // 临时 ROOT：只放 patches/ 和 state/，备份写在这里，不污染仓库
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-mat-'));
 fs.cpSync(path.join(repo, 'patches'), path.join(ROOT, 'patches'), { recursive: true });
-// 这个自测的沙盒固定是 1.19.1；只支持 1.20.1 的补丁（1.20.1 才新增的调用点）在这里不适用，
-// 不拿它们来算 1.19.1 的目标文件数 / 闸门。
-for (const id of ['openai-presets-lazy-connection-manager', 'openai-presets-lazy-shared']) {
-    fs.rmSync(path.join(ROOT, 'patches', 'perf', id), { recursive: true, force: true });
+// 这个自测的沙盒固定是 1.19.1；只支持更高版本（比如 1.20.1 才新增的调用点 / Logo 替换）的补丁
+// 在这里不适用，不拿它们来算 1.19.1 的目标文件数 / 闸门。
+const sandboxVersion = (() => {
+    try { return JSON.parse(fs.readFileSync(path.join(ST, 'package.json'), 'utf8')).version; } catch { return ''; }
+})();
+for (const group of fs.readdirSync(path.join(ROOT, 'patches'), { withFileTypes: true })) {
+    if (!group.isDirectory()) continue;
+    for (const item of fs.readdirSync(path.join(ROOT, 'patches', group.name), { withFileTypes: true })) {
+        if (!item.isDirectory()) continue;
+        const dir = path.join(ROOT, 'patches', group.name, item.name);
+        let meta = null;
+        try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch { /* 无 meta 的目录本来也不会被读取 */ }
+        const supports = Array.isArray(meta?.supports) ? meta.supports : [];
+        if (sandboxVersion && supports.length && !supports.some((range) => inRange(sandboxVersion, range))) {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    }
 }
 fs.mkdirSync(path.join(ROOT, 'state'), { recursive: true });
 const STATE = path.join(ROOT, 'state', 'patches.json');

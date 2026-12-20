@@ -1,0 +1,1 @@
+<img src="/img/stmd-logo.png" alt="SillyTavern" class="logo">

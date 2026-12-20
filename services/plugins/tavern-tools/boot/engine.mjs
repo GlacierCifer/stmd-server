@@ -12,7 +12,7 @@ import path from 'node:path';
 const ROOT = path.resolve(process.env.TT_ST || process.cwd());
 const PATCH_DIR = process.env.TT_PATCH_DIR || path.join(ROOT, 'plugins', 'tavern-tools', 'patches');
 const STATE_FILE = process.env.TT_PATCH_STATE || path.join(ROOT, 'plugins', 'tavern-tools', 'state', 'patches.json');
-const GROUPS = ['perf', 'ios'];
+const GROUPS = ['perf', 'ios', 'logo'];
 const OFF = process.env.TT_PATCHES === 'off';
 
 /**
@@ -92,6 +92,7 @@ export function patches() {
                 group,
                 target: meta.target,
                 restart: meta.restart === true,
+                defaultEnabled: meta.defaultEnabled !== false,
                 supports: Array.isArray(meta.supports) ? meta.supports : [],
                 hunks,
             });
@@ -109,7 +110,10 @@ export function state() {
 
 export function isEnabled(id) {
     if (OFF) return false;
-    return state()[id] !== false;
+    const value = state()[id];
+    if (typeof value === 'boolean') return value;
+    const patch = patches().find((item) => item.id === id);
+    return patch ? patch.defaultEnabled !== false : true;
 }
 
 export function setEnabled(id, on) {
