@@ -1,3 +1,11 @@
+## 0.8.92 — 2026-12-21
+
+### 酒馆本体升级进度：到哪一步了
+
+- 新增 `GET /update/tavern/progress`：读 `state/tavern-upgrade-progress.json`，返回 `step / label / index / total`；升级中旧进程也能回。
+- `POST /update/tavern` 在撤离 / 启动时写 `withdraw` → `resolve` 进度；`install.sh --upgrade-tavern` 在抓取 / 检出 / 安装依赖 / 重新物化 / 重启 / 完成各写一次。
+- 配合前端 1.19.12：等待重启时每秒轮询进度并显示「升级第 N/8 步：…」。
+
 ## 0.8.91 — 2026-12-21
 
 ### 更新前自动撤离：还原物化源码 + 停辅助服务

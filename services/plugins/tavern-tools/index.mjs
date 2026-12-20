@@ -394,6 +394,23 @@ export async function init(router) {
     let tavernUpgradeBusy = false;
     let uninstallBusy = false;
     const upgradeStateFile = () => path.join(ROOT, 'state', 'tavern-upgrade.json');
+    const upgradeProgressFile = () => path.join(ROOT, 'state', 'tavern-upgrade-progress.json');
+    /** install.sh --upgrade-tavern 和自己撤离写同一个进度文件；前端轮询这里显示「到哪一步了」。 */
+    const TAVERN_UPGRADE_STEPS = [
+        ['withdraw', '自动撤离（还原源码、停辅助服务）'],
+        ['resolve', '确认要升级的版本'],
+        ['fetch', '抓取官方版本'],
+        ['checkout', '检出目标版本'],
+        ['deps', '安装依赖'],
+        ['rematerialize', '按新版兼容性重新物化补丁'],
+        ['restart', '重启酒馆'],
+        ['done', '升级流程完成'],
+    ];
+    const setTavernUpgradeProgress = (step) => {
+        try {
+            fs.writeFileSync(upgradeProgressFile(), JSON.stringify({ step, at: Date.now() }), 'utf8');
+        } catch { /* 进度写不出来不影响升级 */ }
+    };
     /** 只读本地 git 信息；异步跑，别再让 spawnSync 卡住整个酒馆进程。 */
     const tavernCurrent = async () => {
         const [head, tag, commit] = await Promise.all([
@@ -469,6 +486,24 @@ export async function init(router) {
     const tavernUpdateUnavailableReason = IS_DOCKER
         ? DOCKER_UPDATE_HINT
         : (IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）');
+
+    // 升级脚本的细粒度进度（还原 / 抓取 / 检出 / 依赖 / 重新物化 / 重启）。
+    // 只读状态文件：升级中旧进程也能回；重启空档请求失败时前端会忽略并继续等。
+    router.get('/update/tavern/progress', (_req, res) => {
+        const raw = safeFs.readJson(upgradeProgressFile(), null) || {};
+        const step = typeof raw.step === 'string' ? raw.step : '';
+        const index = TAVERN_UPGRADE_STEPS.findIndex(([id]) => id === step);
+        res.json({
+            ok: true,
+            busy: tavernUpgradeBusy,
+            step,
+            label: index >= 0 ? TAVERN_UPGRADE_STEPS[index][1] : '',
+            index: index >= 0 ? index + 1 : 0,
+            total: TAVERN_UPGRADE_STEPS.length,
+            at: Number(raw.at) || 0,
+            version: VERSION,
+        });
+    });
 
     router.get('/update/tavern', async (_req, res) => {
         if (!tavernUpdateAllowed()) {
@@ -559,12 +594,14 @@ export async function init(router) {
 
         // 更新前撤离：自动把已经物化进酒馆源码的补丁还原成原版，并停掉辅助服务。
         // 失败就不碰更新；成功才继续 spawn 升级脚本（install.sh 里还会再走一次幂等的 --patches off）。
+        setTavernUpgradeProgress('withdraw');
         const withdraw = withdrawPatchesForUpdate();
         if (!withdraw.ok) {
             return res.status(409).json({
                 ok: false, reason: 'withdraw-failed', hint: withdraw.hint, withdraw, version: VERSION,
             });
         }
+        setTavernUpgradeProgress('resolve');
 
         // 先记一笔：重启之后还能知道刚才在做什么（面板可以显示）
         try {

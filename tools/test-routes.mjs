@@ -634,6 +634,7 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         'GET /sw.js',
         'GET /update/check',
         'POST /update',
+        'GET /update/tavern/progress',
         'GET /update/tavern',
         'POST /update/tavern',
         'POST /uninstall/preflight',

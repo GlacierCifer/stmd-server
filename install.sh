@@ -629,6 +629,14 @@ tavern_latest_tag() {
         | sort -V | tail -1 || true
 }
 
+# 升级进度：前端轮询 /update/tavern/progress 显示「到哪一步了」。写不出来不影响升级。
+tavern_progress() {
+    local step="$1" f
+    f="$ROOT/state/tavern-upgrade-progress.json"
+    mkdir -p "$ROOT/state" 2>/dev/null || true
+    printf '{"step":"%s","at":%s}\n' "$step" "$(date +%s)" > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f" 2>/dev/null || true
+}
+
 do_upgrade_tavern() {
     need_root
     if [ "$DRY" = 1 ]; then
@@ -636,6 +644,7 @@ do_upgrade_tavern() {
         exit 0
     fi
     detect_st
+    tavern_progress resolve
     log "升级酒馆（$ST）"
     local tool; tool=$(patch_tool)
     local state branch tag commit version
@@ -700,15 +709,18 @@ do_upgrade_tavern() {
     fi
 
     # 4) 抓取 + 检出（浅克隆：只抓需要的那一个 ref）
+    tavern_progress fetch
     log "抓取 $target_kind $target_ref"
     if [ "$target_kind" = tag ]; then
         ( cd "$ST" && git fetch --depth 1 origin "+refs/tags/$target_ref:refs/tags/$target_ref" ) \
             || die "抓取 tag 失败（网络？）；源码仍是原版，可以重跑"
+        tavern_progress checkout
         ( cd "$ST" && git checkout --detach "refs/tags/$target_ref" ) \
             || die "检出版本失败：多半是本地有改动会和目标版本冲突——先 git stash 或备份改动再试；源码仍是原版"
     else
         ( cd "$ST" && git fetch --depth 1 origin "+refs/heads/$target_ref:refs/remotes/origin/$target_ref" ) \
             || die "抓取分支失败（网络？）；源码仍是原版，可以重跑"
+        tavern_progress checkout
         ( cd "$ST" && git checkout -B "$target_ref" "refs/remotes/origin/$target_ref" ) \
             || die "检出分支失败：多半是本地有改动会和目标版本冲突——先 git stash 或备份改动再试；源码仍是原版"
     fi
@@ -718,6 +730,7 @@ do_upgrade_tavern() {
 
     # 5) 依赖变了才装
     local dep_changed
+    tavern_progress deps
     dep_changed=$( cd "$ST" && git diff --name-only 'HEAD@{1}' HEAD -- package.json package-lock.json 2>/dev/null || true )
     if [ -n "$dep_changed" ]; then
         log "依赖有变动，安装依赖（npm install）"
@@ -727,6 +740,7 @@ do_upgrade_tavern() {
     # 6) 新版本还在审计区间就自动重新物化
     #    这里必须用 --strict：非 strict 时「所有补丁都被版本闸门挡住」也会返回 ok:true，
     #    拿 ok 当判据等于恒真，会一直打印「仍在已审计区间」。
+    tavern_progress rematerialize
     if [ -f "$tool" ]; then
         local dry
         dry=$(node "$tool" --patches materialized --dry-run --strict --root "$ROOT" --st "$ST" 2>/dev/null || true)
@@ -739,6 +753,7 @@ do_upgrade_tavern() {
     fi
 
     # 7) 重启
+    tavern_progress restart
     if [ "$NO_RESTART" = 1 ]; then
         warn "按 --no-restart 跳过重启"
     elif [ -f /etc/supervisor/supervisord.conf ]; then
@@ -748,6 +763,7 @@ do_upgrade_tavern() {
         warn "没找到 supervisor，请手工重启酒馆"
     fi
     ok "升级流程走完；页面刷新一下"
+    tavern_progress done
 }
 
 do_update() {
