@@ -450,7 +450,8 @@ export async function init(router) {
             void officialTags().catch(() => {});
         }
         const ttl = cached?.error ? 2 * 60 * 1000 : 10 * 60 * 1000;
-        if (cached && Date.now() - cached.at >= ttl) {
+        const cacheStale = Boolean(cached) && Date.now() - cached.at >= ttl;
+        if (cached && cacheStale) {
             void officialTags().catch(() => {});
         }
         res.json({
@@ -461,6 +462,9 @@ export async function init(router) {
             tags,
             tagsError,
             tagsPending: !cached,
+            // 缓存过期时本次只能先回旧值（ls-remote 最长 15 秒），但后台已经在刷新：
+            // 告诉前端「还在刷新」，让它稍后自动再查，不必用户反复点「重新检查」。
+            tagsRefreshing: Boolean(tavernTagsInflight) || cacheStale,
             busy: tavernUpgradeBusy,
             lastUpgrade: safeFs.readJson(upgradeStateFile(), null),
             log: path.join('state', 'tavern-upgrade.log'),
