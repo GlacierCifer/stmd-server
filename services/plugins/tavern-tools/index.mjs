@@ -1454,8 +1454,9 @@ export async function init(router) {
 
     // ── 卡顿日志（长线）：前端只上报慢事件，服务端按天 JSONL 存储，按功能排名 ──
     // ── 用户头像缩图（省流量；前端把列表里的原图换成它，原图路径不动）────
-    // 为什么要服务端转：User Avatars 里是 512px 的 PNG 原图（单张 240–910 KB，一共 9 MB），
-    // 而列表里显示尺寸只有几十像素。转 256 宽 WebP 后单张约 25 KB。
+    // 为什么要服务端转：User Avatars 里是 512×768 的 PNG 原图（单张 240–910 KB，一共 9 MB），
+    // 酒馆自己的 persona 缩略图只有 96×144，高分屏上很糊。默认转长边 768 的 WebP q86（保留透明），
+    // 与角色卡头像展示图同档（长边 768 / q86）；单张约 10–80 KB。
     const AVATAR_DIR = path.join(ST_ROOT, 'data', USER_DIR, 'User Avatars');
     const THUMB_DIR = path.join(ROOT, 'cache', 'avatar-thumbs');
     // 缩图缓存按文件时间 30 天清一次：头像换了之后旧 mtime 的缩图不会再被访问，
@@ -1477,7 +1478,7 @@ export async function init(router) {
     let thumbSeq = 0;
     router.get('/avatar-thumb', async (req, res) => {
         const file = String(req.query?.file || '');
-        const width = Math.max(64, Math.min(512, Number(req.query?.w) || 256));
+        const width = Math.max(64, Math.min(768, Number(req.query?.w) || 768));
         if (!file || /[\\/]/.test(file) || !/\.png$/i.test(file)) return res.status(400).json({ ok: false, reason: 'bad-file' });
         const src = path.join(AVATAR_DIR, file);
         const base = path.basename(file, path.extname(file));
