@@ -23,6 +23,9 @@ router.post('/append', validateAvatarUrlMiddleware, async function (request, res
         if (!fs.existsSync(chatFilePath)) {
             return response.status(409).send({ error: 'append-base-mismatch' });
         }
+        // 1.20.1 的 checkChatIntegrity 需要 before 才真正校验（不传会直接 true）。
+        // 这里照 trySaveChat 的做法先 stat 再读，校验后比对 inode/ctime/size 防并发改写。
+        const before = fs.statSync(chatFilePath, { bigint: true, throwIfNoEntry: false });
         const existing = fs.readFileSync(chatFilePath, 'utf8');
         const existingLines = existing.split('\n');
         if (existingLines.length !== appendFrom || existingLines[0] !== JSON.stringify(chatData[0])) {
@@ -30,7 +33,16 @@ router.post('/append', validateAvatarUrlMiddleware, async function (request, res
         }
         const doIntegrityCheck = checkIntegrity && request.body.force !== true;
         const chatIntegritySlug = doIntegrityCheck ? chatData?.[0]?.chat_metadata?.integrity : undefined;
-        if (chatIntegritySlug && !await checkChatIntegrity(chatFilePath, chatIntegritySlug)) {
+        if (doIntegrityCheck) {
+            const valid = await checkChatIntegrity(chatFilePath, chatIntegritySlug, before);
+            const after = fs.statSync(chatFilePath, { bigint: true, throwIfNoEntry: false });
+            if (!valid || before?.ino !== after?.ino || before?.ctimeNs !== after?.ctimeNs || before?.size !== after?.size) {
+                return response.status(409).send({ error: 'integrity' });
+            }
+        }
+        // 1.20.1 的新聊天保护：新建的聊天不能覆盖已有聊天文件。
+        if (doIntegrityCheck && request.body.new_chat === true
+            && existing.split('\n').filter(line => line.trim()).length > 1) {
             return response.status(409).send({ error: 'integrity' });
         }
         const appended = chatData.slice(1).map(m => JSON.stringify(m)).join('\n');

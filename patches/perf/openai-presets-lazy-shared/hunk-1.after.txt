@@ -1,0 +1,4 @@
+                    } else if (customConnection === undefined && selectedApiMap.source === 'custom') {
+                        // [tavern-tools] openai-presets-lazy：读取前先按需取回该预设（1.20.1 新增的同步读取点）。
+                        if (includePreset) await stmdEnsureOpenAIPreset(profile.preset);
+                        const preset = includePreset ? getPresetManager('openai')?.getCompletionPresetByName(profile.preset) : {};

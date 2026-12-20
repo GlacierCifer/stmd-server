@@ -1,0 +1,2 @@
+                    } else if (customConnection === undefined && selectedApiMap.source === 'custom') {
+                        const preset = includePreset ? getPresetManager('openai')?.getCompletionPresetByName(profile.preset) : {};

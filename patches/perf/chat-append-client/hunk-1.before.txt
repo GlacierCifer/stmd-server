@@ -1,0 +1,5 @@
+        const result = await fetch('/api/chats/save', saveChatRequest);
+
+        if (result.ok) {
+            return;
+        }

@@ -1,0 +1,14 @@
+        const result = await fetch('/api/chats/save', saveChatRequest);
+
+        if (result.ok) {
+            // 只有「当前整本」的保存才配当追加的基线；快照/截断这种不算。
+            globalThis.__stmdLastChatSave = (chatData === undefined && mesId === undefined)
+                ? {
+                    key: stmdSnapshotKey,
+                    lines: trimmedChat.length + 1,
+                    headerJson: JSON.stringify(chatHeader),
+                    prefixJson: JSON.stringify(trimmedChat),
+                }
+                : null;
+            return;
+        }

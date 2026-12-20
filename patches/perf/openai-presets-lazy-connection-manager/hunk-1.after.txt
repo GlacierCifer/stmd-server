@@ -1,0 +1,4 @@
+    const previousApi = await SlashCommandParser.commands.api.callback(getNamedArguments(), '');
+    // [tavern-tools] openai-presets-lazy：切换连接配置前先按需取回该预设（1.20.1 新增的同步读取点）。
+    await stmdEnsureOpenAIPreset(profile.preset);
+    const preset = getPresetManager('openai')?.getCompletionPresetByName(profile.preset) ?? {};

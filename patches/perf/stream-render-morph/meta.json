@@ -1,13 +1,14 @@
 {
-  "id": "stream-render-morph",
-  "title": "流式渲染：每帧用 morphdom 局部更新，不再整条 innerHTML 重建",
-  "target": "public/script.js",
-  "upstream": "SillyTavern/SillyTavern 1.19.1",
-  "why": "流式输出每帧（默认 30fps）都把整段 messageFormatting 的 HTML 用 innerHTML= 换掉——整条消息的 DOM 节点全部清掉重建。沙盒测 20 帧递增：2k 字 33ms、8k 90ms、16k 177ms 的「交换+强制布局」开销；手机 4× 节流还要再 ×3–4。",
-  "fix": "把这条流式路径的 innerHTML 换成 morphdom：先用 cloneNode(false) 的壳装新 HTML，再 morphdom 到原元素上（只动有差异的节点）。同条件基准：2k 33→12ms、4k 45→17ms、8k 90→28ms、16k 177→49ms（2.6–3.6×）。最终 DOM 与原来 innerHTML 完全一致（同一份 formattedText）。",
-  "risk": "morphdom 会复用旧节点、比 innerHTML 少丢一次 DOM，但文本/结构等价；如果某个扩展粗暴地往 .mes_text 的子节点上挂了只属于旧节点的引用，可能受影响。stream_fade_in 分支保持原样（它本来就用 morphdom）；非流式消息（updateMessageBlock 等）完全没动。改的是 public 前端文件 → 刷新页面生效。",
-  "supports": [
-    "1.16.0-1.19.1"
-  ],
-  "restart": false
+    "id": "stream-render-morph",
+    "title": "流式渲染：每帧用 morphdom 局部更新，不再整条 innerHTML 重建",
+    "target": "public/script.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "流式输出每帧（默认 30fps）都把整段 messageFormatting 的 HTML 用 innerHTML= 换掉——整条消息的 DOM 节点全部清掉重建。沙盒测 20 帧递增：2k 字 33ms、8k 90ms、16k 177ms 的「交换+强制布局」开销；手机 4× 节流还要再 ×3–4。",
+    "fix": "把这条流式路径的 innerHTML 换成 morphdom：先用 cloneNode(false) 的壳装新 HTML，再 morphdom 到原元素上（只动有差异的节点）。同条件基准：2k 33→12ms、4k 45→17ms、8k 90→28ms、16k 177→49ms（2.6–3.6×）。最终 DOM 与原来 innerHTML 完全一致（同一份 formattedText）。",
+    "risk": "morphdom 会复用旧节点、比 innerHTML 少丢一次 DOM，但文本/结构等价；如果某个扩展粗暴地往 .mes_text 的子节点上挂了只属于旧节点的引用，可能受影响。stream_fade_in 分支保持原样（它本来就用 morphdom）；非流式消息（updateMessageBlock 等）完全没动。改的是 public 前端文件 → 刷新页面生效。",
+    "supports": [
+        "1.16.0-1.19.1",
+        "1.20.1-1.20.1"
+    ],
+    "restart": false
 }

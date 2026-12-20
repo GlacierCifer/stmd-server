@@ -1,0 +1,11 @@
+{
+    "id": "openai-presets-lazy-connection-manager",
+    "title": "连接配置切换：按需取预设（1.20.1 新调用点）",
+    "target": "public/scripts/extensions/connection-manager/index.js",
+    "upstream": "SillyTavern/SillyTavern 1.20.1",
+    "why": "1.20.1 的 applyConnectionProfile 在应用连接配置前同步读 getCompletionPresetByName(profile.preset) 来算 legacy Custom 连接覆盖；openai-presets-lazy-client 把未选中的预设置 null，这里会读到 null，丢 custom_* 覆盖。",
+    "fix": "在 applyConnectionProfile 读 preset 之前，先 await openai.js 导出的 stmdEnsureOpenAIPreset(profile.preset) 按需取回该预设；原判断逻辑不动。",
+    "risk": "切换连接配置时若该预设尚未加载，会多一次按需请求；取不到时仍按未加载处理，和原来的 null 路径一致。依赖 openai-presets-lazy-client 导出的 stmdEnsureOpenAIPreset。",
+    "requires": ["openai-presets-lazy-client"],
+    "supports": ["1.20.1-1.20.1"]
+}

@@ -1,3 +1,14 @@
+## 0.8.97 — 2026-12-21
+
+### 1.20.1 本体性能补丁兼容性审计
+
+- 25 个 perf 补丁逐项审计：24 个锚点/语义可直接用于 1.20.1；`chat-append-client` 因 1.20.1 新增 `newChat` 改了锚点，已改成两个两版通用的 hunk（用 `typeof newChat` 兼容 1.19.1），并排除 `newChat` 的 append；服务端 `chat-append-server` 补传 `before` 给新版 `checkChatIntegrity`、比对 inode/ctime/size、拒绝 `new_chat` 覆盖，避免 1.20.1 完整性保护被绕过。
+- `chat-token-prefetch`：修掉删掉 `prompt` 后仍读 `prompt.name` 的悬空引用（1.19.1 旧 bug 一并修掉）。
+- `openai-presets-lazy-client`：导出 `stmdEnsureOpenAIPreset`；新增两个 1.20.1-only 配套补丁 `openai-presets-lazy-connection-manager`、`openai-presets-lazy-shared`，在 1.20.1 新增的两处同步 `getCompletionPresetByName()` 前按需取回预设，避免 lazy 后读到 null 丢掉 custom 连接覆盖。upstream 归档补收这两个文件。
+- `world-info-reuse`：启动缓存超过 5 秒就不再复用（`settings-payload-cache` 记时间戳）；修掉新建/删除/导入世界书后 `world_names` 永远拿启动旧值的问题。
+- 所有本次审计的 25 个 perf 补丁 supports 增加 `1.20.1-1.20.1`；`upstream/compatibility.json` 1.20.1：声明 29 个、实测命中 29 个。新配套补丁通过 `requires` 依赖 `openai-presets-lazy-client`。
+- 自测：test-originals 16 版通过；test-materialize 36/36；test-routes 20/20；1.20.1 全量打完（29 个补丁）所有目标 JS 语法检查通过。
+
 ## 0.8.96 — 2026-12-21
 
 ### /patches：超出 supports 的补丁返回 unsupported，新增 stVersion

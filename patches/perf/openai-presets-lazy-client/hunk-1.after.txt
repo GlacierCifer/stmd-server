@@ -6,7 +6,7 @@
  * @param {string} name 预设名（= 文件名，不含 .json）
  * @returns {Promise<object|null>}
  */
-async function stmdEnsureOpenAIPreset(name) {
+export async function stmdEnsureOpenAIPreset(name) {
     const index = openai_setting_names ? openai_setting_names[name] : undefined;
     if (index === undefined) return null;
     if (openai_settings[index]) return openai_settings[index];

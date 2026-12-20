@@ -8,6 +8,7 @@
     "fix": "响应里把 themes 换成 [{ name, __stmdLazy: true }] 名字列表；切换主题时前端向 /api/plugins/tavern-tools/theme?name=… 取单个文件。",
     "risk": "改的是酒馆服务端接口文件，应用后必须重启酒馆；酒馆升级会覆盖，回来重新应用即可。与 openai-presets-lazy-server 改的是同一文件的不同位置，两个可以同时装。",
     "supports": [
-        "1.12.14-1.19.1"
+        "1.12.14-1.19.1",
+        "1.20.1-1.20.1"
     ]
 }

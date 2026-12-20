@@ -1,14 +1,15 @@
 {
-  "id": "wi-token-budget",
-  "title": "世界书预算：token 计数逐条累加，不再每次重算整段",
-  "target": "public/scripts/world-info.js",
-  "upstream": "SillyTavern/SillyTavern 1.19.1",
-  "why": "世界书预算每看一个候选条目，就把「到目前所有已处理条目拼成的全文」再整段发给 tokenizer 计一次（world-info.js:5061）。k 个候选就是 k 次串行 HTTP，请求体是越来越长的前缀（O(k²) 字符）；token 缓存按整串哈希，候选顺序/集合一变，第一个差异之后全部 miss。",
-  "fix": "只对「这一条 entry.content + 换行」计 token（tokenCache 按内容哈希，单条可跨轮命中），再本地累加 newContentTokens 与预算比较。不再维护整段 newContent。",
-  "risk": "逐条 token 相加与整段 BPE 切分可能差几个 token，预算边界可能差一两条；ignoreBudget 条目仍按旧行为计入后续预算。首次遇到的新条目仍要逐条等 tokenizer（串行数不变）——省的是重复计数与请求体；要再快需把多条计数并发/批量（后续单独一轮）。",
-  "note": "最初以为「被拒条目留在 newContent 会把后面的条目误拒」，代码复核后不成立：预算一溢出，下一轮开头就 break（有 ignoreBudget 条目时会 continue 跳过非 ignore 条目，不再做预算判断）。所以这是纯性能补丁，不改判定规则（除 BPE 边界误差）。",
-  "supports": [
-    "1.13.3-1.19.1"
-  ],
-  "restart": false
+    "id": "wi-token-budget",
+    "title": "世界书预算：token 计数逐条累加，不再每次重算整段",
+    "target": "public/scripts/world-info.js",
+    "upstream": "SillyTavern/SillyTavern 1.19.1",
+    "why": "世界书预算每看一个候选条目，就把「到目前所有已处理条目拼成的全文」再整段发给 tokenizer 计一次（world-info.js:5061）。k 个候选就是 k 次串行 HTTP，请求体是越来越长的前缀（O(k²) 字符）；token 缓存按整串哈希，候选顺序/集合一变，第一个差异之后全部 miss。",
+    "fix": "只对「这一条 entry.content + 换行」计 token（tokenCache 按内容哈希，单条可跨轮命中），再本地累加 newContentTokens 与预算比较。不再维护整段 newContent。",
+    "risk": "逐条 token 相加与整段 BPE 切分可能差几个 token，预算边界可能差一两条；ignoreBudget 条目仍按旧行为计入后续预算。首次遇到的新条目仍要逐条等 tokenizer（串行数不变）——省的是重复计数与请求体；要再快需把多条计数并发/批量（后续单独一轮）。",
+    "note": "最初以为「被拒条目留在 newContent 会把后面的条目误拒」，代码复核后不成立：预算一溢出，下一轮开头就 break（有 ignoreBudget 条目时会 continue 跳过非 ignore 条目，不再做预算判断）。所以这是纯性能补丁，不改判定规则（除 BPE 边界误差）。",
+    "supports": [
+        "1.13.3-1.19.1",
+        "1.20.1-1.20.1"
+    ],
+    "restart": false
 }

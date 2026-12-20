@@ -42,4 +42,6 @@
     for (let index = 0; index < chatPool.length; index++) {
         const chatPrompt = chatPool[index];
 
-        const chatMessage = await Message.fromPromptAsync(stmdPrepareChatPromptAt(index));
+        // preparePrompt 返回的是保留了 identifier / name 的 Prompt 副本；后面读 prompt.name 要用它。
+        const prompt = stmdPrepareChatPromptAt(index);
+        const chatMessage = await Message.fromPromptAsync(prompt);

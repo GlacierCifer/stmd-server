@@ -1,0 +1,11 @@
+{
+    "id": "openai-presets-lazy-shared",
+    "title": "连接配置请求：按需取预设（1.20.1 新调用点）",
+    "target": "public/scripts/extensions/shared.js",
+    "upstream": "SillyTavern/SillyTavern 1.20.1",
+    "why": "1.20.1 的 ConnectionManagerRequestService.sendRequest 在 custom 连接下同步读 getCompletionPresetByName(profile.preset)；openai-presets-lazy-client 把未选中的预设置 null，这里会读到 null，无法正确解析 legacy Custom 连接。",
+    "fix": "sendRequest 在 includePreset 时先 await openai.js 导出的 stmdEnsureOpenAIPreset(profile.preset) 取回预设，再做原来的同步读取。",
+    "risk": "请求前若该预设尚未加载，会多一次按需请求；失败时按未加载处理。依赖 openai-presets-lazy-client 导出的 stmdEnsureOpenAIPreset。",
+    "requires": ["openai-presets-lazy-client"],
+    "supports": ["1.20.1-1.20.1"]
+}

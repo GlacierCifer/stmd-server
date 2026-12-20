@@ -1,71 +1,54 @@
-    try {
-        // [tavern-tools] chat-append-client：正常「聊天只变长、前面一条没动」时只把新增的消息发给
-        // /api/chats/append 追加到 JSONL 尾巴，不再整本聊天重传 + 服务端全量重写。
-        // 快照对不上（编辑/删除/换 swipe/切聊天/另一标签页写过）或接口失败 → 原样退回整包 save。
-        const stmdAvatar = characters[this_chid].avatar;
-        const stmdSnapshotKey = `${stmdAvatar}|${fileName}`;
-        const stmdPrev = globalThis.__stmdLastChatSave;
-        const stmdCanAppend = chatData === undefined && mesId === undefined && force !== true
-            && stmdPrev && stmdPrev.key === stmdSnapshotKey
-            && trimmedChat.length + 1 > stmdPrev.lines;
-        if (stmdCanAppend) {
-            try {
-                const stmdHeaderJson = JSON.stringify(chatHeader);
-                const stmdHasSamePrefix = stmdPrev.headerJson === stmdHeaderJson
-                    && JSON.stringify(trimmedChat.slice(0, stmdPrev.lines - 1)) === stmdPrev.prefixJson;
-                if (stmdHasSamePrefix) {
-                    const stmdAppendResponse = await fetch('/api/chats/append', {
-                        method: 'POST',
-                        cache: 'no-cache',
-                        headers: getRequestHeaders(),
-                        body: JSON.stringify({
-                            ch_name: characters[this_chid].name,
-                            file_name: fileName,
-                            chat: [chatHeader, ...trimmedChat.slice(stmdPrev.lines - 1)],
-                            avatar_url: stmdAvatar,
-                            force: force,
-                            appendFrom: stmdPrev.lines,
-                        }),
-                    });
-                    if (stmdAppendResponse.ok) {
-                        globalThis.__stmdLastChatSave = {
-                            key: stmdSnapshotKey,
-                            lines: trimmedChat.length + 1,
-                            headerJson: stmdHeaderJson,
-                            prefixJson: JSON.stringify(trimmedChat),
-                        };
-                        return;
-                    }
-                    // 409（基线不一致）/ 404（旧后端没这接口）等：不提示，走下面的整包保存重新对齐
+    const chatHeader = {
+        chat_metadata: metadata,
+        user_name: 'unused',
+        character_name: 'unused',
+    };
+
+    // [tavern-tools] chat-append-client：正常「聊天只变长、前面一条没动」时只把新增的消息发给
+    // /api/chats/append 追加到 JSONL 尾巴，不再整本聊天重传 + 服务端全量重写。
+    // 快照对不上（编辑/删除/换 swipe/切聊天/另一标签页写过）或接口失败 → 原样退回整包 save。
+    const stmdSnapshotKey = `${characters[this_chid].avatar}|${fileName}`;
+    const stmdPrev = globalThis.__stmdLastChatSave;
+    // 1.20.1 新增 newChat（新聊天不能覆盖已有聊天文件）；1.19.1 没有这个参数，typeof 安全。
+    const stmdIsNewChat = typeof newChat !== 'undefined' && newChat === true;
+    const stmdCanAppend = chatData === undefined && mesId === undefined && force !== true && !stmdIsNewChat
+        && stmdPrev && stmdPrev.key === stmdSnapshotKey
+        && trimmedChat.length + 1 > stmdPrev.lines;
+    if (stmdCanAppend) {
+        try {
+            const stmdHeaderJson = JSON.stringify(chatHeader);
+            const stmdHasSamePrefix = stmdPrev.headerJson === stmdHeaderJson
+                && JSON.stringify(trimmedChat.slice(0, stmdPrev.lines - 1)) === stmdPrev.prefixJson;
+            if (stmdHasSamePrefix) {
+                const stmdAppendResponse = await fetch('/api/chats/append', {
+                    method: 'POST',
+                    cache: 'no-cache',
+                    headers: getRequestHeaders(),
+                    body: JSON.stringify({
+                        ch_name: characters[this_chid].name,
+                        file_name: fileName,
+                        chat: [chatHeader, ...trimmedChat.slice(stmdPrev.lines - 1)],
+                        avatar_url: characters[this_chid].avatar,
+                        force: force,
+                        appendFrom: stmdPrev.lines,
+                        new_chat: stmdIsNewChat,
+                    }),
+                });
+                if (stmdAppendResponse.ok) {
+                    globalThis.__stmdLastChatSave = {
+                        key: stmdSnapshotKey,
+                        lines: trimmedChat.length + 1,
+                        headerJson: stmdHeaderJson,
+                        prefixJson: JSON.stringify(trimmedChat),
+                    };
+                    return;
                 }
-            } catch (error) {
-                console.warn('[tavern-tools] chat append 失败，退回整包保存', error);
+                // 409（基线不一致）/ 404（旧后端没这接口）等：不提示，走下面的整包保存重新对齐
             }
+        } catch (error) {
+            console.warn('[tavern-tools] chat append 失败，退回整包保存', error);
         }
+    }
 
+    try {
         const saveChatRequest = await compressRequest({
-            method: 'POST',
-            cache: 'no-cache',
-            headers: getRequestHeaders(),
-            body: JSON.stringify({
-                ch_name: characters[this_chid].name,
-                file_name: fileName,
-                chat: [chatHeader, ...trimmedChat],
-                avatar_url: stmdAvatar,
-                force: force,
-            }),
-        });
-        const result = await fetch('/api/chats/save', saveChatRequest);
-
-        if (result.ok) {
-            // 只有「当前整本」的保存才配当追加的基线；快照/截断这种不算。
-            globalThis.__stmdLastChatSave = (chatData === undefined && mesId === undefined)
-                ? {
-                    key: stmdSnapshotKey,
-                    lines: trimmedChat.length + 1,
-                    headerJson: JSON.stringify(chatHeader),
-                    prefixJson: JSON.stringify(trimmedChat),
-                }
-                : null;
-            return;
-        }

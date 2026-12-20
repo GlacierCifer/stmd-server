@@ -39,6 +39,11 @@ function sh(cmd, args, cwd) {
 // 临时 ROOT：只放 patches/ 和 state/，备份写在这里，不污染仓库
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-mat-'));
 fs.cpSync(path.join(repo, 'patches'), path.join(ROOT, 'patches'), { recursive: true });
+// 这个自测的沙盒固定是 1.19.1；只支持 1.20.1 的补丁（1.20.1 才新增的调用点）在这里不适用，
+// 不拿它们来算 1.19.1 的目标文件数 / 闸门。
+for (const id of ['openai-presets-lazy-connection-manager', 'openai-presets-lazy-shared']) {
+    fs.rmSync(path.join(ROOT, 'patches', 'perf', id), { recursive: true, force: true });
+}
 fs.mkdirSync(path.join(ROOT, 'state'), { recursive: true });
 const STATE = path.join(ROOT, 'state', 'patches.json');
 const writeState = (value) => fs.writeFileSync(STATE, JSON.stringify(value), 'utf8');

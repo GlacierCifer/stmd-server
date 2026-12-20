@@ -7,9 +7,11 @@
     "fix": "tokenizer 从 getUserAvatars/getCharacters/getBackgrounds 的 Promise.all 里拿出来；scrapers 不再 await；两者都改成 APP_READY 之后后台执行，失败只打 console.warn，不影响页面。",
     "risk": "遮罩消失后的头几秒，token 计数可能显示旧值/0（之后自动补齐）；联网搜索的 scrapers 要晚几秒可用。想回滚一键还原即可。",
     "note": "配套实验：更激进的「Shell 先撤遮罩」（初始化早期就 hide）实测会在 5–6 秒时露出黑屏 + 「未连接到 API!」（主题/背景/欢迎页还没到），体验比多等几秒更差，故未保留；要做需要配套骨架屏。",
-    "requires": ["parallel-startup-init"],
+    "requires": [
+        "parallel-startup-init"
+    ],
     "supports": [
-        "1.17.0-1.19.1"
+        "1.17.0-1.19.1",
+        "1.20.1-1.20.1"
     ]
 }
-

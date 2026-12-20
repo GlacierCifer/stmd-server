@@ -1,0 +1,2 @@
+    const previousApi = await SlashCommandParser.commands.api.callback(getNamedArguments(), '');
+    const preset = getPresetManager('openai')?.getCompletionPresetByName(profile.preset) ?? {};
