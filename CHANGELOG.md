@@ -1,3 +1,11 @@
+## 0.8.91 — 2026-12-21
+
+### 更新前自动撤离：还原物化源码 + 停辅助服务
+
+- `POST /update` 与 `POST /update/tavern` 在真正更新前自动撤离：把已物化进酒馆源码的补丁还原成原版（与升级脚本同规则：allowExternal + onlyUpstreamOriginal），并停掉 tavern-blur / tavern-maintenance / tt-bg-shrink 辅助服务；撤不干净就 409 中止更新，不带半截源码继续。
+- 撤离不写 parked.json（更新还要靠当前进程的接口推进）。响应带 `withdraw`（restored / summary / services）；更新重启后前端调用 `/patches/unpark` 恢复辅助服务，再按当前补丁开关对账。
+- 配合前端 1.19.11：点更新 / 升级不用再手动关「补丁总开关」。
+
 ## 0.8.90 — 2026-12-21
 
 ### 酒馆本体更新检查：告诉前端后台还在刷新 tag

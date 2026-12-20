@@ -283,6 +283,49 @@ function controlAuxServices(action) {
     return done;
 }
 
+/**
+ * 所有更新（后端自更新 / 酒馆本体升级）开始前的撤离：
+ *   把已经物化进酒馆源码的补丁全部还原成原版，并停掉我们自己的辅助服务。
+ * 和补丁总开关的「封存（park）」不同：这里不写 parked.json——更新还要靠当前进程推进接口；
+ * 更新成功重启后，前端会调用 /patches/unpark 把辅助服务起回来，再按当前开关重新对账。
+ * 撤不干净（有外部改动 / 找不到备份）就 ok:false 中止更新，不能带着半截源码去升级。
+ */
+function withdrawPatchesForUpdate() {
+    try {
+        const originalsDir = fs.existsSync(path.join(ROOT, 'upstream')) ? path.join(ROOT, 'upstream') : '';
+        const before = materialize.status(ROOT, ST_ROOT, { originalsDir });
+        const summary = { patched: 0, original: 0, modified: 0, unmanaged: 0, missing: 0 };
+        for (const file of before.files || []) summary[file.state] = (summary[file.state] || 0) + 1;
+        const dirty = summary.patched + summary.modified + summary.unmanaged;
+        if (!dirty) return { ok: true, withdrawn: false, restored: [], summary, services: [] };
+        const report = materialize.revertAll(ROOT, ST_ROOT, {
+            dryRun: false,
+            allowExternal: true,
+            onlyUpstreamOriginal: true,
+            originalsDir,
+        });
+        if (!report.ok) {
+            const first = (report.errors || [])[0];
+            return {
+                ok: false, withdrawn: false, reason: 'withdraw-failed',
+                hint: `更新前自动还原源码失败，已中止更新${first?.target ? `（${first.target}：${first.reason || '未知'}）` : ''}`,
+                report, summary,
+            };
+        }
+        const stopServices = summary.patched > 0 && CAN_MANAGE_SERVICES;
+        const services = stopServices ? controlAuxServices('stop') : [];
+        return {
+            ok: true, withdrawn: summary.patched > 0, restored: report.restored || [],
+            summary, services, report,
+        };
+    } catch (error) {
+        return {
+            ok: false, withdrawn: false, reason: 'withdraw-failed',
+            hint: `更新前自动还原源码失败：${String(error?.message || error)}`,
+        };
+    }
+}
+
 export async function init(router) {
     // ── 封存态：用户点了「关闭」之后，除了显式的「开机」请求，一律不响应。
     // 前端在关闭时已经把「已安装」关掉了，所以正常情况下这里根本收不到请求；
@@ -339,6 +382,7 @@ export async function init(router) {
         version: VERSION, root: ROOT, stRoot: ST_ROOT, userDir: USER_DIR,
         canManageServices: CAN_MANAGE_SERVICES, canSelfUpdate: CAN_SELF_UPDATE, checkUpdate, applyUpdate,
         maybeRestart: (requested) => maybeRestart(requested, { stRoot: ST_ROOT, root: ROOT, manual: IS_TERMUX }),
+        withdrawForUpdate: withdrawPatchesForUpdate,
         docker: IS_DOCKER,
     });
 
@@ -513,6 +557,15 @@ export async function init(router) {
         const current = await tavernCurrent();
         if (dryRun) return res.json({ ok: true, dryRun: true, kind, ref, current, version: VERSION });
 
+        // 更新前撤离：自动把已经物化进酒馆源码的补丁还原成原版，并停掉辅助服务。
+        // 失败就不碰更新；成功才继续 spawn 升级脚本（install.sh 里还会再走一次幂等的 --patches off）。
+        const withdraw = withdrawPatchesForUpdate();
+        if (!withdraw.ok) {
+            return res.status(409).json({
+                ok: false, reason: 'withdraw-failed', hint: withdraw.hint, withdraw, version: VERSION,
+            });
+        }
+
         // 先记一笔：重启之后还能知道刚才在做什么（面板可以显示）
         try {
             safeFs.writeFileSync(upgradeStateFile(), JSON.stringify({ startedAt: Date.now(), kind, ref, from: current }), {
@@ -568,7 +621,10 @@ export async function init(router) {
             }
             return res.status(500).json({ ok: false, reason: 'spawn-failed', detail: String(error?.message || error) });
         }
-        res.json({ ok: true, restarting: true, kind, ref, from: current, version: VERSION, log: path.join('state', 'tavern-upgrade.log') });
+        res.json({
+            ok: true, restarting: true, kind, ref, from: current, withdraw,
+            version: VERSION, log: path.join('state', 'tavern-upgrade.log'),
+        });
     });
 
     /**

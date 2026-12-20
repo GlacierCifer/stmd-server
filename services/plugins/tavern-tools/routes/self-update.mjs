@@ -19,6 +19,7 @@ export function register(router, ctx) {
         checkUpdate,
         applyUpdate,
         maybeRestart,
+        withdrawForUpdate,
     } = ctx;
     const unavailableReason = IS_DOCKER
         ? 'Docker 部署：后端更新请在宿主机重跑一键安装脚本（容器内不要 git pull）'
@@ -69,13 +70,25 @@ export function register(router, ctx) {
         }
         const dryRun = req.body?.dryRun !== false;
         const wantRestart = req.body?.restart === true;
+        // 更新前撤离：自动还原物化进酒馆源码的补丁并停辅助服务。失败就中止，别带着半截源码更新。
+        let withdraw = null;
+        if (!dryRun && typeof withdrawForUpdate === 'function') {
+            withdraw = await withdrawForUpdate();
+            if (!withdraw?.ok) {
+                return res.status(409).json({
+                    ok: false, reason: 'withdraw-failed',
+                    hint: withdraw?.hint || '更新前自动还原源码失败，已中止更新',
+                    withdraw, version: VERSION,
+                });
+            }
+        }
         const report = await applyUpdate(ROOT, ST_ROOT, USER_DIR, { dryRun, manual: !CAN_MANAGE_SERVICES });
         // 真的动了文件：让下一次「检查更新」重新 fetch，而不是拿 30 秒内的旧结论
         if (!dryRun) updateCheckCache = { at: 0, report: null };
         if (!report.ok || dryRun || !wantRestart) {
-            return res.status(report.ok ? 200 : 500).json({ ...report, version: VERSION });
+            return res.status(report.ok ? 200 : 500).json({ ...report, withdraw, version: VERSION });
         }
-        res.json({ ...report, version: VERSION, restarting: true });
+        res.json({ ...report, withdraw, version: VERSION, restarting: true });
         setTimeout(async () => {
             const result = await maybeRestart(true);
             console.log('[tavern-tools] restart:', JSON.stringify(result));
