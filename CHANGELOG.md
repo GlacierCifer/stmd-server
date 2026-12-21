@@ -1,3 +1,13 @@
+## 0.8.102 — 2026-12-21
+
+### 源补丁最低兼容版本补齐（官方 16 个主要版本逐版源码审计）
+
+- 用 SillyTavern 官方 1.12.14 / 1.13.0–1.13.5 / 1.14.0 / 1.15.0 / 1.16.0 / 1.17.0 / 1.18.0 / 1.19.0 / 1.19.1 / 1.20.0 / 1.20.1 的官方 tag 源码补齐 upstream 归档（含此前未归档的登录页、欢迎页、connection-manager、shared、chats、eventemitter、mobile CSS），并重跑全版本审计。
+- Logo 自定义：登录页 1.12.14–1.20.1；启动画面 Logo、欢迎页 Logo、旋转齿轮 / 初始化文字补丁 1.17.0–1.20.1（1.17 才引入 splash 结构；完整启动画面自定义最低 1.17.0）。
+- 只认证到 1.20.1 的 openai-presets-lazy-connection-manager / openai-presets-lazy-shared 下探到 1.20.0；其余此前只认证到高版本的 perf/ios 补丁也按锚点命中扩到各自最低版本（如 chat-append-client 1.17、chat-append-server 1.15、early-bridge / event-slow-log 1.12.14、persona-avatar-lazy 1.13.2、stream-render-morph 1.16 等）。
+- 修正 world-info-reuse 的旧声明：1.12.14–1.13.2 实际不命中，最低是 1.13.3。st-6250-card-replace 仍在 1.19.1 截止（1.20.0 上游已修）。
+- 更新 upstream/index.json、compatibility.json（16 个版本 promised = verified，无缺失），test-materialize 排除默认关闭的 Logo 补丁后 36/36 通过。
+
 ## 0.8.101 — 2026-12-21
 
 - 后续补充：`st-logo-splash-custom` 的 hunk 在写入自定义文字时加 `white-space: pre-line; text-align: center`，初始化文字支持换行（仍 ≤120 字）。

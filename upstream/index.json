@@ -7,8 +7,8 @@
             "tag": "1.12.14",
             "commit": "689637b36c178478545b46a4bec0f25ae3b97471",
             "archive": "files/1.12.14.json.gz",
-            "archiveSha256": "7127c7b72a78e5545c762a6bf90de8dfc5b8ce4e2816db5c792ee6ca6dba5c64",
-            "archiveBytes": 345269,
+            "archiveSha256": "17a1dc2d63dddce621c6ee9522cf1bc5e8c6decf7c7273d8f19f0dd57ff5d779",
+            "archiveBytes": 366073,
             "files": {
                 "public/index.html": {
                     "sha1": "2da66c1c4d00a217eb0d3e0c7d2a67e32a303b9e",
@@ -49,16 +49,42 @@
                 "src/endpoints/settings.js": {
                     "sha1": "a3561e6c8e0ab41ab25dbc855e4a88256ea56bfd",
                     "size": 12137
+                },
+                "public/css/mobile-styles.css": {
+                    "sha1": "37db2914b1f543a52cf7c042fbc65821c5a3851f",
+                    "size": 10932
+                },
+                "public/login.html": {
+                    "sha1": "6c0fe5a12e0f94ad76d23d7a496f2bf3304ad307",
+                    "size": 4891
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "109b491d3655675b34d0b21f8b1c86ed91f3501f",
+                    "size": 28842
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "500ee763c0c57763670f67752d2050067cc11a2a",
+                    "size": 28787
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "7d3e4d780d6de426955e8c853c9e894009b673fa",
+                    "size": 24668
                 }
             },
-            "absent": []
+            "absent": [
+                "public/scripts/templates/welcomePanel.html"
+            ]
         },
         "1.13.0": {
             "tag": "1.13.0",
             "commit": "90eb74545c5071ddc614d838d163c0a164f73382",
             "archive": "files/1.13.0.json.gz",
-            "archiveSha256": "6942e35cf9ab7a1f3a2b843da9fb1542617c8f6f4530bb3d82ade8bd1e9dd804",
-            "archiveBytes": 352433,
+            "archiveSha256": "442c103535515964d79ba1a0b0ede8bde46e3d5aa9ab7ad63b1283167a50c659",
+            "archiveBytes": 375819,
             "files": {
                 "public/index.html": {
                     "sha1": "d7dfa4eeec13fe7c0464e63b52a8a80180c128c4",
@@ -99,6 +125,34 @@
                 "src/endpoints/settings.js": {
                     "sha1": "a3561e6c8e0ab41ab25dbc855e4a88256ea56bfd",
                     "size": 12137
+                },
+                "public/css/mobile-styles.css": {
+                    "sha1": "37db2914b1f543a52cf7c042fbc65821c5a3851f",
+                    "size": 10932
+                },
+                "public/login.html": {
+                    "sha1": "6c0fe5a12e0f94ad76d23d7a496f2bf3304ad307",
+                    "size": 4891
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "cd1eef87a615d0f573979f6d1b170da48ee7427b",
+                    "size": 3940
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "366456ea20a256696ef4618ee97c8b819d6780c4",
+                    "size": 34825
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "500ee763c0c57763670f67752d2050067cc11a2a",
+                    "size": 28787
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "9230acf970578503c2afe2bd1227b27f3c2b9f71",
+                    "size": 25519
                 }
             },
             "absent": []
@@ -107,8 +161,8 @@
             "tag": "1.13.1",
             "commit": "a2efd8792c1cd0791c63bf6fa39ab03dada5d4bd",
             "archive": "files/1.13.1.json.gz",
-            "archiveSha256": "64df0ae2d0ab7a51b36280958547ca05d2273316e10c35f17a07074c81506001",
-            "archiveBytes": 362069,
+            "archiveSha256": "84c687c30c318d0ca395932a895960a04d2e3173d80ab928c672246897183fe7",
+            "archiveBytes": 386073,
             "files": {
                 "public/index.html": {
                     "sha1": "4104ee882eb1b6dc5bedc7b54933c4db4c7ecfe7",
@@ -149,6 +203,34 @@
                 "src/endpoints/settings.js": {
                     "sha1": "888e0c171b8127caccf63e771d245ec5ef9564a3",
                     "size": 12228
+                },
+                "public/css/mobile-styles.css": {
+                    "sha1": "c601ac5975bc99440bd084927d5dd2b9322711ca",
+                    "size": 11048
+                },
+                "public/login.html": {
+                    "sha1": "6c0fe5a12e0f94ad76d23d7a496f2bf3304ad307",
+                    "size": 4891
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "71ad3677c169f025e853cdc0cd61f66e1a8d46b7",
+                    "size": 35147
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "0d3cc6bef34d38668c096904ac6e8a3d3e2dcf65",
+                    "size": 29289
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "538c1f6c4e770af03c3ca666470c46a0e7f10157",
+                    "size": 26783
                 }
             },
             "absent": []
@@ -157,8 +239,8 @@
             "tag": "1.13.2",
             "commit": "9a191c41e8b8fa7d203974c0b0debdfe1146a7a0",
             "archive": "files/1.13.2.json.gz",
-            "archiveSha256": "f52b33a029902fe9edf377ffc383baf3a2c8b800a06eb4fa53dd098c29a004b4",
-            "archiveBytes": 351230,
+            "archiveSha256": "104822aa2f0f060b58bbdf316442094dfecf7e37d0415c60827c3a793b03c367",
+            "archiveBytes": 375337,
             "files": {
                 "public/index.html": {
                     "sha1": "2ad9059cde012e4f232793b91a66f59f241da801",
@@ -199,6 +281,34 @@
                 "src/endpoints/settings.js": {
                     "sha1": "888e0c171b8127caccf63e771d245ec5ef9564a3",
                     "size": 12228
+                },
+                "public/css/mobile-styles.css": {
+                    "sha1": "c601ac5975bc99440bd084927d5dd2b9322711ca",
+                    "size": 11048
+                },
+                "public/login.html": {
+                    "sha1": "6c0fe5a12e0f94ad76d23d7a496f2bf3304ad307",
+                    "size": 4891
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "71ad3677c169f025e853cdc0cd61f66e1a8d46b7",
+                    "size": 35147
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "0d3cc6bef34d38668c096904ac6e8a3d3e2dcf65",
+                    "size": 29289
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "d3c0ce48b0383753b525b7dac78b93c74f285f89",
+                    "size": 27027
                 }
             },
             "absent": []
@@ -207,8 +317,8 @@
             "tag": "1.13.3",
             "commit": "1a1f57e00ead3b7e4a30269caf4b1c756310206b",
             "archive": "files/1.13.3.json.gz",
-            "archiveSha256": "7c240536a0ecd10ab5e579b5aba145cd945d4bee8fca963ef21ba3317623d15b",
-            "archiveBytes": 356349,
+            "archiveSha256": "d5a2106f1eff609e29c8f925be5dd6308c3857800e61f1349ad992617aa77176",
+            "archiveBytes": 380463,
             "files": {
                 "public/index.html": {
                     "sha1": "beda48516a0a2639a3f154983c952a863d2debdf",
@@ -249,6 +359,34 @@
                 "src/endpoints/settings.js": {
                     "sha1": "11f2cc3ac938862fc1c13c3231b5064bcc24bfdb",
                     "size": 12300
+                },
+                "public/css/mobile-styles.css": {
+                    "sha1": "c601ac5975bc99440bd084927d5dd2b9322711ca",
+                    "size": 11048
+                },
+                "public/login.html": {
+                    "sha1": "6c0fe5a12e0f94ad76d23d7a496f2bf3304ad307",
+                    "size": 4891
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "c7ae62d1d19645bcb0fcf8424134f6c12be9c3fd",
+                    "size": 35176
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "0d3cc6bef34d38668c096904ac6e8a3d3e2dcf65",
+                    "size": 29289
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "1632041ffdd76fa640f5927f8afc91f7dcb646a8",
+                    "size": 27031
                 }
             },
             "absent": []
@@ -257,8 +395,8 @@
             "tag": "1.13.4",
             "commit": "6dabf12ed785087cfe50b8027c582b16faa2ac4d",
             "archive": "files/1.13.4.json.gz",
-            "archiveSha256": "c6924e6bec8ed7aa1d605d6c96e9b74d1216e967cc90f98fc4b1ff5e15c48398",
-            "archiveBytes": 359182,
+            "archiveSha256": "56be1a8937a2a4c54558952d208532f9f8736605288ae731328f259f1a245ae2",
+            "archiveBytes": 383776,
             "files": {
                 "public/index.html": {
                     "sha1": "3b68223062db4d4ffe797c1403a92f7879ba21d8",
@@ -299,6 +437,34 @@
                 "src/endpoints/settings.js": {
                     "sha1": "11f2cc3ac938862fc1c13c3231b5064bcc24bfdb",
                     "size": 12300
+                },
+                "public/css/mobile-styles.css": {
+                    "sha1": "279550f9d8f845cbf84a1ff1e1bf91dedfac337c",
+                    "size": 12746
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "c7ae62d1d19645bcb0fcf8424134f6c12be9c3fd",
+                    "size": 35176
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "8e087871b445787f4e33b54a9e28b46cf972bfb6",
+                    "size": 29617
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "8a2f551f34755d231b7af474b01057a8573cb5d2",
+                    "size": 27606
                 }
             },
             "absent": []
@@ -307,8 +473,8 @@
             "tag": "1.13.5",
             "commit": "74c158bd2e98b8b4dc54d2bb0d088c5a5e918826",
             "archive": "files/1.13.5.json.gz",
-            "archiveSha256": "3853a5c05a7a0f8f0e6262cc0305279d21c19d948d482ba3e26f3be7a04f2982",
-            "archiveBytes": 366813,
+            "archiveSha256": "85601b597287f2907331341314d4f19d9dd70d3907b538f8c8de529edb735de2",
+            "archiveBytes": 389112,
             "files": {
                 "public/index.html": {
                     "sha1": "58d47f3fa2c7f199df73bef7e1bf5ce4422e8377",
@@ -353,6 +519,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "f18568ff25aa4039765339b94ee84bad1fcfc2a7",
                     "size": 12442
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "a2d4ed2e5e70b8bebbe95ac5d3dd7a296fb285b0",
+                    "size": 35304
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "dff2773bfa530a012370c32e049388387448506a",
+                    "size": 30780
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "019acd6554a66eddf66261103d38f611acdc06fa",
+                    "size": 27696
                 }
             },
             "absent": []
@@ -361,8 +551,8 @@
             "tag": "1.14.0",
             "commit": "9c9be90821ffd6132b40b5f04982522a61d7ad30",
             "archive": "files/1.14.0.json.gz",
-            "archiveSha256": "0d6efefc3a5c518146b903cdcd4c7534c495f4917d10ee8775a355c52d15e54f",
-            "archiveBytes": 377397,
+            "archiveSha256": "4ad7db02f6cce15a145ee018b948ceba8b8e68b3fcaa917832de46ac1e3162bb",
+            "archiveBytes": 399958,
             "files": {
                 "public/index.html": {
                     "sha1": "85c5a0a5221391591bb7ba0f4628f66001aa4920",
@@ -407,6 +597,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "f18568ff25aa4039765339b94ee84bad1fcfc2a7",
                     "size": 12442
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "f2673eae1e60dffd700f48f2a86a5fc72e32dc49",
+                    "size": 36999
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "a8608f7d0d30db1847a6d71a92d145c010970104",
+                    "size": 30746
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "38bc4adcbf9b1799cb873006356fb5a6e1bf7796",
+                    "size": 27914
                 }
             },
             "absent": []
@@ -415,8 +629,8 @@
             "tag": "1.15.0",
             "commit": "1c0e7ea9556afcc3ae55c888287dff67a6aa42fc",
             "archive": "files/1.15.0.json.gz",
-            "archiveSha256": "f634e148085b9ba45df309d0c340634a70be582b689084ab5d6e4c566d012460",
-            "archiveBytes": 385805,
+            "archiveSha256": "407c5e27570838e27cef25e8c1b2ed576efb7d59c430f347b76cd56caf7216fc",
+            "archiveBytes": 409256,
             "files": {
                 "public/index.html": {
                     "sha1": "7b9d1bb829ae7988b7031dcc9926c433296c3f5e",
@@ -461,6 +675,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "53b3bcc45ed5f273ed98d6aa1b025d6756e8adc1",
                     "size": 12612
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "82abdd24c40d0459ad2bc3bef120e248133ba0e5",
+                    "size": 4521
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "71e7e9ba62f15405b0adabeda435041a264ac90a",
+                    "size": 38527
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "a8608f7d0d30db1847a6d71a92d145c010970104",
+                    "size": 30746
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "6b4bd688e1dfeb8dcb29dffa719bb00c932d482b",
+                    "size": 30297
                 }
             },
             "absent": []
@@ -469,8 +707,8 @@
             "tag": "1.16.0",
             "commit": "e3b866b5d2bcc7fbaa889bb926fbb567cd1ed25b",
             "archive": "files/1.16.0.json.gz",
-            "archiveSha256": "7fbd159ea05b0f915e1f67b099bd9183637110479fbaf15c9012f37011005e4e",
-            "archiveBytes": 391441,
+            "archiveSha256": "babad480006aafd7faed96464ed00102da014b22f1e78dbb2caa6a7cbaa72643",
+            "archiveBytes": 415493,
             "files": {
                 "public/index.html": {
                     "sha1": "8edf5eb07c0f92630ca9658f01fd98c0adabe3dc",
@@ -515,6 +753,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "53b3bcc45ed5f273ed98d6aa1b025d6756e8adc1",
                     "size": 12612
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "65c1d5023fd3a926d1ecdf284ff05a6b254a308b",
+                    "size": 5048
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "624095594862b7ec39845604cc792ca1df811998",
+                    "size": 40227
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "a8608f7d0d30db1847a6d71a92d145c010970104",
+                    "size": 30746
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "2ad6ef46e98948a94a5367d3fd4b4ac12b5f6db9",
+                    "size": 30926
                 }
             },
             "absent": []
@@ -523,8 +785,8 @@
             "tag": "1.17.0",
             "commit": "e3f41666c69db032e17e079fcddcf40cf47e8593",
             "archive": "files/1.17.0.json.gz",
-            "archiveSha256": "1f732a8cfd8bba8e1e55803554433c6850bc7a902bb8dcd93cad2bb2bbdc1f0e",
-            "archiveBytes": 403215,
+            "archiveSha256": "0fb07331315ead4ac70670489a57a0feaceac802c38c675449df0705f1ee6a3a",
+            "archiveBytes": 427391,
             "files": {
                 "public/index.html": {
                     "sha1": "3c868526be633c90da3f60964866f350740a8ecf",
@@ -569,6 +831,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "eaff83b9bba857c0e83b1b067110dacbd539e453",
                     "size": 14261
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "c14be61d08a07c6418a6dd41e9c0f17310e101ce",
+                    "size": 5082
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "9aa21b744ad27021ec68c2b20a8bd10546328d05",
+                    "size": 41140
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "a8608f7d0d30db1847a6d71a92d145c010970104",
+                    "size": 30746
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "0f11709e8d377e418540ec76c32c5f578cab91b6",
+                    "size": 30992
                 }
             },
             "absent": []
@@ -577,8 +863,8 @@
             "tag": "1.18.0",
             "commit": "51ad27fb86d39a3daca3adaa970375c9670c12df",
             "archive": "files/1.18.0.json.gz",
-            "archiveSha256": "a863473e22f9e71d608d8de5d549a32c423b248e606e7f77f00f88d05f830443",
-            "archiveBytes": 417884,
+            "archiveSha256": "ad208c93097db6719662b8e03cb9e6a4a1551466cf1dfd67851cb1d51815a82f",
+            "archiveBytes": 445522,
             "files": {
                 "public/index.html": {
                     "sha1": "e429cf65065235f0c46456d0aa2fcf5b7463b305",
@@ -623,6 +909,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
                     "size": 14343
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "1904832e804c967f21e4b08ee8c7b3f86161a5fe",
+                    "size": 5278
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "9aa21b744ad27021ec68c2b20a8bd10546328d05",
+                    "size": 41140
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "b2b98cec1e0e7f296dd73c9cea0ce802b57faec7",
+                    "size": 45348
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "d061a9830f323deaa655ae59907a34af821be505",
+                    "size": 32461
                 }
             },
             "absent": []
@@ -631,8 +941,8 @@
             "tag": "1.19.0",
             "commit": "7e8663cd9c184a550b37238218bdd32c6efc68e9",
             "archive": "files/1.19.0.json.gz",
-            "archiveSha256": "a139b5d155ba834ce8617e8282678e5a2e29d0a9ba93f832757346b8be2903f3",
-            "archiveBytes": 421936,
+            "archiveSha256": "7849fb33f51aeb499cf37ddcdd91b74618d0c122e17c75bf8ff0ffb989b8da37",
+            "archiveBytes": 450735,
             "files": {
                 "public/index.html": {
                     "sha1": "dd95a2c728a1a1e37fc7fa8e2fb88416757946e9",
@@ -677,6 +987,30 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
                     "size": 14343
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "1904832e804c967f21e4b08ee8c7b3f86161a5fe",
+                    "size": 5278
+                },
+                "src/endpoints/chats.js": {
+                    "sha1": "99d1c6ee95da2b20ff03bac674ad018b661f58ba",
+                    "size": 44549
+                },
+                "public/lib/eventemitter.js": {
+                    "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+                    "size": 5097
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "b2b98cec1e0e7f296dd73c9cea0ce802b57faec7",
+                    "size": 45348
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "4c335deae3f935c1078cf295d8db8424e36717e9",
+                    "size": 32895
                 }
             },
             "absent": []
@@ -685,8 +1019,8 @@
             "tag": "1.19.1",
             "commit": "82b64a45c34facbc98ff4b9f33c067d3ccab6a17",
             "archive": "files/1.19.1.json.gz",
-            "archiveSha256": "102a0ee28940a774eb472b8dad828c5d3bea643ad1e70312a34ddb3d9d690066",
-            "archiveBytes": 432139,
+            "archiveSha256": "e93061056a513e1b757572288679673823abc970629df9f291d8e30cfe521b0a",
+            "archiveBytes": 450486,
             "files": {
                 "public/index.html": {
                     "sha1": "dd95a2c728a1a1e37fc7fa8e2fb88416757946e9",
@@ -739,6 +1073,22 @@
                 "public/css/mobile-styles.css": {
                     "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
                     "size": 14343
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "1904832e804c967f21e4b08ee8c7b3f86161a5fe",
+                    "size": 5278
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "b2b98cec1e0e7f296dd73c9cea0ce802b57faec7",
+                    "size": 45348
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "4c335deae3f935c1078cf295d8db8424e36717e9",
+                    "size": 32895
                 }
             },
             "absent": []
@@ -747,8 +1097,8 @@
             "tag": "1.20.0",
             "commit": "474801c4f8bb74425e8f62bbe4c81c52bf0bc5e4",
             "archive": "files/1.20.0.json.gz",
-            "archiveSha256": "d3951e3b39702e04b6211ee0bf122df77ea56cf421605b5a6930f9f84dbe0b6b",
-            "archiveBytes": 457985,
+            "archiveSha256": "2e9a7f00eb666ff37e9de768144a4f1739c5aad6d6542e3bcb27b3d63ed2e400",
+            "archiveBytes": 479223,
             "files": {
                 "public/css/mobile-styles.css": {
                     "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
@@ -801,6 +1151,22 @@
                 "src/endpoints/settings.js": {
                     "sha1": "6eb5704f5ebb427c6d99e241b7509d41c68af0d5",
                     "size": 13765
+                },
+                "public/login.html": {
+                    "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+                    "size": 4905
+                },
+                "public/scripts/templates/welcomePanel.html": {
+                    "sha1": "d5ac14d9d34f5463515eac5b1b8a3a03510fb448",
+                    "size": 5548
+                },
+                "public/scripts/extensions/connection-manager/index.js": {
+                    "sha1": "c4245d64f118f58576d0cef2286d161090486359",
+                    "size": 53960
+                },
+                "public/scripts/extensions/shared.js": {
+                    "sha1": "9ca0b8b8695df7419f466cf2d552069ddc45274e",
+                    "size": 35893
                 }
             },
             "absent": []

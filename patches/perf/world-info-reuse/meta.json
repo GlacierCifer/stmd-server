@@ -7,7 +7,6 @@
     "fix": "优先用 getSettings() 存下的 globalThis.__stSettingsPayload；没有就先等最多 15 秒，等不到才退回一次真实请求。",
     "risk": "改的是酒馆前端文件：刷新页面生效；酒馆升级会覆盖，回面板重新应用即可。依赖 settings-payload-cache，两者要一起装。",
     "supports": [
-        "1.12.14-1.19.1",
-        "1.20.1-1.20.1"
+        "1.13.3-1.20.1"
     ]
 }

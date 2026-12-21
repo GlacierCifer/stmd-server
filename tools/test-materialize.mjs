@@ -39,8 +39,9 @@ function sh(cmd, args, cwd) {
 // 临时 ROOT：只放 patches/ 和 state/，备份写在这里，不污染仓库
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'stmd-mat-'));
 fs.cpSync(path.join(repo, 'patches'), path.join(ROOT, 'patches'), { recursive: true });
-// 这个自测的沙盒固定是 1.19.1；只支持更高版本（比如 1.20.1 才新增的调用点 / Logo 替换）的补丁
-// 在这里不适用，不拿它们来算 1.19.1 的目标文件数 / 闸门。
+// 这个自测的沙盒固定是 1.19.1；只支持更高版本（比如 1.20.1 才新增的调用点）的补丁，
+// 以及默认关闭、要用户自己开的补丁（Logo 替换 / 启动画面自定义）不拿它们来算这个自测的
+// 默认启用目标文件数 / 闸门。它们由 audit-originals 的逐版本审计单独校验。
 const sandboxVersion = (() => {
     try { return JSON.parse(fs.readFileSync(path.join(ST, 'package.json'), 'utf8')).version; } catch { return ''; }
 })();
@@ -53,6 +54,10 @@ for (const group of fs.readdirSync(path.join(ROOT, 'patches'), { withFileTypes: 
         try { meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch { /* 无 meta 的目录本来也不会被读取 */ }
         const supports = Array.isArray(meta?.supports) ? meta.supports : [];
         if (sandboxVersion && supports.length && !supports.some((range) => inRange(sandboxVersion, range))) {
+            fs.rmSync(dir, { recursive: true, force: true });
+            continue;
+        }
+        if (meta?.defaultEnabled === false) {
             fs.rmSync(dir, { recursive: true, force: true });
         }
     }

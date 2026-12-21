@@ -7,7 +7,6 @@
     "fix": "manifest.json 请求加时间戳（永远拿最新的 version）；bundle.js 的 URL 拼上 manifest.version（版本没变时仍命中缓存，版本一变立即拉新）。manifest.js 自己已带 v= 参数时（如 bundle.js?v=1.19.43）直接用原 URL，不再重复拼——early-bridge 的 modulepreload 用的就是这个原 URL，拼成另一个 URL 会让预载白下、真正 import 再下一遍。callExtensionHook 的 import() 必须用同一个带版本号的 URL——否则同一份脚本会被当成两个模块各执行一次。",
     "risk": "可选补丁、运行时生效。只改 URL 拼接，不改变加载顺序；版本号缺失时回退到 0（等价于不用版本）。",
     "supports": [
-        "1.17.0-1.19.1",
-        "1.20.1-1.20.1"
+        "1.17.0-1.20.1"
     ]
 }

@@ -7,8 +7,7 @@
     "fix": "把这条流式路径的 innerHTML 换成 morphdom：先用 cloneNode(false) 的壳装新 HTML，再 morphdom 到原元素上（只动有差异的节点）。同条件基准：2k 33→12ms、4k 45→17ms、8k 90→28ms、16k 177→49ms（2.6–3.6×）。最终 DOM 与原来 innerHTML 完全一致（同一份 formattedText）。",
     "risk": "morphdom 会复用旧节点、比 innerHTML 少丢一次 DOM，但文本/结构等价；如果某个扩展粗暴地往 .mes_text 的子节点上挂了只属于旧节点的引用，可能受影响。stream_fade_in 分支保持原样（它本来就用 morphdom）；非流式消息（updateMessageBlock 等）完全没动。改的是 public 前端文件 → 刷新页面生效。",
     "supports": [
-        "1.16.0-1.19.1",
-        "1.20.1-1.20.1"
+        "1.16.0-1.20.1"
     ],
     "restart": false
 }

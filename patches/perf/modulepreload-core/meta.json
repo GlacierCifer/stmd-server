@@ -7,8 +7,7 @@
     "fix": "在 index.html 的 </head> 前预载最深链上 30 个模块（跳过 importmap 已代理的 4 个），让它们并行下载；不支持 modulepreload 的浏览器忽略。",
     "risk": "多 30 个 link 标签（约 2KB）；不支持 modulepreload 的旧浏览器无变化。",
     "supports": [
-        "1.19.0-1.19.1",
-        "1.20.1-1.20.1"
+        "1.12.14-1.20.1"
     ],
     "needsRestart": false
 }
