@@ -1,3 +1,11 @@
+## 0.8.100 — 2026-12-21
+
+### 酒馆本体升级：可用性统一要求酒馆目录是 git checkout
+
+- 以前只有 Termux 手动路线检查 `.git`；systemd / supervisor 管服务的 Linux 上，zip 解压 / 手动拷贝的酒馆也会显示「酒馆本体升级」可用。点了会先自动还原物化补丁，再在 `git fetch --depth 1 origin ...` 失败（白还原、白等待）。现在 `/status` 的 `capabilities.tavernUpdate` 和 `/update/tavern`（GET/POST）都要求 `.git` 存在，否则标不可用并说明「酒馆目录不是 git checkout（没有 .git）…zip 解压 / 手动拷贝请按官方方式升级」。
+- 支持范围不变：官方 git clone、按 tag 拉取的 detached HEAD、release 分支都行；要求 origin 能拉到官方 tag / release 分支。Docker 仍走镜像更新（面板禁用并提示）。前端 1.19.48 在「酒馆本体升级」的 ? 说明里同步标注了前提。
+- test-routes 新增：canManageServices=true 且无 `.git` → 不可用；补上 `.git` → 可用。
+
 ## 0.8.99 — 2026-12-21
 
 ### 启动提速：修 ext-js-cache-bust 与 early-bridge 的 URL 不一致（bundle 被下载两遍）

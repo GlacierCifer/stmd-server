@@ -488,13 +488,22 @@ export async function init(router) {
         }
     };
 
-    // 酒馆本体升级需要 ST_ROOT 是 git checkout；Termux 手动模式同样能做（由 worker 执行）。
-    const tavernUpdateAllowed = () => !IS_DOCKER && (
-        CAN_MANAGE_SERVICES || (IS_TERMUX && fs.existsSync(path.join(ST_ROOT, '.git')))
-    );
-    const tavernUpdateUnavailableReason = IS_DOCKER
-        ? DOCKER_UPDATE_HINT
-        : (IS_TERMUX ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级' : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）');
+    // 酒馆本体升级需要 ST_ROOT 是 git checkout（有 .git，origin 能拉到官方 tag / 分支）；
+    // 有服务管理器的 Linux 也一样要查：zip 解压 / 手动拷贝的目录以前会显示「可用」，
+    // 点下去先把物化补丁还原了、再在 git fetch 处失败。Termux 手动模式由 worker 执行。
+    const tavernIsGitCheckout = () => fs.existsSync(path.join(ST_ROOT, '.git'));
+    const tavernUpdateAllowed = () => !IS_DOCKER
+        && (CAN_MANAGE_SERVICES || IS_TERMUX)
+        && tavernIsGitCheckout();
+    const tavernUpdateUnavailableReason = () => {
+        if (IS_DOCKER) return DOCKER_UPDATE_HINT;
+        if (!tavernIsGitCheckout()) {
+            return '酒馆目录不是 git checkout（没有 .git）：酒馆本体升级只支持从官方 git 仓库拉取或按 tag 拉取的酒馆；zip 解压 / 手动拷贝的请按官方方式升级';
+        }
+        return IS_TERMUX
+            ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级'
+            : '手动安装模式：酒馆本体请按官方方式升级（升级后手动重启）';
+    };
 
     // 升级脚本的细粒度进度（还原 / 抓取 / 检出 / 依赖 / 重新物化 / 重启）。
     // 只读状态文件：升级中旧进程也能回；重启空档请求失败时前端会忽略并继续等。
@@ -518,7 +527,7 @@ export async function init(router) {
         if (!tavernUpdateAllowed()) {
             return res.status(409).json({
                 ok: false,
-                reason: tavernUpdateUnavailableReason,
+                reason: tavernUpdateUnavailableReason(),
                 version: VERSION,
             });
         }
@@ -563,7 +572,7 @@ export async function init(router) {
         if (!tavernUpdateAllowed()) {
             return res.status(409).json({
                 ok: false,
-                reason: tavernUpdateUnavailableReason,
+                reason: tavernUpdateUnavailableReason(),
                 version: VERSION,
             });
         }

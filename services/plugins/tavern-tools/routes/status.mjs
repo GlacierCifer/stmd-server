@@ -158,17 +158,20 @@ export function register(router, ctx) {
             endpoint: '/api/plugins/tavern-tools/update/check',
             label: '后端更新',
         };
-        const tavernUpdateAvailable = !IS_DOCKER
-            && (CAN_MANAGE_SERVICES || (CAN_SELF_UPDATE && fs.existsSync(path.join(ST_ROOT, '.git'))));
+        const tavernGitCheckout = fs.existsSync(path.join(ST_ROOT, '.git'));
+        const tavernUpdateAvailable = !IS_DOCKER && tavernGitCheckout
+            && (CAN_MANAGE_SERVICES || CAN_SELF_UPDATE);
         capabilities.tavernUpdate = {
-            // Termux 手动模式也可以升级：要求酒馆目录是 git checkout（升级脚本会 git fetch/checkout）。
-            // 不是 git 安装（zip 解压）时仍保持不可用，先把这张牌亮成可用只会点了才报错。
+            // 两种自动路线（systemd/supervisor 与 Termux）都要求酒馆目录是 git checkout（升级脚本会 git fetch/checkout）。
+            // 不是 git 安装（zip 解压）时一律不可用，先把这张牌亮成可用只会点了才报错（而且会先还原物化补丁）。
             available: tavernUpdateAvailable,
             reason: tavernUpdateAvailable
                 ? undefined
                 : (IS_DOCKER
                     ? 'Docker 部署：酒馆本体升级请更新镜像（docker compose pull && docker compose up -d）；不要用面板升级'
-                    : (CAN_SELF_UPDATE ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级（当前不是 git 仓库）' : manualReason)),
+                    : (!tavernGitCheckout
+                        ? '酒馆目录不是 git checkout（没有 .git）：酒馆本体升级只支持从官方 git 仓库拉取或按 tag 拉取的酒馆；zip 解压 / 手动拷贝的请按官方方式升级'
+                        : (CAN_SELF_UPDATE ? 'Termux 手动模式：酒馆需要是 git checkout 才能升级（当前不是 git 仓库）' : manualReason))),
             version: VERSION,
             endpoint: '/api/plugins/tavern-tools/update/tavern',
             label: '酒馆本体升级',

@@ -525,6 +525,21 @@ test('Termux + 酒馆是 git checkout 时 tavernUpdate 可用；不是 git 时�
     }
 });
 
+test('有服务管理器但酒馆不是 git checkout：tavernUpdate 也不可用（不误报可用，不先还原补丁再失败）', async () => {
+    const gitDir = path.join(stRoot, '.git');
+    fs.rmSync(gitDir, { recursive: true, force: true });
+    try {
+        const noGit = await invoke(buildRouter({ canManageServices: true }), 'GET', '/status');
+        assert.equal(noGit.body.capabilities.tavernUpdate.available, false);
+        assert.match(String(noGit.body.capabilities.tavernUpdate.reason || ''), /git checkout/);
+        fs.mkdirSync(gitDir, { recursive: true });
+        const withGit = await invoke(buildRouter({ canManageServices: true }), 'GET', '/status');
+        assert.equal(withGit.body.capabilities.tavernUpdate.available, true, 'git checkout 时才可用');
+    } finally {
+        fs.rmSync(gitDir, { recursive: true, force: true });
+    }
+});
+
 // ── 13. /blur/*：上游 404 透传状态码（替换 fetch，不出网）
 test('GET /blur/* 上游失败时透传状态码与 blur reason', async () => {
     const realFetch = globalThis.fetch;
