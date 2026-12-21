@@ -6,3 +6,4 @@ export async function updateWorldInfoList() {
     });
 
     if (result.ok) {
+        const data = await result.json();

@@ -5,6 +5,11 @@
 - `ext-js-cache-bust` 的 `addExtensionScript` / `callExtensionHook` 只在 `manifest.js` **没有 `v=` 参数**时才追加版本号。小美化集的 manifest 自带 `bundle.js?v=1.19.43`，以前会被再拼成 `?v=…&v=…`，与 `early-bridge` 的 modulepreload URL 不同 → 202 KB 的 bundle 被下载两遍，第二次 230–250 ms，`loadedAt` 恰好卡在第二次下载后面（6/6 次冷启动复现）。
 - 已经自带 `v=` 的扩展直接用原 URL（与预载一致，命中 modulepreload）；其它不带版本号的扩展行为不变。只改 URL 拼接，不改加载顺序与缓存语义。
 
+### 修复：`world-info-reuse` 在 `updateWorldInfoList()` 里留了一行引用 `result` 的旧代码
+
+- 验证 1.19.45 的「删除角色提示世界书」时发现：物化后的 `world-info.js` 在 `updateWorldInfoList()` 抛 `ReferenceError: result is not defined` —— hunk 只替换到 `if (result.ok) {`，后面原版的 `const data = await result.json();` 没被消费。导致**新建 / 删除 / 导入世界书后的列表刷新中断**，`deleteWorldInfo()` 也会在末尾抛错（删除请求本身已成功但调用方看不到 true）。
+- 修法：把 `const data = await result.json();` 纳入 `hunk-0.before.txt`（与 1.19.1 / 1.20.1 原版一致），after 用已有 `data`，不再重复 `result.json()`；`meta.json` 的「只支持两版原版」不变。两个版本一起修。
+
 ## 0.8.98 — 2026-12-21
 
 ### 酒馆 Logo 替换：上传图片 + 物化补丁
