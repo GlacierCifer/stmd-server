@@ -1,3 +1,10 @@
+## 0.8.99 — 2026-12-21
+
+### 启动提速：修 ext-js-cache-bust 与 early-bridge 的 URL 不一致（bundle 被下载两遍）
+
+- `ext-js-cache-bust` 的 `addExtensionScript` / `callExtensionHook` 只在 `manifest.js` **没有 `v=` 参数**时才追加版本号。小美化集的 manifest 自带 `bundle.js?v=1.19.43`，以前会被再拼成 `?v=…&v=…`，与 `early-bridge` 的 modulepreload URL 不同 → 202 KB 的 bundle 被下载两遍，第二次 230–250 ms，`loadedAt` 恰好卡在第二次下载后面（6/6 次冷启动复现）。
+- 已经自带 `v=` 的扩展直接用原 URL（与预载一致，命中 modulepreload）；其它不带版本号的扩展行为不变。只改 URL 拼接，不改加载顺序与缓存语义。
+
 ## 0.8.98 — 2026-12-21
 
 ### 酒馆 Logo 替换：上传图片 + 物化补丁

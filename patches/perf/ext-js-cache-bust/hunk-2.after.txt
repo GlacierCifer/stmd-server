@@ -1,4 +1,9 @@
     // [tavern-tools] 与 addExtensionScript 用同一个带版本号的 URL：否则 import() 会把同一份
-    // 扩展脚本当成另一个模块再执行一遍（有 activate 钩子的扩展——如酒馆助手——会注册两次）
-    const url = `/scripts/extensions/${name}/${manifest.js}${String(manifest.js).includes('?') ? '&' : '?'}v=${encodeURIComponent(String(manifest.version || '0'))}`;
+    // 扩展脚本当成另一个模块再执行一遍（有 activate 钩子的扩展——如酒馆助手——会注册两次）。
+    // manifest.js 自带 v= 时（例如 bundle.js?v=1.19.43）不重复拼，才能和 early-bridge 的预载 URL 一致、命中 modulepreload。
+    const jsPath = String(manifest.js);
+    const versionedPath = /[?&]v=/.test(jsPath)
+        ? jsPath
+        : `${jsPath}${jsPath.includes('?') ? '&' : '?'}v=${encodeURIComponent(String(manifest.version || '0'))}`;
+    const url = `/scripts/extensions/${name}/${versionedPath}`;
     console.debug(`callExtensionHook: Calling hook "${hookName}" (function "${hookFunctionName}") for extension "${name}"`);
