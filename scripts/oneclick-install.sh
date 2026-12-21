@@ -67,6 +67,8 @@ PURGE=0
 DOCKER_OVERRIDE_REMOVED=0
 DOCKER_COMPOSE_FILE=""
 WITH_PYTHON=0
+LINUX_MANUAL=0
+PYTHON_BIN=""
 
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -149,12 +151,17 @@ if [[ "${PREFIX:-}" == *com.termux* || -n "${TERMUX_VERSION:-}" || "${HOME:-}" =
     PLATFORM="termux"
 elif [ "$(uname -s 2>/dev/null || echo unknown)" = "Linux" ]; then
     PLATFORM="linux"
+    # 安卓里的 Debian/Linux 容器（喵喵一键脚本等）也没有真正的 systemd。
+    # 这种环境不能走 install.sh 的 systemd 安装路线，要走 install.mjs 的手动模式。
+    if [ ! -d /run/systemd/system ]; then LINUX_MANUAL=1; fi
 else
     fail "这个脚本只支持 Android Termux / 兼容安卓鸿蒙 / Linux 云酒馆。Windows 请用 PowerShell 版脚本。" 2
 fi
 
 if [ "$PLATFORM" = "termux" ]; then
     say "  · 平台：Android Termux / 兼容安卓的鸿蒙"
+elif [ "$LINUX_MANUAL" = 1 ]; then
+    say "  · 平台：Linux 手动模式（没检测到 systemd；安卓上的 Linux 容器也走这里）"
 else
     say "  · 平台：Linux 云酒馆"
     if [ "${EUID:-$(id -u)}" -ne 0 ]; then
@@ -374,9 +381,13 @@ reinstall_backend_if_conflict() {
         if ! run_docker_backend_install; then
             fail "Docker 容器里的全量重装失败，请看日志最后几行。" 1
         fi
-    elif [ "$PLATFORM" = "termux" ]; then
+    elif [ "$PLATFORM" = "termux" ] || [ "$LINUX_MANUAL" = 1 ]; then
         ( cd "$ST" && node "$REPO/install.mjs" --uninstall --purge ) >>"$LOG" 2>&1
-        ( cd "$ST" && node "$REPO/install.mjs" ) >>"$LOG" 2>&1
+        if [ "$LINUX_MANUAL" = 1 ] && [ -n "$PYTHON_BIN" ]; then
+            ( cd "$ST" && node "$REPO/install.mjs" --st "$ST" --python "$PYTHON_BIN" ) >>"$LOG" 2>&1
+        else
+            ( cd "$ST" && node "$REPO/install.mjs" ) >>"$LOG" 2>&1
+        fi
     else
         bash "$REPO/install.sh" --uninstall --purge --st "$ST" --user default-user >>"$LOG" 2>&1
         bash "$REPO/install.sh" --no-nginx --st "$ST" --user default-user >>"$LOG" 2>&1
@@ -906,12 +917,13 @@ elif [ "$DOCKER" = 1 ]; then
         say "  · 宿主机不需要 Node / Python；官方镜像没有 Python/Pillow，头像缩图 / 去重 / 背景压缩 / 预模糊会不可用（小优化集补丁等 JS 功能不受影响；要补齐用 docker/Dockerfile 建自定义镜像）"
     fi
 else
-    step "检查云酒馆依赖（Node / Git / Python3 / Pillow）"
+    step "检查 Linux 依赖（Node / Git / Python3 / Pillow）"
     for c in node git curl python3; do
         command -v "$c" >/dev/null 2>&1 || fail "缺少必需依赖：$c。请先安装后再运行一键脚本。" 2
     done
     node_is_ok || fail "Node 不可用或版本低于 20（酒馆要求 Node ≥ 20）。启动日志请发给发布者。" 2 "node -v"
-    if ! python3 -c 'import PIL' >/dev/null 2>&1; then
+    PYTHON_BIN="$(command -v python3 2>/dev/null || true)"
+    if ! "$PYTHON_BIN" -c 'import PIL' >/dev/null 2>&1; then
         say "  · 检测到 Python3 或 Pillow 缺失，尝试用系统包管理器安装…"
         if command -v apt-get >/dev/null 2>&1; then
             DEBIAN_FRONTEND=noninteractive apt-get update -y >>"$LOG" 2>&1
@@ -923,9 +935,20 @@ else
         else
             fail "找不到 Python3/Pillow，也未识别到 apt-get/dnf/yum。请手动安装 Python3 和 Pillow 后再运行。" 2
         fi
-        python3 -c 'import PIL' >/dev/null 2>&1 || fail "Python3 或 Pillow 安装后仍不可用。请把这一屏发给发布者。" 2 "python3 -c 'import PIL'"
+        # 机器上可能有两份 python3（例如 /usr/local/bin 的自带版本与 apt 的 /usr/bin/python3）。
+        # 先找一份真的能 import PIL 的再用，别让 PATH 里先撞上的那份把整步卡死。
+        if ! "$PYTHON_BIN" -c 'import PIL' >/dev/null 2>&1; then
+            for py_candidate in /usr/bin/python3 /usr/local/bin/python3; do
+                if [ -x "$py_candidate" ] && "$py_candidate" -c 'import PIL' >/dev/null 2>&1; then
+                    PYTHON_BIN="$py_candidate"
+                    say "  · 默认 python3 没有 Pillow，但 $py_candidate 有；安装器改用 $py_candidate"
+                    break
+                fi
+            done
+        fi
+        "$PYTHON_BIN" -c 'import PIL' >/dev/null 2>&1 || fail "Python3 或 Pillow 安装后仍不可用。请把这一屏发给发布者。" 2 "$PYTHON_BIN -c 'import PIL'"
     fi
-    say "  · 已就绪：$(node_version) · $(python3 --version 2>&1) · Pillow ok"
+    say "  · 已就绪：$(node_version) · $("$PYTHON_BIN" --version 2>&1) · Pillow ok"
 fi
 
 # ── 5. 找到 / 更新后端仓库 ─────────────────────────────────
@@ -1091,13 +1114,17 @@ stop_termux_st() {
     sleep 1
 }
 
-if [ "$PLATFORM" = "termux" ]; then
+if [ "$PLATFORM" = "termux" ] || [ "$LINUX_MANUAL" = 1 ]; then
     step "暂停旧酒馆并运行后端安装器"
     stop_termux_st
     if [ -f "$HOME/.tavern-tools/services.sh" ]; then
         bash "$HOME/.tavern-tools/services.sh" stop >>"$LOG" 2>&1 || true
     fi
-    if ! ( cd "$ST" && node "$REPO/install.mjs" ) >>"$LOG" 2>&1; then
+    if [ "$LINUX_MANUAL" = 1 ] && [ -n "$PYTHON_BIN" ]; then
+        if ! ( cd "$ST" && node "$REPO/install.mjs" --st "$ST" --python "$PYTHON_BIN" ) >>"$LOG" 2>&1; then
+            reinstall_backend_if_conflict
+        fi
+    elif ! ( cd "$ST" && node "$REPO/install.mjs" ) >>"$LOG" 2>&1; then
         reinstall_backend_if_conflict
     fi
     ROOT="$HOME/.tavern-tools"
@@ -1207,7 +1234,7 @@ wait_http() {
                 2??|3??|4??) WAIT_HTTP_CODE="$code"; return 0 ;;
             esac
         done
-        if [ "$PLATFORM" = "termux" ] && [ -n "$SERVER_PID" ] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
+        if { [ "$PLATFORM" = "termux" ] || [ "$LINUX_MANUAL" = 1 ]; } && [ -n "$SERVER_PID" ] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
             return 1
         fi
         sleep 1
@@ -1279,7 +1306,7 @@ if [ "$DOCKER" = 1 ]; then
         say "  ⚠ 宿主机 127.0.0.1:${PORT} 没有响应（可能没发布这个端口、只绑定了别的地址，或酒馆只走反向代理入口）。"
         say "  · 已跳过 HTTP 探测，继续安装与自检；请用你平时访问酒馆的地址打开「小优化集」确认。"
     fi
-elif [ "$PLATFORM" = "termux" ]; then
+elif [ "$PLATFORM" = "termux" ] || [ "$LINUX_MANUAL" = 1 ]; then
     step "启动服务并等待酒馆就绪"
     # 可选辅助服务（Python/Pillow 已在前面补齐）
     if bash "$HOME/.tavern-tools/services.sh" start >>"$LOG" 2>&1; then
@@ -1409,6 +1436,8 @@ if [ "$DOCKER" = 1 ]; then
             ;;
     esac
     say "后端程序在容器内 $CONTAINER_ROOT（宿主机 $ST/plugins/.tavern-tools）；小美化集在宿主机 $ST/data/default-user/extensions/ST-Model-Display。"
+elif [ "$LINUX_MANUAL" = 1 ]; then
+    say "酒馆已在后台运行（Linux 手动模式）；如果没有起来，按原来的方式重启一次。"
 elif [ "$PLATFORM" = "termux" ]; then
     say "酒馆已在后台运行；可以关这个 Termux 窗口，但不要强制停止 Termux。"
 fi

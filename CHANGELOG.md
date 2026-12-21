@@ -1,3 +1,11 @@
+## 0.8.103 — 2026-12-21
+
+### 一键脚本：安卓上的 Debian/Linux 容器自动走手动模式
+
+- 平台识别不再把它当 systemd 云酒馆：`PLATFORM=linux` 且没有 `/run/systemd/system` 时自动切到 Linux 手动模式，用 `install.mjs` 装到 `~/.tavern-tools`（同手动安装器），安装后按 Termux 的方式停旧酒馆、起 services 与 `start.sh` 并等 HTTP，不再调用依赖 systemd 的 `install.sh`。有 systemd 的云酒馆行为不变。
+- 修 Python/Pillow 误判：Linux 依赖检查保存实际 `PYTHON_BIN`；apt 装完 `python3-pil` 后若默认 `python3` 仍不能 import PIL，会尝试 `/usr/bin/python3`、`/usr/local/bin/python3`，找到可用的就显式传给 `install.mjs --python`，并在面板桩里使用该解释器。
+- 手动重装路径同样传 --python；保留原 Termux / Docker / 有 systemd 云酒馆分支。
+
 ## 0.8.102 — 2026-12-21
 
 ### 源补丁最低兼容版本补齐（官方 16 个主要版本逐版源码审计）
