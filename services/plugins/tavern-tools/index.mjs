@@ -1054,11 +1054,70 @@ export async function init(router) {
         res.json({ ok: true, id, enabled, needsRestart: isServerTarget(id), version: VERSION });
     });
 
-    // ── 酒馆 Logo 自定义（配合 patches/logo 的三个文本补丁）────
-    // 上传图写到 ST 的 public/img/stmd-logo.png（静态公开，登录页未登录也能取到）。
-    // 现用的 logo.png 一律不碰：关闭 logo 补丁后 HTML/JS 指回它，官方 Logo 就回来了。
-    const customLogoFile = () => path.join(ST_ROOT, 'public', 'img', 'stmd-logo.png');
-    const officialLogoFile = () => path.join(ST_ROOT, 'public', 'img', 'logo.png');
+    // ── 酒馆 Logo + 启动画面自定义（配合 patches/logo 的文本补丁）────
+    // 图片写到 ST 的 public/img/（静态公开，登录页未登录也能取到）。
+    // 现用的 logo.png / loader.css 一律不碰：关闭 logo 补丁后 HTML/JS 指回原版，官方 Logo 就回来了。
+    const stImageDir = () => path.join(ST_ROOT, 'public', 'img');
+    const customLogoFile = () => path.join(stImageDir(), 'stmd-logo.png');
+    const customGearFile = () => path.join(stImageDir(), 'stmd-gear.png');
+    const splashManifestFile = () => path.join(stImageDir(), 'stmd-splash.json');
+    const officialLogoFile = () => path.join(stImageDir(), 'logo.png');
+    const splashSettingsFile = () => path.join(ROOT, 'state', 'splash-custom.json');
+
+    /** 看文件头就知道图片格式与像素尺寸（不依赖 sharp / file-type）。 */
+    const inspectImage = (buffer) => {
+        if (!buffer || buffer.length < 16) return null;
+        if (buffer.length >= 24 && buffer.subarray(0, 8).toString('hex') === '89504e470d0a1a0a') {
+            return { mime: 'image/png', width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+        }
+        const gifHead = buffer.subarray(0, 6).toString('ascii');
+        if (gifHead === 'GIF87a' || gifHead === 'GIF89a') {
+            return { mime: 'image/gif', width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
+        }
+        if (buffer.length >= 12 && buffer.subarray(0, 4).toString('ascii') === 'RIFF'
+            && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+            return { mime: 'image/webp', width: 0, height: 0 };
+        }
+        if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+            return { mime: 'image/jpeg', width: 0, height: 0 };
+        }
+        return null;
+    };
+    /** dataURL → Buffer / 图片信息。GIF、WebP 可以带多帧；PNG / GIF 额外检查像素尺寸。 */
+    const parseImageDataUrl = (dataUrl) => {
+        const raw = String(dataUrl || '');
+        if (raw.length > 24 * 1024 * 1024) return { error: 'image-too-large', status: 413 };
+        const match = /^data:image\/(?:png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=\s]+)$/.exec(raw);
+        if (!match) return { error: 'need-image-data-url', status: 400 };
+        const buffer = Buffer.from(match[1].replace(/\s+/g, ''), 'base64');
+        if (buffer.length < 16 || buffer.length > 16 * 1024 * 1024) return { error: 'image-too-large', status: 413 };
+        const info = inspectImage(buffer);
+        if (!info) return { error: 'not-an-image', status: 400 };
+        if ((info.mime === 'image/png' || info.mime === 'image/gif')
+            && (info.width < 16 || info.height < 16 || info.width > 4096 || info.height > 4096)) {
+            return { error: 'bad-dimensions', status: 400, width: info.width, height: info.height };
+        }
+        return { buffer, info };
+    };
+    const readSplashState = () => {
+        try {
+            const raw = JSON.parse(fs.readFileSync(splashSettingsFile(), 'utf8') || '{}') || {};
+            return { text: String(raw.text || '').slice(0, 120), gearSpin: raw.gearSpin !== false };
+        } catch {
+            return { text: '', gearSpin: true };
+        }
+    };
+    const writeFileAtomic = (file, content) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+        try {
+            fs.writeFileSync(tmp, content);
+            fs.renameSync(tmp, file);
+        } finally {
+            try { fs.rmSync(tmp, { force: true }); } catch { /* 已 rename */ }
+        }
+    };
+    const writeSplashState = (state) => writeFileAtomic(splashSettingsFile(), JSON.stringify(state, null, 2));
     const ensureCustomLogoFile = () => {
         try {
             const custom = customLogoFile();
@@ -1081,12 +1140,42 @@ export async function init(router) {
                 const sha = (file) => createHash('sha1').update(fs.readFileSync(file)).digest('hex');
                 customFile = sha(custom) !== sha(officialLogoFile());
             }
-            return { available: true, custom: customFile, size: stat.size, updatedAt: Math.round(stat.mtimeMs), url: '/img/stmd-logo.png' };
+            const mime = (() => { try { return inspectImage(fs.readFileSync(custom))?.mime || ''; } catch { return ''; } })();
+            return { available: true, custom: customFile, size: stat.size, updatedAt: Math.round(stat.mtimeMs), url: '/img/stmd-logo.png', mime };
         } catch (error) {
             return { available: false, custom: false, url: '/img/stmd-logo.png', reason: String(error?.message || error) };
         }
     };
+    const customGearInfo = () => {
+        try {
+            const file = customGearFile();
+            if (!fs.existsSync(file)) return { available: true, custom: false, url: '' };
+            const stat = fs.statSync(file);
+            const mime = (() => { try { return inspectImage(fs.readFileSync(file))?.mime || ''; } catch { return ''; } })();
+            return {
+                available: true, custom: true, size: stat.size, updatedAt: Math.round(stat.mtimeMs),
+                url: `/img/stmd-gear.png?t=${Math.round(stat.mtimeMs)}`, mime,
+            };
+        } catch (error) {
+            return { available: false, custom: false, url: '', reason: String(error?.message || error) };
+        }
+    };
+    const splashInfo = () => {
+        const state = readSplashState();
+        return { text: state.text, gearSpin: state.gearSpin, gear: customGearInfo() };
+    };
+    // 给被补丁接进酒馆启动画面的静态 JSON：只含公开的显示配置（文本 / 齿轮图 URL / 是否自转）。
+    const writeSplashManifest = () => {
+        const state = readSplashState();
+        const gear = customGearInfo();
+        writeFileAtomic(splashManifestFile(), JSON.stringify({
+            text: state.text || null,
+            gear: gear.custom ? gear.url : null,
+            gearSpin: state.gearSpin !== false,
+        }));
+    };
     ensureCustomLogoFile();
+    try { writeSplashManifest(); } catch { /* 首次启动时目录还没建好，不影响其它功能 */ }
     router.post('/custom-logo', (req, res) => {
         try {
             if (!ensureCustomLogoFile()) return res.status(500).json({ ok: false, reason: 'logo-files-missing' });
@@ -1094,26 +1183,43 @@ export async function init(router) {
                 fs.copyFileSync(officialLogoFile(), customLogoFile());
                 return res.json({ ok: true, ...customLogoInfo() });
             }
-            const dataUrl = String(req.body?.dataUrl || '');
-            if (dataUrl.length > 24 * 1024 * 1024) return res.status(413).json({ ok: false, reason: 'image-too-large' });
-            const match = /^data:image\/png;base64,([A-Za-z0-9+/=\s]+)$/.exec(dataUrl);
-            if (!match) return res.status(400).json({ ok: false, reason: 'need-png-data-url' });
-            const buffer = Buffer.from(match[1].replace(/\s+/g, ''), 'base64');
-            if (buffer.length < 33 || buffer.length > 16 * 1024 * 1024) return res.status(413).json({ ok: false, reason: 'image-too-large' });
-            if (buffer.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') return res.status(400).json({ ok: false, reason: 'not-a-png' });
-            const width = buffer.readUInt32BE(16);
-            const height = buffer.readUInt32BE(20);
-            if (width < 16 || height < 16 || width > 4096 || height > 4096) {
-                return res.status(400).json({ ok: false, reason: 'bad-dimensions', width, height });
-            }
-            const tmp = `${customLogoFile()}.${process.pid}.${Date.now()}.tmp`;
-            try {
-                fs.writeFileSync(tmp, buffer);
-                fs.renameSync(tmp, customLogoFile());
-            } finally {
-                try { fs.rmSync(tmp, { force: true }); } catch { /* 已 rename */ }
-            }
+            const parsed = parseImageDataUrl(req.body?.dataUrl);
+            if (parsed.error) return res.status(parsed.status).json({ ok: false, reason: parsed.error, ...(parsed.width ? { width: parsed.width, height: parsed.height } : {}) });
+            writeFileAtomic(customLogoFile(), parsed.buffer);
             return res.json({ ok: true, ...customLogoInfo() });
+        } catch (error) {
+            return res.status(500).json({ ok: false, reason: String(error?.message || error) });
+        }
+    });
+    router.post('/custom-gear', (req, res) => {
+        try {
+            if (req.body?.action === 'reset') {
+                fs.rmSync(customGearFile(), { force: true });
+                writeSplashManifest();
+                return res.json({ ok: true, ...customGearInfo(), splash: splashInfo() });
+            }
+            const parsed = parseImageDataUrl(req.body?.dataUrl);
+            if (parsed.error) return res.status(parsed.status).json({ ok: false, reason: parsed.error, ...(parsed.width ? { width: parsed.width, height: parsed.height } : {}) });
+            writeFileAtomic(customGearFile(), parsed.buffer);
+            writeSplashManifest();
+            return res.json({ ok: true, ...customGearInfo(), splash: splashInfo() });
+        } catch (error) {
+            return res.status(500).json({ ok: false, reason: String(error?.message || error) });
+        }
+    });
+    router.post('/splash-settings', (req, res) => {
+        try {
+            const body = req.body || {};
+            const state = readSplashState();
+            if (Object.hasOwn(body, 'text')) {
+                const text = String(body.text ?? '').replace(/\r/g, '').trim();
+                if (text.length > 120) return res.status(400).json({ ok: false, reason: 'text-too-long' });
+                state.text = text;
+            }
+            if (Object.hasOwn(body, 'gearSpin')) state.gearSpin = body.gearSpin !== false;
+            writeSplashState(state);
+            writeSplashManifest();
+            return res.json({ ok: true, ...splashInfo(), version: VERSION });
         } catch (error) {
             return res.status(500).json({ ok: false, reason: String(error?.message || error) });
         }
@@ -1143,7 +1249,7 @@ export async function init(router) {
             materialized: mat.active,
             stVersion,
             patches,
-            ...(group === 'logo' ? { customLogo: customLogoInfo() } : {}),
+            ...(group === 'logo' ? { customLogo: customLogoInfo(), splash: splashInfo() } : {}),
             hint: runtime
                 ? '运行时补丁：开关只改内存，不落盘。前端补丁刷新页面生效，服务端补丁要重启酒馆；关掉再刷新/重启即回到原版。'
                 : '改的是酒馆前端 / 服务端文件：前端补丁刷新页面生效，服务端补丁（needsRestart）要重启酒馆。酒馆升级会覆盖，回来重新应用即可。',
@@ -1648,6 +1754,27 @@ export async function init(router) {
     // [tavern-tools] 生成捕获：只在插件代理里做（不再 tee 酒馆源码，也不写聊天文件）
     // 统一写入层：所有落盘走 safeFs（原子写 / 备份 / 回读校验 / 回收站）
     safeFs.configure({ root: ROOT, dryRun: process.env.TT_DRY_RUN === '1' });
+    // 0.8.101：旧的 Logo 组只有 3 个补丁；新增的启动画面补丁要继承这一组的开关。
+    // 只在 state 里还没有这个新 id 时迁移一次；旧组本来开着就顺手把新补丁物化出来。
+    try {
+        const stateFile = path.join(ROOT, 'state', 'patches.json');
+        if (fs.existsSync(stateFile)) {
+            const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {};
+            const newId = 'st-logo-splash-custom';
+            if (typeof state[newId] !== 'boolean') {
+                const oldIds = ['st-logo-login', 'st-logo-splash', 'st-logo-welcome'];
+                const wasEnabled = oldIds.some((id) => state[id] === true);
+                state[newId] = wasEnabled;
+                fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+                if (wasEnabled) {
+                    const report = materialize.materialize(ROOT, ST_ROOT, {});
+                    if (!report.ok) console.warn('[tavern-tools] logo 新补丁自动物化失败:', report.reason || (report.conflicts || []).length);
+                }
+            }
+        }
+    } catch (error) {
+        console.warn('[tavern-tools] logo 新补丁状态迁移失败:', String(error?.message || error));
+    }
     // 回收站只留 7 天：清旧备份、清垃圾时进这里的文件，过期自动消失
     try {
         const pruned = safeFs.pruneTrash();

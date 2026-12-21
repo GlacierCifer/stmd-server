@@ -1,0 +1,31 @@
+    const initLoaderOverlay = loader.createOverlay();
+    initLoaderOverlay.classList.add('splash-screen');
+
+    // [tavern-tools] 启动画面的旋转齿轮 / 初始化文字自定义；没有配置就完全保持酒馆原样。
+    fetch('/img/stmd-splash.json', { cache: 'no-store' })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((splash) => {
+            if (!splash) return;
+            if (splash.gear) {
+                const spinner = initLoaderOverlay.querySelector('#load-spinner');
+                if (spinner) {
+                    const image = document.createElement('img');
+                    image.src = splash.gear;
+                    image.alt = '';
+                    image.style.cssText = 'display:block;width:100%;height:100%;object-fit:contain;';
+                    spinner.replaceChildren(image);
+                    spinner.classList.remove('fa-gear');
+                    if (splash.gearSpin === false) spinner.classList.remove('fa-spin');
+                }
+            }
+            if (splash.text) {
+                const message = initLoaderOverlay.querySelector('.splash-message');
+                if (message) {
+                    message.textContent = splash.text;
+                    delete message.dataset.i18n;
+                    message.style.whiteSpace = 'pre-line';
+                    message.style.textAlign = 'center';
+                }
+            }
+        })
+        .catch(() => { /* 保持酒馆默认启动画面 */ });

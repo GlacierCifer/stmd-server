@@ -1,3 +1,16 @@
+## 0.8.101 — 2026-12-21
+
+- 后续补充：`st-logo-splash-custom` 的 hunk 在写入自定义文字时加 `white-space: pre-line; text-align: center`，初始化文字支持换行（仍 ≤120 字）。
+
+### 酒馆启动画面：自定义旋转齿轮与初始化文字（配合前端 1.19.53）
+
+- `patches/logo` 新增 `st-logo-splash-custom`：在 `public/script.js` 创建启动遮罩后异步读取 `/img/stmd-splash.json`，可替换 `#load-spinner` 的 Font Awesome 齿轮为自定义图片（可按 `gearSpin` 去掉 `fa-spin`），并替换 `.splash-message` 的「Initializing…」文字（清掉 `data-i18n`，不被 locale 覆盖）。
+- 新增 `POST /custom-gear`（图片 data URL，支持 PNG / JPG / WebP / GIF；GIF、WebP 保留多帧；只存固定路径 `/img/stmd-gear.png`，reset=删除恢复默认 fa-gear）和 `POST /splash-settings`（text ≤120 字、gearSpin 布尔），写状态到 `state/splash-custom.json` 并生成公开的 `/img/stmd-splash.json`。
+- `POST /custom-logo` 不再强制 PNG：`inspectImage` 按文件头识别 PNG / JPEG / WebP / GIF，统一返回 mime；前端可把 GIF / 动画 WebP 原样上传（PNG/JPG 仍 canvas 转 PNG 缩到最长边 1024）。
+- `GET /patches?group=logo` 增加 `splash: { text, gearSpin, gear: { available, custom, size, updatedAt, url, mime } }`。
+- 迁移：旧 Logo 组（登录页 / 启动画面 / 欢迎页 3 个补丁）开着时，新补丁 `st-logo-splash-custom` 自动继承为开并物化一次；旧组关着或全新安装时默认关，不会擅自改源码。
+- 新增 `st-logo-splash-custom` 的补丁元数据与 hunk（1.20.1）；`st-logo-splash` 等 3 个原有 Logo 补丁不动。
+
 ## 0.8.100 — 2026-12-21
 
 ### 酒馆本体升级：可用性统一要求酒馆目录是 git checkout

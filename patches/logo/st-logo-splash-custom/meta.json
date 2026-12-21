@@ -1,0 +1,14 @@
+{
+  "id": "st-logo-splash-custom",
+  "title": "酒馆启动画面：旋转齿轮与初始化文字",
+  "target": "public/script.js",
+  "upstream": "SillyTavern/SillyTavern 1.20.1",
+  "why": "启动遮罩的齿轮原本是 Font Awesome 的 fa-gear（CSS fa-spin 旋转），初始化文字写死为 Initializing…；这两者都不支持自定义。",
+  "fix": "创建启动遮罩后异步读取 /img/stmd-splash.json：有 gear 就把 #load-spinner 换成图片（可关掉 fa-spin），有 text 就替换 .splash-message 的文字并清掉 data-i18n。",
+  "risk": "只改启动遮罩的显示；不改聊天、角色卡等数据。关闭 = 源码还原，齿轮 / 文字回默认；上传的图与文字会保留，下次开启不用重传。",
+  "supports": [
+    "1.20.1-1.20.1"
+  ],
+  "defaultEnabled": false,
+  "restart": false
+}

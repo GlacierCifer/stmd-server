@@ -663,6 +663,8 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         'GET /runtime-patches',
         'POST /runtime-patches/toggle',
         'POST /custom-logo',
+        'POST /custom-gear',
+        'POST /splash-settings',
         'GET /patches',
         'GET /patches/mode',
         'POST /patches/reconcile',
