@@ -30,7 +30,7 @@ if (!flag('st')) {
     console.error('需要 --st <酒馆源码目录>');
     process.exit(2);
 }
-const repo = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function sh(cmd, args, cwd) {
     return execFileSync(cmd, args, { cwd, encoding: 'utf8' });
