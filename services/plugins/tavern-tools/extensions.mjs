@@ -146,6 +146,15 @@ export async function gitInfo(dir) {
     };
 }
 
+/** 清理扩展历史时要拼进 git fetch 的分支名：只允许安全 ref，挡掉 --upload-pack= 这类选项注入。 */
+export function isSafeGitBranch(branch) {
+    if (typeof branch !== 'string' || !branch || branch.length > 250) return false;
+    if (branch === 'HEAD' || branch === '@' || branch.startsWith('-') || branch.startsWith('/') || branch.endsWith('/')) return false;
+    if (branch.endsWith('.') || branch.endsWith('.lock')) return false;
+    if (branch.includes('..') || branch.includes('@{') || branch.includes('//')) return false;
+    return !/[\s\x00-\x1f\x7f~^:?*[\\]/.test(branch);
+}
+
 /** 探测：分类体积 + git 统计 + 每个动作预计能省多少。 */
 export async function scan(ST_ROOT, userDir, name) {
     const target = resolveExtension(ST_ROOT, userDir, name);
@@ -221,12 +230,12 @@ export async function clean(ST_ROOT, userDir, name, actions, { dryRun = true } =
     // 2) 变浅：把历史裁到一次检出（危险，会丢历史与回滚能力）
     if (want.has('shallow') && target.isRepo) {
         const branch = (await gitInfo(target.path))?.branch;
-        if (!branch) {
-            report('shallow', false, '拿不到当前分支，跳过');
+        if (!isSafeGitBranch(branch)) {
+            report('shallow', false, '当前分支名不安全或无法确定（detached HEAD），跳过');
         } else if (dryRun) {
             report('shallow', true, `会 git fetch --depth=1 origin ${branch} 并清 reflog（历史不可回滚）`);
         } else {
-            const fetch = await run('git', ['fetch', '--depth=1', 'origin', branch], target.path, 300_000);
+            const fetch = await run('git', ['fetch', '--depth=1', '--', 'origin', branch], target.path, 300_000);
             // fetch 失败时绝不能清 reflog / gc：既没变浅，又把不可达对象和回滚点全删了
             if (fetch.code !== 0) {
                 report('shallow', false, fetch.err || 'fetch 失败');

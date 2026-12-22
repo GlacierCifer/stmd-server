@@ -28,7 +28,8 @@ import { register as registerBgShrink } from '../services/plugins/tavern-tools/r
 import { register as registerSelfUpdate } from '../services/plugins/tavern-tools/routes/self-update.mjs';
 import { register as registerStatus } from '../services/plugins/tavern-tools/routes/status.mjs';
 import { scanBackups, planPrune, applyPrune } from '../services/plugins/tavern-tools/backups.mjs';
-import { listExtensions, scan as scanExtension, clean as cleanExtension } from '../services/plugins/tavern-tools/extensions.mjs';
+import { listExtensions, scan as scanExtension, clean as cleanExtension, isSafeGitBranch } from '../services/plugins/tavern-tools/extensions.mjs';
+import { isValidPatchId, applyPatch, revertPatch } from '../services/plugins/tavern-tools/patches.mjs';
 
 const VERSION = '9.9.9-test';
 
@@ -554,6 +555,35 @@ test('GET /blur/* 上游失败时透传状态码与 blur reason', async () => {
     }
 });
 
+test('补丁 id 只接受单段目录名，apply/revert 拒绝路径穿越', () => {
+    assert.equal(isValidPatchId('st-6250-card-replace'), true);
+    assert.equal(isValidPatchId('template-preload'), true);
+    for (const bad of ['../state', '../../opt/tavern-tools', '..', '.', 'a/b', 'a\\b', '', null, '__proto__', 'x/../y']) {
+        assert.equal(isValidPatchId(bad), false, `应拒绝 ${String(bad)}`);
+    }
+    assert.equal(applyPatch(root, stRoot, '../../etc', { dryRun: true }).ok, false);
+    assert.equal(revertPatch(root, stRoot, 'a/b', { dryRun: true }).ok, false);
+});
+
+test('扩展变浅清理拒绝以 - 开头的恶意 git 分支（--upload-pack 选项注入）', async () => {
+    assert.equal(isSafeGitBranch('main'), true);
+    assert.equal(isSafeGitBranch('feature/abc-1.2'), true);
+    for (const bad of ['--upload-pack=echo', '-x', 'a b', 'a..b', 'HEAD', '', 'a:b', 'a@{b', 'a//b', null]) {
+        assert.equal(isSafeGitBranch(bad), false, `应拒绝分支 ${String(bad)}`);
+    }
+    const evil = path.join(stRoot, 'public', 'scripts', 'extensions', 'EvilBranch');
+    fs.mkdirSync(evil, { recursive: true });
+    execFileSync('git', ['init', '-q', evil], { stdio: 'ignore' });
+    execFileSync('git', ['-C', evil, '-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '--allow-empty', '-q', '-m', 'init'], { stdio: 'ignore' });
+    execFileSync('git', ['-C', evil, 'update-ref', 'refs/heads/--upload-pack=echo', 'HEAD'], { stdio: 'ignore' });
+    fs.writeFileSync(path.join(evil, '.git', 'HEAD'), 'ref: refs/heads/--upload-pack=echo\n');
+    const report = await cleanExtension(stRoot, userDir, 'EvilBranch', ['shallow'], { dryRun: false });
+    assert.equal(report.ok, false);
+    assert.equal(report.results[0].action, 'shallow');
+    assert.equal(report.results[0].ok, false);
+    assert.match(report.results[0].detail, /不安全/);
+});
+
 // ── 14. /maintenance/*：方法 / query / body / 响应原样转发（替换 fetch，不出网）
 test('ALL /maintenance/* 把方法、query、body 原样转发，响应原样回传', async () => {
     const realFetch = globalThis.fetch;
@@ -599,13 +629,21 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
     fs.writeFileSync(scriptFile, [
         'const routes = [];',
         "const record = (method) => (pattern) => { routes.push(method + ' ' + pattern); };",
+        'const uses = [];',
         'const router = {',
         "    get: record('GET'), post: record('POST'), all: record('ALL'),",
-        "    use: () => { routes.push('USE'); },",
+        "    use: (fn) => { routes.push('USE'); uses.push(fn); },",
         '};',
         `const mod = await import(${JSON.stringify(entry)});`,
         'await mod.init(router);',
-        'console.log(JSON.stringify({ keys: Object.keys(mod), routes }));',
+        'function callGate(index, user) {',
+        '    let nextCalled = false;',
+        '    const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };',
+        "    uses[index]({ method: 'POST', path: '/terminal/input', user }, res, () => { nextCalled = true; });",
+        '    return { statusCode: res.statusCode, nextCalled, reason: res.body?.reason };',
+        '}',
+        'const gate = { noUser: callGate(1, undefined), nonAdmin: callGate(1, { profile: { admin: false } }), admin: callGate(1, { profile: { admin: true } }) };',
+        'console.log(JSON.stringify({ keys: Object.keys(mod), routes, gate }));',
         'process.exit(0);',
     ].join('\n'));
 
@@ -626,6 +664,11 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
     // init() 会打 [tavern-tools] ready，真正的结果在最后一行
     const result = JSON.parse(stdout.trim().split('\n').pop());
     assert.deepEqual(result.keys.sort(), ['exit', 'info', 'init']);
+    assert.deepEqual(result.gate, {
+        noUser: { statusCode: 403, nextCalled: false, reason: 'admin-only' },
+        nonAdmin: { statusCode: 403, nextCalled: false, reason: 'admin-only' },
+        admin: { statusCode: 200, nextCalled: true },
+    });
     assert.deepEqual(result.routes, [
         'USE',
         'USE',

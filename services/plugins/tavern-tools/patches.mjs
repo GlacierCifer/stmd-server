@@ -18,6 +18,12 @@ import path from 'node:path';
 import * as safeFs from './safeFs.mjs';
 
 const PATCH_ROOTS = ['patches/ios', 'patches/perf', 'patches/logo'];
+const PATCH_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** 补丁 id 只能是单段目录名：挡住 `../`、绝对路径和奇怪字符。 */
+export function isValidPatchId(id) {
+    return typeof id === 'string' && id !== '.' && id !== '..' && PATCH_ID_RE.test(id);
+}
 
 function readMeta(dir) {
     try {
@@ -43,6 +49,7 @@ function readHunks(dir) {
 
 /** 在 patches/ios、patches/perf 里按 id 找目录；找不到返回 null。 */
 function findPatchDir(ROOT, id) {
+    if (!isValidPatchId(id)) return null;
     for (const root of PATCH_ROOTS) {
         const dir = path.join(ROOT, root, id);
         if (fs.existsSync(path.join(dir, 'meta.json'))) return dir;

@@ -1,3 +1,13 @@
+## 0.8.105 — 2026-12-22
+
+### 安全加固：扩展 git 参数注入、补丁 id 路径穿越、生成代理路径归一化
+
+- **扩展变浅清理命令执行**：`extensions.mjs` 把扩展仓库 HEAD 分支传给 `git fetch --depth=1 origin <branch>`，恶意扩展可把 HEAD 造成 `--upload-pack=<cmd>` 触发命令执行。新增 `isSafeGitBranch()`（拒绝 `-` 开头、`HEAD`、控制字符/非法 ref 字符等），并在 `git fetch` 参数中加 `--` 终止选项；测试覆盖恶意分支。
+- **补丁 id 路径穿越**：`/patches/apply`、`/patches/revert`、`/runtime-patches/toggle` 只接受单段补丁 id；`findPatchDir()` 本身也校验 `../` 等路径，越界 id 统一 400 `bad-id`。
+- **生成代理目标归一化**：`/gen-proxy` 的 `target` 不再只做字符串前缀判断；先经 URL 解析并检查 `%2e%2e` 等归一化后的路径仍位于 `/api/backends/` 下，防止借 `/api/backends/../settings/get` 绕过范围。
+- 路由测试新增：管理员闸门（无用户/非管理员 403、管理员通过）、补丁 id 拒绝路径穿越、扩展 git 分支注入防护；`test-routes` 23/23。
+- 已知残余：无账户模式（`enableUserAccounts: false`）下 ST 把所有人视为 admin，终端/升级等危险接口依赖部署层访问控制（云上当前为 accounts 模式）；`gen-proxy` 仍为管理员权限；`meta.target`/journal 目标仍信任本地补丁文件；这些记录在审计报告里。
+
 ## 0.8.104 — 2026-12-22
 
 ### 补丁文案改为只在前端维护

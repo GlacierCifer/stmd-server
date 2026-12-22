@@ -35,7 +35,7 @@ import { register as registerProxy } from './routes/proxy.mjs';
 import { register as registerSelfUpdate } from './routes/self-update.mjs';
 import { register as registerSettingsCache } from './routes/settings-cache.mjs';
 import { register as registerStatus } from './routes/status.mjs';
-import { listPatches, applyPatch, revertPatch } from './patches.mjs';
+import { listPatches, applyPatch, revertPatch, isValidPatchId } from './patches.mjs';
 import { readBackendLog, startConsoleCaptureIfNeeded } from './backend-log.mjs';
 import { register as registerAvatar, exit as exitAvatar, removeFrontendScript } from './avatar/index.mjs';
 startConsoleCaptureIfNeeded();
@@ -1049,6 +1049,7 @@ export async function init(router) {
         if (!runtimeMode()) return res.status(409).json({ ok: false, reason: 'runtime-inactive' });
         const id = req.body?.id;
         if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        if (!isValidPatchId(id)) return res.status(400).json({ ok: false, reason: 'bad-id' });
         const enabled = req.body?.enabled !== false;
         runtimePatches.setEnabled(id, enabled);
         res.json({ ok: true, id, enabled, needsRestart: isServerTarget(id), version: VERSION });
@@ -1401,6 +1402,7 @@ export async function init(router) {
         const id = req.body?.id;
         const dryRun = req.body?.dryRun === true;
         if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        if (!isValidPatchId(id)) return res.status(400).json({ ok: false, reason: 'bad-id' });
         if (runtimeMode()) {
             if (!dryRun) runtimePatches.setEnabled(id, true);
             return res.json({ ok: true, id, direction: 'apply', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
@@ -1427,6 +1429,7 @@ export async function init(router) {
         const id = req.body?.id;
         const dryRun = req.body?.dryRun === true;
         if (!id) return res.status(400).json({ ok: false, reason: 'no-id' });
+        if (!isValidPatchId(id)) return res.status(400).json({ ok: false, reason: 'bad-id' });
         if (runtimeMode()) {
             if (!dryRun) runtimePatches.setEnabled(id, false);
             return res.json({ ok: true, id, direction: 'revert', runtime: true, dryRun, needsReload: true, needsRestart: isServerTarget(id), version: VERSION });
@@ -1488,8 +1491,20 @@ export async function init(router) {
 
     router.all('/gen-proxy', async (req, res) => {
         const target = String(req.query?.target || '');
-        const isBackendTarget = target.startsWith('/api/backends/');
         const isTestTarget = target === '/api/plugins/tavern-tools/gen-test';
+        let isBackendTarget = false;
+        if (target.startsWith('/api/backends/')) {
+            try {
+                const parsed = new URL(target, 'http://127.0.0.1');
+                // WHATWG URL 会先把 %2e%2e 等 dot segment 规范化；检查解码后的路径，挡住 /api/backends/../settings/get。
+                const decoded = decodeURIComponent(parsed.pathname);
+                const segments = decoded.split('/');
+                isBackendTarget = parsed.origin === 'http://127.0.0.1'
+                    && decoded.startsWith('/api/backends/')
+                    && !decoded.includes('\\')
+                    && !segments.includes('..') && !segments.includes('.');
+            } catch { /* bad target */ }
+        }
         if (!(isBackendTarget || isTestTarget)) {
             return res.status(400).json({ ok: false, reason: 'bad-target' });
         }
