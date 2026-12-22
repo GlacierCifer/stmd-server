@@ -1,3 +1,13 @@
+## 0.8.107 — 2026-12-22
+
+### 新增（perf 补丁：关闭的正则条目编辑/拖动不再重渲染整楼）
+
+- 新补丁 `patches/perf/regex-disabled-no-reload`（`public/scripts/extensions/regex/index.js`，4 个 hunk，支持 1.19.1–1.20.1）：`runRegexScript()` 遇到 `disabled` 本来就原样返回，但酒馆的 `saveRegexScript()` 和 sortable `stop` 都无条件 `reloadCurrentChat()`。
+  - 编辑保存：记下编辑前的 `disabled`（新建/移动 `existingScriptIndex === -1` 也算），如果前后都 disabled 就跳过 `reloadCurrentChat()`，仍 `loadRegexScripts()` 刷新列表；toggle 传同一个被原地改过的对象（`previousScript === regexScript`）时不跳过，保持原来必须重载的行为。
+  - 拖动排序：比较排序前后「未关闭条目」的相对顺序，只拖关闭条目或启用序不变就不 reload；启用的相对顺序变了才 `reloadCurrentChat()`。
+- upstream 1.19.1 / 1.20.0 / 1.20.1 官方档案补入 `public/scripts/extensions/regex/index.js`（新 target），`upstream/compatibility.json` 重写；`tools/test-materialize.mjs` 的硬编码目标文件数 +1（13→14 等）并全量通过 36/36。
+- 配套小美化集 1.19.87 的补丁说明文案。
+
 ## 0.8.106 — 2026-12-22
 
 ### 修复（人设头像缩图错误地 immutable：换头像后必须清缓存）

@@ -1,0 +1,12 @@
+async function saveRegexScript(regexScript, existingScriptIndex, scriptType, saveSettings = true) {
+    // If not editing
+    const array = getScriptsByType(scriptType);
+
+    // [tavern-tools] regex-disabled-no-reload：编辑的条目前后都是 disabled（或新建/移动过来的就是 disabled）时，
+    // 它本来就不参与当前聊天渲染（runRegexScript 直接跳过 disabled），不用整楼 reload。
+    // 注意 toggle 传进来的是同一个被原地改过的对象（previousScript === regexScript），不能当成旧状态。
+    const previousScript = existingScriptIndex !== -1 ? array[existingScriptIndex] : null;
+    const wasDisabled = previousScript !== null && previousScript !== regexScript && Boolean(previousScript.disabled);
+    const isDisabledEdit = Boolean(regexScript.disabled) && (existingScriptIndex === -1 || wasDisabled);
+
+    // Assign a UUID if it doesn't exist

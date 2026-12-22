@@ -1,0 +1,11 @@
+                const oldScripts = getter();
+                const newScripts = [];
+                $(selector).children().each(function () {
+                    const id = $(this).attr('id');
+                    const existingScript = oldScripts.find((e) => e.id === id);
+                    if (existingScript) {
+                        newScripts.push(existingScript);
+                    }
+                });
+
+                await setter(newScripts);

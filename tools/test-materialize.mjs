@@ -87,7 +87,7 @@ test('初始状态：全部目标文件是原版，版本闸门通过', () => {
     cleanMine();
     const result = status(ROOT, ST);
     assert.equal(result.gate.ok, true);
-    assert.equal(result.files.length, 13);
+    assert.equal(result.files.length, 14);
     assert.ok(result.files.every((f) => f.state === 'original'), JSON.stringify(result.files.map((f) => [f.target, f.state])));
 });
 
@@ -97,7 +97,7 @@ test('dry-run：只出计划，一个字节都不写', () => {
     const before = fs.readFileSync(sample, 'utf8');
     const result = materialize(ROOT, ST, { dryRun: true });
     assert.equal(result.ok, true);
-    assert.equal(result.changed.length, 13);
+    assert.equal(result.changed.length, 14);
     assert.equal(fs.readFileSync(sample, 'utf8'), before);
     assert.equal(gitClean(), true);
 });
@@ -106,9 +106,9 @@ test('物化：全部目标文件全改，diff 只有这些文件', () => {
     cleanMine();
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.changed.length, 13);
+    assert.equal(result.changed.length, 14);
     const diff = sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim().split('\n').filter(Boolean);
-    assert.equal(diff.length, 13, diff.join(','));
+    assert.equal(diff.length, 14, diff.join(','));
     const st = status(ROOT, ST);
     assert.ok(st.files.every((f) => f.state === 'patched'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
 });
@@ -135,7 +135,7 @@ test('幂等：再物化一次什么都不改', () => {
     const result = materialize(ROOT, ST);
     assert.equal(result.ok, true);
     assert.equal(result.changed.length, 0, JSON.stringify(result.changed));
-    assert.equal(result.skipped.length, 13);
+    assert.equal(result.skipped.length, 14);
     for (const [target, mtime] of before) {
         assert.equal(fs.statSync(path.join(ST, target)).mtimeMs, mtime, target);
     }
@@ -173,7 +173,7 @@ test('全量还原：git 必须干净、状态回到原版', () => {
     materialize(ROOT, ST);
     const result = revertAll(ROOT, ST);
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.restored.length, 13);
+    assert.equal(result.restored.length, 14);
     assert.equal(gitClean(), true, sh('git', ['-C', ST, 'status', '--porcelain'], ST));
     const st = status(ROOT, ST);
     assert.ok(st.files.every((f) => f.state === 'original'));
@@ -187,7 +187,7 @@ test('版本闸门：没审计的补丁一个都不打（默认只跳过，stric
         const result = materialize(ROOT, ST);
         assert.equal(result.ok, true);
         assert.equal(result.changed.length, 0, '一个新版本不能盲目打补丁');
-        assert.ok(result.skippedUnsupported.length >= 14, JSON.stringify(result.skippedUnsupported));
+        assert.ok(result.skippedUnsupported.length >= 15, JSON.stringify(result.skippedUnsupported));
         assert.equal(gitClean(), true);
         const strict = materialize(ROOT, ST, { strict: true });
         assert.equal(strict.ok, false);
@@ -400,17 +400,17 @@ test('冲突选择跳过并继续：保留冲突文件，其余补丁照常应�
     }
     const skipped = materialize(ROOT, ST, { skipTargets: targets });
     assert.equal(skipped.ok, true, JSON.stringify(skipped.errors));
-    assert.equal(skipped.changed.length, 11, JSON.stringify(skipped.changed));
+    assert.equal(skipped.changed.length, 12, JSON.stringify(skipped.changed));
     assert.equal(skipped.conflicts.length, 2);
     assert.ok(skipped.conflicts.every((c) => c.action === 'skip'));
     assert.equal(skipped.skippedExternal.length, 2);
     for (const target of targets) assert.equal(fs.readFileSync(path.join(ST, target), 'utf8'), foreign.get(target));
-    assert.equal(status(ROOT, ST).files.filter((f) => f.state === 'patched').length, 11);
+    assert.equal(status(ROOT, ST).files.filter((f) => f.state === 'patched').length, 12);
 
     const rest = materialize(ROOT, ST, { replaceTargets: targets });
     assert.equal(rest.ok, true, JSON.stringify(rest.errors));
     assert.equal(rest.conflictBackups.length, 2);
-    assert.equal(status(ROOT, ST).files.filter((f) => f.state === 'patched').length, 13);
+    assert.equal(status(ROOT, ST).files.filter((f) => f.state === 'patched').length, 14);
     assert.equal(revertAll(ROOT, ST).ok, true);
     assert.equal(gitClean(), true);
 });
@@ -458,7 +458,7 @@ test('安装后文件又被外部改写：允许卸载清场，但原样跳过�
     assert.equal(first.ok, true, JSON.stringify(first.errors));
     assert.equal(fs.readFileSync(full, 'utf8'), changed, '外部文件必须一个字节都不动');
     assert.ok(first.skippedExternal.some((x) => x.target === target), JSON.stringify(first.skippedExternal));
-    assert.equal(first.restored.length, 12, JSON.stringify(first.restored));
+    assert.equal(first.restored.length, 13, JSON.stringify(first.restored));
     assert.equal(sh('git', ['-C', ST, 'diff', '--name-only'], ST).trim(), target);
 
     const second = revertAll(ROOT, ST, { allowExternal: true });
@@ -529,7 +529,7 @@ test('备份区整个丢失/损坏：由官方归档重算认领自己的产物�
     fs.rmSync(path.join(ROOT, 'backup'), { recursive: true, force: true });
     const result = revertAll(ROOT, ST, { allowExternal: true });
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.restored.length, 13, JSON.stringify(result.restored));
+    assert.equal(result.restored.length, 14, JSON.stringify(result.restored));
     assert.ok(result.restoreSources.every((x) => x.source === 'archive'), JSON.stringify(result.restoreSources));
     assert.equal(gitClean(), true);
 });
@@ -540,7 +540,7 @@ test('journal 本身损坏：仍能由官方原版精确重算并找回我们的
     fs.writeFileSync(path.join(ROOT, 'backup', 'materialized', 'journal.json'), '{ 这不是 JSON', 'utf8');
     const result = revertAll(ROOT, ST, { allowExternal: true });
     assert.equal(result.ok, true, JSON.stringify(result.errors));
-    assert.equal(result.restored.length, 13);
+    assert.equal(result.restored.length, 14);
     assert.equal(gitClean(), true);
 });
 
@@ -667,7 +667,7 @@ test('酒馆升级预检：只跳过“当前新版官方原版”，真正外�
     assert.ok(result.errors.some((e) => e.target === target && e.reason === 'modified-externally'), JSON.stringify(result.errors));
     assert.equal(fs.readFileSync(full, 'utf8'), changed);
     const after = status(ROOT, ST).files;
-    assert.equal(after.filter((f) => f.state === 'patched').length, 12, '有真冲突时不能先把其它文件还原');
+    assert.equal(after.filter((f) => f.state === 'patched').length, 13, '有真冲突时不能先把其它文件还原');
     assert.equal(after.find((f) => f.target === target).state, 'modified');
 });
 
@@ -693,7 +693,7 @@ test('归档不可用但 HEAD 是当前版本官方标签：只读 git HEAD 仍�
         const result = revertAll(ROOT, ST, { allowExternal: true, onlyUpstreamOriginal: true });
         assert.equal(result.ok, true, JSON.stringify(result.errors));
         assert.equal(result.restored.length, 0);
-        assert.equal(result.skippedExternal.length, 13, JSON.stringify(result.skippedExternal));
+        assert.equal(result.skippedExternal.length, 14, JSON.stringify(result.skippedExternal));
         assert.ok(result.skippedExternal.every((x) => x.source === 'upstream-original'));
     } finally {
         fs.rmSync(path.join(ROOT, 'upstream'), { recursive: true, force: true });

@@ -1,0 +1,15 @@
+                const oldScripts = getter();
+                const newScripts = [];
+                $(selector).children().each(function () {
+                    const id = $(this).attr('id');
+                    const existingScript = oldScripts.find((e) => e.id === id);
+                    if (existingScript) {
+                        newScripts.push(existingScript);
+                    }
+                });
+
+                // [tavern-tools] regex-disabled-no-reload：只比较真正会参与渲染的（未关闭）条目的相对顺序。
+                const enabledOrder = (scripts) => scripts.filter((script) => !script.disabled).map((script) => script.id).join('\u0001');
+                const willChangeRender = enabledOrder(oldScripts) !== enabledOrder(newScripts);
+
+                await setter(newScripts);

@@ -1,0 +1,5 @@
+async function saveRegexScript(regexScript, existingScriptIndex, scriptType, saveSettings = true) {
+    // If not editing
+    const array = getScriptsByType(scriptType);
+
+    // Assign a UUID if it doesn't exist

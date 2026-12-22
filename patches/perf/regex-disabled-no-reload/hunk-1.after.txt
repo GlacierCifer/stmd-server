@@ -1,0 +1,13 @@
+    if (saveSettings) {
+        saveSettingsDebounced();
+        await loadRegexScripts();
+
+        // Reload the current chat to undo previous markdown
+        // [tavern-tools] regex-disabled-no-reload：编辑前后都 disabled 的条目不影响当前聊天，跳过整楼重载。
+        if (!isDisabledEdit) {
+            const currentChatId = getCurrentChatId();
+            if (currentChatId) {
+                await reloadCurrentChat();
+            }
+        }
+    }

@@ -1,0 +1,6 @@
+                console.debug(`Regex scripts in ${selector} reordered`);
+                // [tavern-tools] regex-disabled-no-reload：只拖动关闭条目 / 启用条目相对顺序没变 → 不必重载整楼。
+                if (willChangeRender) {
+                    await reloadCurrentChat();
+                }
+                await loadRegexScripts();
