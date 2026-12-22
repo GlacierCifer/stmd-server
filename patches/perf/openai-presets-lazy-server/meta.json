@@ -1,12 +1,8 @@
 {
     "id": "openai-presets-lazy-server",
-    "title": "启动瘦身：设置接口不再下发全部 OpenAI 预设",
     "target": "src/endpoints/settings.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
     "restart": true,
-    "why": "45 个 OpenAI 预设共约 20 MB，占了 /api/settings/get 解压后 27.65 MB 的三分之二；启动时真正会被读到的只有「当前选中」的那一个（实测 421 KB），其余要等用户切换预设才用得上。跨境链路上这一条请求要 6 秒才收完。",
-    "fix": "响应里只保留选中预设的内容，其余位置置 null（下标与名字仍对齐），并加 stmdLazyPresets 标记；前端切换/导出/导入时按名字走 /api/plugins/tavern-tools/preset 取单个文件。",
-    "risk": "改的是酒馆服务端接口文件，应用后必须重启酒馆；酒馆升级会覆盖，回来重新应用即可。若同时装了会直接读 openai_settings 的第三方插件，需要确认它容忍 null。",
     "supports": [
         "1.12.14-1.20.1"
     ]

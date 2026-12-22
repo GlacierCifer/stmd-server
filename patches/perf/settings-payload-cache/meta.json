@@ -1,11 +1,7 @@
 {
     "id": "settings-payload-cache",
-    "title": "复用设置响应：不再重复拉整份设置（支撑 world-info / quick-reply 复用）",
     "target": "public/script.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
-    "why": "getSettings() 拿到的整份响应（原始 6.9 MB / 解压 34 MB）只被用一次就丢了，而 world-info 与 quick-reply 又要各拉一遍。把这份负载留在 globalThis 上，供它们复用。",
-    "fix": "response.json() 之后把 data 存到 globalThis.__stSettingsPayload（1 行 + 注释）。",
-    "risk": "改的是酒馆前端文件：刷新页面生效；酒馆升级会覆盖，回面板重新应用即可。只是多存一份引用，不改变任何业务逻辑。",
     "supports": [
         "1.12.14-1.20.1"
     ]

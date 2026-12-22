@@ -1250,9 +1250,6 @@ export async function init(router) {
             stVersion,
             patches,
             ...(group === 'logo' ? { customLogo: customLogoInfo(), splash: splashInfo() } : {}),
-            hint: runtime
-                ? '运行时补丁：开关只改内存，不落盘。前端补丁刷新页面生效，服务端补丁要重启酒馆；关掉再刷新/重启即回到原版。'
-                : '改的是酒馆前端 / 服务端文件：前端补丁刷新页面生效，服务端补丁（needsRestart）要重启酒馆。酒馆升级会覆盖，回来重新应用即可。',
         });
     });
 

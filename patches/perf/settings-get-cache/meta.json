@@ -1,11 +1,7 @@
 {
     "id": "settings-get-cache",
-    "title": "设置接口缓存：/api/settings/get 文件没变就不再读盘拼包",
     "target": "src/endpoints/settings.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
-    "why": "每次打开酒馆 / 刷新，/api/settings/get 都把 settings.json（约 4.5 MB）和 12 个目录（约 137 个文件）全量 readFileSync + JSON.parse，再拼包 JSON.stringify + gzip。文件没变的第二次请求本来可以直接复用上一次的结果。",
-    "fix": "用「文件名 + size + mtime + ctime」算出摘要签名，按用户缓存上一次 response.send 的 payload（最多 8 个用户，LRU 淘汰）；签名没变就跳过整个读盘/解析流程直接发回去；第一次仍是完整生成，并顺便缓存。响应体字段一个没改；只多一个 X-Stmd-Settings-Cache: hit|miss 头方便验证。",
-    "risk": "缓存只认 stat 签名：如果外部改文件但 mtime/size 都没变（极罕见）会吃到旧值。写入路径（settings/save、预设/主题/快捷回复的保存接口）都会让文件 mtime/size 变，从而自动失效。缓存把上次的 payload 对象留住（约数 MB 内存/用户，最多 8 个）。改的是服务端文件，应用后要重启酒馆。",
     "supports": [
         "1.12.14-1.20.1"
     ],

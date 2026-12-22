@@ -1,11 +1,7 @@
 {
     "id": "themes-lazy-client",
-    "title": "启动瘦身：切换主题时按需取（前端）",
     "target": "public/scripts/power-user.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
-    "why": "配合服务端补丁：themes 只剩 { name }，直接 applyTheme 会读到空字段。",
-    "fix": "新增 stmdEnsureTheme()；applyTheme() 改成 async，遇到 __stmdLazy 的占位项先取内容再应用。下拉列表、删除、保存、导入都只用名字或本地对象，不受影响。",
-    "risk": "切换主题会多一次按需请求（几十 KB–几百 KB，跨境 0.2–1 秒）；取不到时保持原样并在控制台告警。酒馆升级会覆盖，回来重新应用即可。",
     "supports": [
         "1.12.14-1.20.1"
     ]

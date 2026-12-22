@@ -1,11 +1,7 @@
 {
     "id": "st-logo-welcome",
-    "title": "酒馆 Logo：欢迎页",
     "target": "public/scripts/templates/welcomePanel.html",
     "upstream": "SillyTavern/SillyTavern 1.20.1",
-    "why": "欢迎页模板里的 Logo 图片引用写死为 img/logo.png；把它指到自定义 Logo 的静态文件。",
-    "fix": "把 welcomePanel.html 里 Logo img 的 src 改为 /img/stmd-logo.png。",
-    "risk": "开启后显示 /img/stmd-logo.png（默认先放一份官方 logo 的副本，上传后换成自定义图）。关闭 = 源文件指回 /img/logo.png，官方 Logo 回来；上传的 stmd-logo.png 保留，重新开启不用重传。",
     "supports": [
         "1.17.0-1.20.1"
     ],

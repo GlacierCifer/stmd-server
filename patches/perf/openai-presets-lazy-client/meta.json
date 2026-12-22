@@ -1,11 +1,7 @@
 {
     "id": "openai-presets-lazy-client",
-    "title": "启动瘦身：预设改成切换时按需取（前端）",
     "target": "public/scripts/openai.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
-    "why": "配合服务端补丁：设置里其余预设变成 null，前端要在解析、切换、导出、保存/导入覆盖这几处容忍 null，并在需要时向插件取单个预设文件。",
-    "fix": "解析时跳过 null；新增 stmdEnsureOpenAIPreset()；切换预设时先取再应用（包装 presetApplicationPromise 保持 /preset 等时序语义）；导出/保存/导入覆盖前补一次取数。",
-    "risk": "切换预设会多一次按需请求（跨境 0.3–4 秒，取决于预设大小）；取不到时保持现有设置并在控制台告警，不会静默改设置。酒馆升级会覆盖，回来重新应用即可。",
     "supports": [
         "1.15.0-1.20.1"
     ]

@@ -152,13 +152,9 @@ export function listPatches(ROOT, ST_ROOT, { group } = {}) {
             const defaultEnabled = meta.defaultEnabled !== false;
             out.push({
                 id: meta.id || name,
-                title: meta.title || name,
                 group: rootGroup,
                 target: meta.target,
                 upstream: meta.upstream || '',
-                why: meta.why || '',
-                fix: meta.fix || '',
-                risk: meta.risk || '',
                 needsRestart: meta.restart === true,
                 hunks: hunks.length,
                 supports,
@@ -222,9 +218,6 @@ function run(ROOT, ST_ROOT, id, direction, { dryRun = true } = {}) {
         needsReload: true,
         // 改服务端文件（src/）的补丁刷新页面不够，必须重启酒馆
         needsRestart: meta.restart === true && applied > 0,
-        hint: meta.restart === true
-            ? '已改酒馆服务端文件：需要重启酒馆（面板「后端更新」或重启进程）后生效。'
-            : '已改酒馆前端文件：刷新页面生效。酒馆升级会覆盖这些改动，回来重新应用即可。',
     };
 }
 

@@ -1,11 +1,7 @@
 {
     "id": "template-preload",
-    "title": "启动加速：模板预取 + XHR 复用",
     "target": "public/index.html",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
-    "why": "酒馆的 renderTemplateAsync 用同步/异步 XHR 逐个加载 public/scripts/templates/*.html，启动时串行等待。",
-    "fix": "在 Early Bridge 之后预取全部模板；劫持模板 XHR，命中内存文本直接同步/异步返回，未命中/失败退回原生 XHR。",
-    "risk": "只处理 /scripts/templates/*.html 的 GET；其他 XHR 完全不动；模板预取失败自动走原生。",
     "supports": [
         "1.12.14-1.20.1"
     ],
