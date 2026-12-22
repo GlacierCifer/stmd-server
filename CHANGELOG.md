@@ -1,3 +1,11 @@
+## 0.8.106 — 2026-12-22
+
+### 修复（人设头像缩图错误地 immutable：换头像后必须清缓存）
+
+- `/avatar-thumb` 曾把时间戳命名的头像当作“内容寻址”，回 `Cache-Control: public, max-age=31536000, immutable`。但酒馆改人设头像时用 `overwrite_name` 覆盖同一个文件（`uploadPersonaAvatar`），URL 不变 → 浏览器一年不回源 → 换完头像只能清缓存。
+- 现在统一回 `Cache-Control: no-cache`：仍允许浏览器缓存，但每次用前带 `ETag` / `Last-Modified`（`sendFile` 自动带）向服务器校验；源文件 mtime 变了 → 缩图输出文件也变 → 立刻拿到新图。配合前端 1.19.83 的 `&v=2` 参数换 URL，甩掉旧浏览器里已经 immutable 的缓存。
+- 角色卡头像不走 `/avatar-thumb`（只换 `User Avatars` / `type=persona`），不受影响。
+
 ## 0.8.105 — 2026-12-22
 
 ### 安全加固：扩展 git 参数注入、补丁 id 路径穿越、生成代理路径归一化

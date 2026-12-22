@@ -1681,11 +1681,12 @@ export async function init(router) {
         const src = path.join(AVATAR_DIR, file);
         const base = path.basename(file, path.extname(file));
         const outDir = path.join(THUMB_DIR, String(width));
-        // 时间戳命名的原图是内容寻址，可以永久缓存；固定名（user-default）短缓存
-        const longLived = /^\d+-$/.test(base) || /^\d{10,}$/.test(base);
         const send = (outFile) => {
             res.setHeader('content-type', 'image/webp');
-            res.setHeader('cache-control', longLived ? 'public, max-age=31536000, immutable' : 'public, max-age=300');
+            // 头像文件名不是内容寻址：酒馆改人设头像时用 overwrite_name 覆盖同一个文件，URL 不变。
+            // 写 immutable 的话浏览器一年不回源，换了头像后只能清缓存；no-cache 允许缓存，但每次用前
+            // 用 ETag / Last-Modified（sendFile 会自动带）向服务器校验，文件一换就拿到新图。
+            res.setHeader('cache-control', 'no-cache');
             res.sendFile(outFile);
         };
         const cached = () => {
