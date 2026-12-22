@@ -6,9 +6,25 @@
         .then((response) => (response.ok ? response.json() : null))
         .then((splash) => {
             if (!splash) return;
-            if (splash.gear) {
-                const spinner = initLoaderOverlay.querySelector('#load-spinner');
-                if (spinner) {
+            // [tavern-tools] Logo 符号：换成文字元素，仍用 .splash-logo 类参与布局/缩放。
+            if (splash.logoSymbol) {
+                const logoElement = initLoaderOverlay.querySelector('.splash-logo');
+                if (logoElement) {
+                    const textLogo = document.createElement('div');
+                    textLogo.className = 'splash-logo';
+                    textLogo.textContent = splash.logoSymbol;
+                    textLogo.style.cssText = 'width:auto;height:auto;font-size:72px;line-height:1;font-weight:700;white-space:pre;text-align:center;';
+                    logoElement.replaceWith(textLogo);
+                }
+            }
+            const spinner = initLoaderOverlay.querySelector('#load-spinner');
+            if (spinner) {
+                if (splash.gearSymbol) {
+                    spinner.textContent = splash.gearSymbol;
+                    spinner.classList.remove('fa-gear', 'fa-solid');
+                    spinner.style.fontFamily = 'inherit';
+                    if (splash.gearSpin === false) spinner.classList.remove('fa-spin');
+                } else if (splash.gear) {
                     const image = document.createElement('img');
                     image.src = splash.gear;
                     image.alt = '';
@@ -26,6 +42,20 @@
                     message.style.whiteSpace = 'pre-line';
                     message.style.textAlign = 'center';
                 }
+            }
+            // [tavern-tools] 启动画面三项的位置/缩放：独立的 translate/scale 不会盖掉 fa-spin 的 transform rotate。
+            const layout = splash.layout || {};
+            const layoutTargets = { logo: '.splash-logo', gear: '#load-spinner', text: '.splash-message' };
+            for (const [key, selector] of Object.entries(layoutTargets)) {
+                const item = layout[key];
+                if (!item) continue;
+                const element = initLoaderOverlay.querySelector(selector);
+                if (!element) continue;
+                const x = Number(item.x) || 0;
+                const y = Number(item.y) || 0;
+                const scale = Number(item.scale) || 100;
+                if (x || y) element.style.translate = `${x}px ${y}px`;
+                if (scale !== 100) element.style.scale = String(scale / 100);
             }
         })
         .catch(() => { /* 保持酒馆默认启动画面 */ });

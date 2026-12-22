@@ -1,3 +1,12 @@
+## 0.8.108 — 2026-12-22
+
+### 新增（启动画面：符号 / 位置 / 缩放）
+
+- `state/splash-custom.json` 增加 `gearSymbol`、`logoSymbol`、`layout: { logo|gear|text: { x, y, scale } }`；`readSplashState()` 统一补默认（符号最多 12 个字符，x/y 夹 ±500 px、scale 夹 10–400%）。`/splash-settings` 可写这几项；`splashInfo()` 返回 `gearSymbol` / `logoSymbol` / `layout`。
+- `writeSplashManifest()` 的 `stmd-splash.json` 增加 `gearSymbol`、`logoSymbol`、`layout`。上传 `custom-gear` / `custom-logo` 图片和「恢复默认」会清掉对应的符号（最后选的模式生效）。
+- 配套源码补丁 `st-logo-splash-custom` 的 after 扩展：`logoSymbol` 时把 Logo img 换成同 `.splash-logo` 类的文字元素；`gearSymbol` 时把 spinner 的文字设成符号（去掉 fa-gear/fa-solid，保留 fa-3x/fa-spin 仍能转）；按 `layout` 用 CSS 独立属性 `translate` 与 `scale` 设置三项，不覆盖 fa-spin 的 rotate。
+- 配套前端 1.19.89：Logo / 齿轮符号输入框、一个启动画面示意与三组 X/Y/缩放数值（保存/重置），全部走 `/splash-settings`。
+
 ## 0.8.107 — 2026-12-22
 
 ### 新增（perf 补丁：关闭的正则条目编辑/拖动不再重渲染整楼）

@@ -1100,12 +1100,37 @@ export async function init(router) {
         }
         return { buffer, info };
     };
+    // 启动画面三项（logo / gear / text）的偏移（px）与缩放（%）。数字夹到合理范围，坏了也只当默认 0/100。
+    const SPLASH_LAYOUT_KEYS = ['logo', 'gear', 'text'];
+    const clampSplashNumber = (value, min, max, fallback) => {
+        const number = Number(value);
+        return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+    };
+    const normalizeSplashLayout = (raw) => {
+        const out = {};
+        for (const key of SPLASH_LAYOUT_KEYS) {
+            const src = raw && typeof raw[key] === 'object' ? raw[key] : {};
+            out[key] = {
+                x: Math.round(clampSplashNumber(src.x, -500, 500, 0)),
+                y: Math.round(clampSplashNumber(src.y, -500, 500, 0)),
+                scale: Math.round(clampSplashNumber(src.scale, 10, 400, 100)),
+            };
+        }
+        return out;
+    };
+    const normalizeSplashSymbol = (value) => Array.from(String(value ?? '').replace(/[\r\n]+/g, ' ').trim()).slice(0, 12).join('');
     const readSplashState = () => {
         try {
             const raw = JSON.parse(fs.readFileSync(splashSettingsFile(), 'utf8') || '{}') || {};
-            return { text: String(raw.text || '').slice(0, 120), gearSpin: raw.gearSpin !== false };
+            return {
+                text: String(raw.text || '').slice(0, 120),
+                gearSpin: raw.gearSpin !== false,
+                gearSymbol: normalizeSplashSymbol(raw.gearSymbol),
+                logoSymbol: normalizeSplashSymbol(raw.logoSymbol),
+                layout: normalizeSplashLayout(raw.layout),
+            };
         } catch {
-            return { text: '', gearSpin: true };
+            return { text: '', gearSpin: true, gearSymbol: '', logoSymbol: '', layout: normalizeSplashLayout(null) };
         }
     };
     const writeFileAtomic = (file, content) => {
@@ -1163,7 +1188,14 @@ export async function init(router) {
     };
     const splashInfo = () => {
         const state = readSplashState();
-        return { text: state.text, gearSpin: state.gearSpin, gear: customGearInfo() };
+        return {
+            text: state.text,
+            gearSpin: state.gearSpin,
+            gear: customGearInfo(),
+            gearSymbol: state.gearSymbol,
+            logoSymbol: state.logoSymbol,
+            layout: state.layout,
+        };
     };
     // 给被补丁接进酒馆启动画面的静态 JSON：只含公开的显示配置（文本 / 齿轮图 URL / 是否自转）。
     const writeSplashManifest = () => {
@@ -1173,6 +1205,9 @@ export async function init(router) {
             text: state.text || null,
             gear: gear.custom ? gear.url : null,
             gearSpin: state.gearSpin !== false,
+            gearSymbol: state.gearSymbol || null,
+            logoSymbol: state.logoSymbol || null,
+            layout: state.layout,
         }));
     };
     ensureCustomLogoFile();
@@ -1182,11 +1217,24 @@ export async function init(router) {
             if (!ensureCustomLogoFile()) return res.status(500).json({ ok: false, reason: 'logo-files-missing' });
             if (req.body?.action === 'reset') {
                 fs.copyFileSync(officialLogoFile(), customLogoFile());
+                const state = readSplashState();
+                if (state.logoSymbol) {
+                    state.logoSymbol = '';
+                    writeSplashState(state);
+                }
+                writeSplashManifest();
                 return res.json({ ok: true, ...customLogoInfo() });
             }
             const parsed = parseImageDataUrl(req.body?.dataUrl);
             if (parsed.error) return res.status(parsed.status).json({ ok: false, reason: parsed.error, ...(parsed.width ? { width: parsed.width, height: parsed.height } : {}) });
             writeFileAtomic(customLogoFile(), parsed.buffer);
+            // 最后选择的模式生效：传了 Logo 图片就清掉符号，别让符号盖住刚上传的图。
+            const state = readSplashState();
+            if (state.logoSymbol) {
+                state.logoSymbol = '';
+                writeSplashState(state);
+            }
+            writeSplashManifest();
             return res.json({ ok: true, ...customLogoInfo() });
         } catch (error) {
             return res.status(500).json({ ok: false, reason: String(error?.message || error) });
@@ -1196,12 +1244,23 @@ export async function init(router) {
         try {
             if (req.body?.action === 'reset') {
                 fs.rmSync(customGearFile(), { force: true });
+                const state = readSplashState();
+                if (state.gearSymbol) {
+                    state.gearSymbol = '';
+                    writeSplashState(state);
+                }
                 writeSplashManifest();
                 return res.json({ ok: true, ...customGearInfo(), splash: splashInfo() });
             }
             const parsed = parseImageDataUrl(req.body?.dataUrl);
             if (parsed.error) return res.status(parsed.status).json({ ok: false, reason: parsed.error, ...(parsed.width ? { width: parsed.width, height: parsed.height } : {}) });
             writeFileAtomic(customGearFile(), parsed.buffer);
+            // 传了齿轮图片就清掉符号：最后选择的模式生效。
+            const state = readSplashState();
+            if (state.gearSymbol) {
+                state.gearSymbol = '';
+                writeSplashState(state);
+            }
             writeSplashManifest();
             return res.json({ ok: true, ...customGearInfo(), splash: splashInfo() });
         } catch (error) {
@@ -1218,6 +1277,9 @@ export async function init(router) {
                 state.text = text;
             }
             if (Object.hasOwn(body, 'gearSpin')) state.gearSpin = body.gearSpin !== false;
+            if (Object.hasOwn(body, 'gearSymbol')) state.gearSymbol = normalizeSplashSymbol(body.gearSymbol);
+            if (Object.hasOwn(body, 'logoSymbol')) state.logoSymbol = normalizeSplashSymbol(body.logoSymbol);
+            if (Object.hasOwn(body, 'layout')) state.layout = normalizeSplashLayout(body.layout);
             writeSplashState(state);
             writeSplashManifest();
             return res.json({ ok: true, ...splashInfo(), version: VERSION });
