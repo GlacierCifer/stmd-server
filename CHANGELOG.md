@@ -1,3 +1,13 @@
+## 0.8.110 — 2026-12-24
+
+### 改进（聊天备份预览加角色名）
+
+- `/backups/status`、`/backups/prune` 的 `wouldDeleteFiles` 每项新增 `avatar` 字段：按 ST `getBackupKey` 规则
+  （中文头像名 hash 取前 8 位）从 `data/<user>/characters/*.png` 反查头像文件名（不含 .png）。
+  例：备份 key `___1_526492e3` → 头像 `竺言蹊1`。
+- 前端用 ST 的 characters 列表（avatar→name）把头像名变成角色卡显示名；查不到则为「未知角色」。
+- tools/test-routes 的预览测试增加 avatar 字段 / 角色头像映射断言。
+
 ## 0.8.109 — 2026-12-24
 
 ### 改进（聊天备份清理：预览返回将删清单）

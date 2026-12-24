@@ -438,11 +438,15 @@ test('POST /backups/prune 默认 dryRun:true，不删文件', async () => {
 });
 
 test('备份预览：wouldDeleteFiles 列出要删文件的展示字段（不带绝对路径）', async () => {
-    const dir = path.join(root, 'backup-preview-files');
+    const box = path.join(root, 'backup-preview-character');
+    const dir = path.join(box, 'backups');
+    const chars = path.join(box, 'characters');
     fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(chars, { recursive: true });
+    fs.writeFileSync(path.join(chars, 'Tester.png'), '');
     const names = [];
     for (let i = 0; i < 4; i += 1) {
-        const name = `chat_pv_20260101-00000${i}.jsonl`;
+        const name = `chat_tester_20260101-00000${i}.jsonl`;
         names.push(name);
         const lines = ['{"meta":1}', ...Array.from({ length: i + 1 }, () => '{"mes":"x"}')].join('\n') + '\n';
         const file = path.join(dir, name);
@@ -455,9 +459,10 @@ test('备份预览：wouldDeleteFiles 列出要删文件的展示字段（不带
     assert.equal(status.body.wouldDelete, 1);
     assert.equal(status.body.wouldDeleteFiles.length, 1);
     const doomed = status.body.wouldDeleteFiles[0];
-    assert.deepEqual(Object.keys(doomed).sort(), ['key', 'messages', 'name', 'size']);
+    assert.deepEqual(Object.keys(doomed).sort(), ['avatar', 'key', 'messages', 'name', 'size']);
     assert.equal(doomed.name, names[0], '最旧那份应该被删');
-    assert.equal(doomed.key, 'pv');
+    assert.equal(doomed.key, 'tester');
+    assert.equal(doomed.avatar, 'Tester', '从角色卡头像名还原角色');
     assert.equal(doomed.messages, 1);
     assert.equal(doomed.size, fs.statSync(path.join(dir, names[0])).size);
     assert.equal('path' in doomed, false);
