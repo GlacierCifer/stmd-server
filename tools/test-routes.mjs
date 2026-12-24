@@ -422,6 +422,7 @@ test('GET /backups/status：目录不存在 404、存在时结构不变', async 
     assert.equal(res.body.totalBackups, 0);
     assert.equal(res.body.wouldDelete, 0);
     assert.equal(res.body.savedMB, 0);
+    assert.deepEqual(res.body.wouldDeleteFiles, []);
 });
 
 test('POST /backups/prune 默认 dryRun:true，不删文件', async () => {
@@ -432,7 +433,38 @@ test('POST /backups/prune 默认 dryRun:true，不删文件', async () => {
     assert.equal(res.body.ok, true);
     assert.equal(res.body.dryRun, true);
     assert.deepEqual(res.body.deleted, []);
+    assert.deepEqual(res.body.wouldDeleteFiles, []);
     assert.equal(fs.readdirSync(backupDir).length, 1, 'dry-run 不能删文件');
+});
+
+test('备份预览：wouldDeleteFiles 列出要删文件的展示字段（不带绝对路径）', async () => {
+    const dir = path.join(root, 'backup-preview-files');
+    fs.mkdirSync(dir, { recursive: true });
+    const names = [];
+    for (let i = 0; i < 4; i += 1) {
+        const name = `chat_pv_20260101-00000${i}.jsonl`;
+        names.push(name);
+        const lines = ['{"meta":1}', ...Array.from({ length: i + 1 }, () => '{"mes":"x"}')].join('\n') + '\n';
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, lines);
+        const time = new Date(Date.now() - (4 - i) * 1000);
+        fs.utimesSync(file, time, time);
+    }
+    const router = buildRouter({ backupDir: dir });
+    const status = await invoke(router, 'GET', '/backups/status');
+    assert.equal(status.body.wouldDelete, 1);
+    assert.equal(status.body.wouldDeleteFiles.length, 1);
+    const doomed = status.body.wouldDeleteFiles[0];
+    assert.deepEqual(Object.keys(doomed).sort(), ['key', 'messages', 'name', 'size']);
+    assert.equal(doomed.name, names[0], '最旧那份应该被删');
+    assert.equal(doomed.key, 'pv');
+    assert.equal(doomed.messages, 1);
+    assert.equal(doomed.size, fs.statSync(path.join(dir, names[0])).size);
+    assert.equal('path' in doomed, false);
+
+    const preview = await invoke(router, 'POST', '/backups/prune', { body: { dryRun: true } });
+    assert.deepEqual(preview.body.wouldDeleteFiles, status.body.wouldDeleteFiles);
+    assert.equal(fs.readdirSync(dir).length, 4, '预览不能删文件');
 });
 
 // ── 9. /settings/hash：没登录 409、指纹模块缺失 503、正常 200

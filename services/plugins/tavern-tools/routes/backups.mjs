@@ -19,6 +19,15 @@ export function register(router, ctx) {
         applyPrune,
     } = ctx;
 
+    // Preview 要能回答「会删哪些」，不能只给数量 / 省多少 MB。
+    // 只回前端展示需要的字段，绝不回绝对路径（path 留着给 applyPrune 自己用就行）。
+    const fileSummary = (file) => ({
+        name: file.name,
+        key: file.key,
+        messages: file.messages,
+        size: file.size,
+    });
+
     // ── 聊天备份清理 ────────────────────────────────────────
     // 只读：扫目录 + 数每个文件的消息数，不删任何东西。
     router.get('/backups/status', (_req, res) => {
@@ -35,6 +44,7 @@ export function register(router, ctx) {
             chats: plan.chats.sort((a, b) => b.delete - a.delete),
             totalBackups: [...groups.values()].reduce((sum, list) => sum + list.length, 0),
             wouldDelete: plan.toDelete.length,
+            wouldDeleteFiles: plan.toDelete.map(fileSummary),
             savedMB: Number((plan.savedBytes / 1024 / 1024).toFixed(2)),
         });
     });
@@ -55,6 +65,7 @@ export function register(router, ctx) {
             dryRun,
             keep: KEEP_BACKUPS,
             wouldDelete: plan.toDelete.length,
+            wouldDeleteFiles: plan.toDelete.map(fileSummary),
             savedMB: Number((plan.savedBytes / 1024 / 1024).toFixed(2)),
             deleted: outcome.deleted,
             failed: outcome.failed,
