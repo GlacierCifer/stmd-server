@@ -1,11 +1,13 @@
     const initLoaderOverlay = loader.createOverlay();
     initLoaderOverlay.classList.add('splash-screen');
 
-    // [tavern-tools] 启动画面的旋转齿轮 / 初始化文字自定义；没有配置就完全保持酒馆原样。
-    fetch('/img/stmd-splash.json', { cache: 'no-store' })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((splash) => {
-            if (!splash) return;
+    // [tavern-tools] 启动画面自定义（0.8.112）：配置在保存时由后端写进 /img/stmd-splash-config.js，
+    // index.html 里在 script.js 之前同步加载成 window.__stmdSplashConfig；这里直接套用。
+    // 不再在启动时 fetch —— 不依赖后端/网络；没有配置就完全保持酒馆原样。
+    (() => {
+        const splash = window.__stmdSplashConfig || null;
+        if (!splash) return;
+        const applySplash = () => {
             // [tavern-tools] Logo 符号：换成文字元素，仍用 .splash-logo 类参与布局/缩放。
             if (splash.logoSymbol) {
                 const logoElement = initLoaderOverlay.querySelector('.splash-logo');
@@ -57,5 +59,8 @@
                 if (x || y) element.style.translate = `${x}px ${y}px`;
                 if (scale !== 100) element.style.scale = String(scale / 100);
             }
-        })
-        .catch(() => { /* 保持酒馆默认启动画面 */ });
+        };
+        // 这时 splashLogo / splashMessage 还没插入（同一次同步执行里稍后才 append），
+        // 放到 microtask：等同步代码走完（脚本第一个 await 之前）再套，赶在首帧前。
+        queueMicrotask(() => { try { applySplash(); } catch { /* ignore */ } });
+    })();

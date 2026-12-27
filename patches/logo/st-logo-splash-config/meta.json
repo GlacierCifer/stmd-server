@@ -1,0 +1,10 @@
+{
+    "id": "st-logo-splash-config",
+    "target": "public/index.html",
+    "upstream": "SillyTavern/SillyTavern 1.20.1",
+    "supports": [
+        "1.17.0-1.20.1"
+    ],
+    "defaultEnabled": false,
+    "restart": false
+}

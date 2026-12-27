@@ -1,3 +1,60 @@
+## 0.8.115 — 2026-12-27
+
+### 改进（角色卡头像也源头直链 /avatar-display —— 消掉冷启动主页头像闪动）
+
+- 诊断冷启动时间线：角色列表 100 张头像在 ~10.94s 全部先挂 `/thumbnail?type=avatar&file=…`，5ms 后被 `avatar-opt.js` 的 MutationObserver 换成 `/avatar-display/名字.jpg`。另外「主页最近聊天」列表被建了两轮：ST 原生 24 行（~17.59s）→ 小美化集 `RecentFolders`（主页文件夹，云上启用）拉完 /api/chats/recent 后 `replaceChildren` 重建 24 行（~18.86s），每行都是新 img → 再走一次 native→display，所以看得见闪。
+- 扩展 perf 补丁 `persona-avatar-direct-url` 的 after：`getThumbnailUrl('avatar', file, t)` 在 file 以 .png 结尾时直接返回 `/avatar-display/<encodeURIComponent(文件名换 .jpg)>`（t 用 query）。**不读** `stmd.avatar.enabled`（那是人设头像优化开关；角色卡头像优化没有开关）。
+- `avatar-opt.js`：`convert()` 识别 `/avatar-display/` 直链（`shownName`），对这类 img 也挂 error 回退：派生图缺失时退回 `/thumbnail?type=avatar&file=<base>.png`；`dataset.taAvatar='done'` 防止重复处理。原来的 `/thumbnail?type=avatar|/characters/` 转换仍保留（老引用 / 旧消息兜底）。`fixZoom` 的 /avatar-display 识别本来就支持。
+
+## 0.8.114 — 2026-12-27
+
+### 改进（人设缩略图「改引用」：getThumbnailUrl 的 persona 分支默认返回优化图 URL）
+
+- 竺笋：头像优化别用前端扫描后换 src（先原生缩略图→闪一下→再换我们的图），直接把缩略图的引用改成我们的图，酒馆默认就引用它。
+- 新 perf 补丁 **`persona-avatar-direct-url`**（target public/script.js，supports 1.14.0-1.20.1，默认开）：改 `getThumbnailUrl(type, file, t = false)`——当 `type === 'persona'` 且 `localStorage['stmd.avatar.enabled'] !== '0'`（小美化集「人设头像优化」开关，默认开）时返回
+  `/api/plugins/tavern-tools/avatar-thumb?w=768&v=2[&t=…]&file=…`；否则走原生的 `/thumbnail?type=persona&file=…`。
+  **file 放最后**（酒馆点头像放大用 `src.lastIndexOf('=')+1` 取文件名）。`t` 放 file 前面。
+- 这样人设列表、聊天里的 User 头像（message.force_avatar）、当前人设预览、连接人设列表等一次渲染就引用优化图，**不再需要 AvatarOptimize 扫描换 src → 搜索/列表那次闪动也没有了**。原图 / 导出 / 上传 / 选人设等实际功能不变（缩略图只是显示 URL）。
+- 老记录里已存着旧 `/thumbnail?...` 的 `force_avatar`（或任何遗留）仍由小美化集的 AvatarOptimize 扫描兜底；新 URL 不匹配其选择器，不会二次改写。
+- 迁移：init 里 state 没 `persona-avatar-direct-url` 时继承 `persona-avatar-lazy` 的开关（无记录→默认开），开启则立刻 `materialize`（0.8.114 云上 state 的 persona-avatar-lazy=true → 自动启用）。
+- 前端 1.19.128：AvatarOptimize.cleanup()/refresh()（关头像优化时）除了还原 stmdOrigin，还新增 revertDirectAvatarThumbs()：把源头上直接是 avatar-thumb 的图按 file 改回 /thumbnail?type=persona&file=…；再开启时 scan 会重新接管。
+
+## 0.8.113 — 2026-12-27
+
+### 迁移（新增的 st-logo-splash-config 继承 Logo 组开关）
+
+- 0.8.112 的 `st-logo-splash-config` 是新补丁（defaultEnabled:false）。老用户原来 Logo 组开着、state 里只有 4 个旧 logo id，
+  不迁移的话新补丁不会开 → `st-logo-splash-custom` 读不到 window.__stmdSplashConfig（自定义开场直接没了）。
+- init 里照 0.8.101 `st-logo-splash-custom` 的先例加迁移：state 里没有 `st-logo-splash-config` 时，
+  若旧 logo 组任意一个补丁是 enabled → 写 state=true 并 `materialize.materialize(ROOT, ST_ROOT, {})`；
+  旧组关着/从没开过 → 写 false 不动源码。
+- 云上我们手动调过 group toggle，状态已全 true，不受影响。其余用户升级后启动后端即自动迁移。
+
+## 0.8.112 — 2026-12-27
+
+### 修复（弱网时自定义启动画面退回默认：改成「改了就写死」的物化方案）
+
+- 现象：用户弱网/游戏更新占满带宽时打开酒馆，开场变回默认（默认 Logo + 默认初始化文字）；根因是
+  物化的 `st-logo-splash-custom` 在启动时 `fetch('/img/stmd-splash.json', {cache:'no-store'})` 才拿到
+  logoSymbol/gearSymbol/text/layout，弱网下这个请求回不来就一直停在默认。
+- 最终方案（竺笋：物化「改了就改了」，插件只在开启/关闭/读状态时运行）：
+  - `writeSplashManifest()` 在写 `public/img/stmd-splash.json` 的同时生成静态
+    `public/img/stmd-splash-config.js`：`window.__stmdSplashConfig = {...}`（`<` 转义成 \u003c）。
+  - **新补丁 `st-logo-splash-config`**（logo 组，target `public/index.html`，supports 1.17.0-1.20.1，
+    defaultEnabled false）：在 `<script type="module" src="script.js"></script>` 之前插入
+    同步 `<script src="/img/stmd-splash-config.js"></script>`。只在 Logo 组开启时物化。
+  - `st-logo-splash-custom` after 重写：**不再 fetch**；直接读 `window.__stmdSplashConfig`，
+    `queueMicrotask` 套用（这时 splashLogo 已在同一次同步执行里 append；microtask 在首个 await 之前，
+    赶首帧）；没有配置就完全保持酒馆原样。
+  - 前端 1.19.127：撤掉 1.19.126 临时加的 SplashCache/localStorage 缓存（不需要了）；1.19.125 的
+    「探测失败自动重试/online 重探」保留 —— 那是只针对**读取面板状态**的。
+- 结果：改一次开场设置 = 后端写一份静态 JS；之后每次启动只是浏览器加载同源静态文件，**启动阶段零 fetch、
+  不依赖后端在线/网络质量**；换设备、清 localStorage 也一致（不再有缓存过期/首次无缓存问题）。
+- 部署：deploy:backend 0.8.112 后还需要把新 logo 补丁启用并物化
+  （`POST /api/plugins/tavern-tools/patches/group {group:'logo',enabled:true}` 或 reconcile）；之后
+  `/index.html` 含 stmd-splash-config.js，`/script.js` 不再含 stmd-splash.json 的 fetch。
+- 备注：0.8.111 是当天云上预览过的 localStorage 缓存过渡版，已被 0.8.112 取代；0.8.111/0.8.112 都未 push。
+
 ## 0.8.110 — 2026-12-24
 
 ### 改进（聊天备份预览加角色名）

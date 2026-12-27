@@ -1062,6 +1062,7 @@ export async function init(router) {
     const customLogoFile = () => path.join(stImageDir(), 'stmd-logo.png');
     const customGearFile = () => path.join(stImageDir(), 'stmd-gear.png');
     const splashManifestFile = () => path.join(stImageDir(), 'stmd-splash.json');
+    const splashConfigScriptFile = () => path.join(stImageDir(), 'stmd-splash-config.js');
     const officialLogoFile = () => path.join(stImageDir(), 'logo.png');
     const splashSettingsFile = () => path.join(ROOT, 'state', 'splash-custom.json');
 
@@ -1201,14 +1202,19 @@ export async function init(router) {
     const writeSplashManifest = () => {
         const state = readSplashState();
         const gear = customGearInfo();
-        writeFileAtomic(splashManifestFile(), JSON.stringify({
+        const manifest = {
             text: state.text || null,
             gear: gear.custom ? gear.url : null,
             gearSpin: state.gearSpin !== false,
             gearSymbol: state.gearSymbol || null,
             logoSymbol: state.logoSymbol || null,
             layout: state.layout,
-        }));
+        };
+        writeFileAtomic(splashManifestFile(), JSON.stringify(manifest));
+        // 0.8.112：启动画面配置「改了就写死」——生成一份静态 JS，由 index.html 补丁在 script.js 前同步加载。
+        // 启动画面补丁直接读 window.__stmdSplashConfig 套用，不再在启动时 fetch；弱网/断网也能显示自定义外观。
+        writeFileAtomic(splashConfigScriptFile(),
+            `window.__stmdSplashConfig = ${JSON.stringify(manifest).replace(/</g, '\\u003c')};\n`);
     };
     ensureCustomLogoFile();
     try { writeSplashManifest(); } catch { /* 首次启动时目录还没建好，不影响其它功能 */ }
@@ -1849,6 +1855,49 @@ export async function init(router) {
         }
     } catch (error) {
         console.warn('[tavern-tools] logo 新补丁状态迁移失败:', String(error?.message || error));
+    }
+    // 0.8.112：启动画面改为「写死的静态配置」（window.__stmdSplashConfig + index.html 同步 <script>）。
+    // 新增的 st-logo-splash-config 要继承 Logo 组开关：老用户原来 logo 组开着（任意一个旧 logo 补丁 enabled）
+    // 就把新补丁也打开并重新物化；从没开过的保持 defaultEnabled:false，不动源码。
+    try {
+        const stateFile = path.join(ROOT, 'state', 'patches.json');
+        if (fs.existsSync(stateFile)) {
+            const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {};
+            const newId = 'st-logo-splash-config';
+            if (typeof state[newId] !== 'boolean') {
+                const oldIds = ['st-logo-login', 'st-logo-splash', 'st-logo-splash-custom', 'st-logo-welcome'];
+                const wasEnabled = oldIds.some((id) => state[id] === true);
+                state[newId] = wasEnabled;
+                fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+                if (wasEnabled) {
+                    const report = materialize.materialize(ROOT, ST_ROOT, {});
+                    if (!report.ok) console.warn('[tavern-tools] logo 配置补丁自动物化失败:', report.reason || (report.conflicts || []).length);
+                }
+            }
+        }
+    } catch (error) {
+        console.warn('[tavern-tools] logo 配置补丁状态迁移失败:', String(error?.message || error));
+    }
+    // 0.8.114：新 perf 补丁 persona-avatar-direct-url（getThumbnailUrl 的 persona 分支默认给优化图 URL）。
+    // 继承同类的 persona-avatar-lazy 开关：老用户如果那条是关的，新补丁也关；没记录就按默认开。
+    // 开启时立刻物化一次，老用户升级后不用等手动 reconcile。
+    try {
+        const stateFile = path.join(ROOT, 'state', 'patches.json');
+        if (fs.existsSync(stateFile)) {
+            const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {};
+            const newId = 'persona-avatar-direct-url';
+            if (typeof state[newId] !== 'boolean') {
+                const enabled = state['persona-avatar-lazy'] !== false;
+                state[newId] = enabled;
+                fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+                if (enabled) {
+                    const report = materialize.materialize(ROOT, ST_ROOT, {});
+                    if (!report.ok) console.warn('[tavern-tools] 人设缩略图直链补丁自动物化失败:', report.reason || (report.conflicts || []).length);
+                }
+            }
+        }
+    } catch (error) {
+        console.warn('[tavern-tools] 人设缩略图直链补丁状态迁移失败:', String(error?.message || error));
     }
     // 回收站只留 7 天：清旧备份、清垃圾时进这里的文件，过期自动消失
     try {

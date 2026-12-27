@@ -1,0 +1,19 @@
+export function getThumbnailUrl(type, file, t = false) {
+    // [tavern-tools] 人设缩略图默认就引用我们的优化图（/avatar-thumb 768 WebP）：
+    // 列表 / 聊天 User 头像 / 当前人设预览第一次渲染就是优化图，不用再让前端扫描换 src（不闪）。
+    // 小美化集「人设头像优化」开关关掉（localStorage stmd.avatar.enabled === '0'）时回原生缩略图。
+    if (type === 'persona') {
+        try {
+            if (localStorage.getItem('stmd.avatar.enabled') !== '0') {
+                // file 必须放最后：酒馆点头像放大时用 src.lastIndexOf('=') + 1 取文件名。
+                return `/api/plugins/tavern-tools/avatar-thumb?w=768&v=2${t ? `&t=${Date.now()}` : ''}&file=${encodeURIComponent(file)}`;
+            }
+        } catch { /* 取不到 localStorage 就保持原生 */ }
+    }
+    // 0.8.115：角色卡头像也源头直链到 /avatar-display/<名字>.jpg（不再先 /thumbnail 再等 avatar-opt 换）。
+    // 缺派生图时 avatar-opt.js 的 error 回退会退回原生缩略图。角色卡头像没有独立开关，不读人设头像优化开关。
+    if (type === 'avatar' && typeof file === 'string' && /\.png$/i.test(file)) {
+        return `/avatar-display/${encodeURIComponent(file.replace(/\.png$/i, '.jpg'))}${t ? `?t=${Date.now()}` : ''}`;
+    }
+    return `/thumbnail?type=${type}&file=${encodeURIComponent(file)}${t ? `&t=${Date.now()}` : ''}`;
+}

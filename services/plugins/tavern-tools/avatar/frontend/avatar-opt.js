@@ -71,14 +71,26 @@
         if (img.closest('a[download]')) return;                                  // 下载卡片的链接不动
         var src = img.getAttribute('src') || '';
         var name = cardName(src);
-        if (!name) return;
+        var direct = false;
+        if (!name) {
+            // 0.8.115：getThumbnailUrl('avatar', …) 的补丁已经把它直接指向 /avatar-display/<名字>.jpg。
+            // 这种「源头直链」的图也要挂一次缺图回退（以前只有我们转换过的图才有 error 监听）。
+            name = shownName(src);
+            if (!name) return;
+            direct = true;
+        }
 
         img.dataset.taAvatar = 'done';
         img.addEventListener('error', function () {
             img.dataset.taAvatar = 'failed';
-            if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+            if (direct) {
+                var fallback = '/thumbnail?type=avatar&file=' + encodeURIComponent(name + '.png');
+                if (img.getAttribute('src') !== fallback) img.setAttribute('src', fallback);
+            } else if (img.getAttribute('src') !== src) {
+                img.setAttribute('src', src);
+            }
         }, { once: true });
-        img.setAttribute('src', DISPLAY + name.replace(/\.png$/i, '.jpg'));
+        if (!direct) img.setAttribute('src', DISPLAY + name.replace(/\.png$/i, '.jpg'));
     }
 
     /** 2) 大图层 → 1024 无损档（缺失逐级回退） */
