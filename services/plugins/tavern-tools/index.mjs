@@ -1899,6 +1899,23 @@ export async function init(router) {
     } catch (error) {
         console.warn('[tavern-tools] 人设缩略图直链补丁状态迁移失败:', String(error?.message || error));
     }
+    // 0.8.118：回退 0.8.116/117 的 Safari bust 方案。曾装过 0.8.117 的机器上可能还留着
+    // patches/perf/persona-avatar-bust-after-upload 目录或 state 里同 id 的键（降级式同步不删旧文件、
+    // 旧 state 也不清；不删的话 0.8.118 的文案表没有这个补丁的 key → 前端 missing message key）。
+    try {
+        const staleDir = path.join(ROOT, 'patches', 'perf', 'persona-avatar-bust-after-upload');
+        if (fs.existsSync(staleDir)) fs.rmSync(staleDir, { recursive: true, force: true });
+        const staleStateFile = path.join(ROOT, 'state', 'patches.json');
+        if (fs.existsSync(staleStateFile)) {
+            const staleState = JSON.parse(fs.readFileSync(staleStateFile, 'utf8')) || {};
+            if (Object.prototype.hasOwnProperty.call(staleState, 'persona-avatar-bust-after-upload')) {
+                delete staleState['persona-avatar-bust-after-upload'];
+                fs.writeFileSync(staleStateFile, JSON.stringify(staleState, null, 2));
+            }
+        }
+    } catch (error) {
+        console.warn('[tavern-tools] 清理旧 bust 补丁残留失败:', String(error?.message || error));
+    }
     // 回收站只留 7 天：清旧备份、清垃圾时进这里的文件，过期自动消失
     try {
         const pruned = safeFs.pruneTrash();
