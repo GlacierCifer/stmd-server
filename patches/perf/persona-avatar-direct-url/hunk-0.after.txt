@@ -6,11 +6,7 @@ export function getThumbnailUrl(type, file, t = false) {
         try {
             if (localStorage.getItem('stmd.avatar.enabled') !== '0') {
                 // file 必须放最后：酒馆点头像放大时用 src.lastIndexOf('=') + 1 取文件名。
-                // 0.8.116/117：上传成功后页面会设 globalThis.__stmdAvatarBusts[该文件名]=Date.now() —— 只给被换的
-                // 这个文件换个 URL 版本参数，绕开 Safari/WebKit 对「同 URL 的 <img>」不重新取图的问题；
-                // 其它人设头像的 URL 不变，不会跟着重新下载。
-                const bust = globalThis.__stmdAvatarBusts?.[file];
-                return `/api/plugins/tavern-tools/avatar-thumb?w=768&v=2${t ? `&t=${Date.now()}` : ''}${bust ? `&b=${bust}` : ''}&file=${encodeURIComponent(file)}`;
+                return `/api/plugins/tavern-tools/avatar-thumb?w=768&v=2${t ? `&t=${Date.now()}` : ''}&file=${encodeURIComponent(file)}`;
             }
         } catch { /* 取不到 localStorage 就保持原生 */ }
     }

@@ -1,2 +1,0 @@
-            await fetch(getThumbnailUrl('persona', String(dataPath)), { cache: 'reload' });
-            reloadUserAvatar(true);

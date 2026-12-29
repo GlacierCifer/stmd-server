@@ -1,6 +1,0 @@
-            await fetch(getThumbnailUrl('persona', String(dataPath)), { cache: 'reload' });
-            // [tavern-tools] 0.8.116: Safari/WebKit 不会因为 fetch cache:'reload' 就刷新同 URL 的 <img>。
-            // 0.8.117: 按文件名记版本 —— 只给刚换的这个文件换 URL，其它人设头像不重新下载。
-            globalThis.__stmdAvatarBusts = globalThis.__stmdAvatarBusts || {};
-            globalThis.__stmdAvatarBusts[String(dataPath)] = Date.now();
-            reloadUserAvatar(true);
