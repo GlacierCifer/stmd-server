@@ -1899,6 +1899,27 @@ export async function init(router) {
     } catch (error) {
         console.warn('[tavern-tools] 人设缩略图直链补丁状态迁移失败:', String(error?.message || error));
     }
+    // 0.8.116：新 perf 补丁 persona-avatar-bust-after-upload —— 人设头像上传成功后设一个 __stmdAvatarBust 时间戳，
+    // getThumbnailUrl 的 persona 分支带上 &b=… → URL 换新，绕开 Safari/WebKit 同 URL 图片缓存不刷新的问题。
+    // 继承 persona-avatar-direct-url 的开关；开启就立刻物化，老用户升级后不用手动 reconcile。
+    try {
+        const stateFile = path.join(ROOT, 'state', 'patches.json');
+        if (fs.existsSync(stateFile)) {
+            const state = JSON.parse(fs.readFileSync(stateFile, 'utf8')) || {};
+            const newId = 'persona-avatar-bust-after-upload';
+            if (typeof state[newId] !== 'boolean') {
+                const enabled = state['persona-avatar-direct-url'] !== false;
+                state[newId] = enabled;
+                fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+                if (enabled) {
+                    const report = materialize.materialize(ROOT, ST_ROOT, {});
+                    if (!report.ok) console.warn('[tavern-tools] 人设头像缓存版本补丁自动物化失败:', report.reason || (report.conflicts || []).length);
+                }
+            }
+        }
+    } catch (error) {
+        console.warn('[tavern-tools] 人设头像缓存版本补丁状态迁移失败:', String(error?.message || error));
+    }
     // 回收站只留 7 天：清旧备份、清垃圾时进这里的文件，过期自动消失
     try {
         const pruned = safeFs.pruneTrash();

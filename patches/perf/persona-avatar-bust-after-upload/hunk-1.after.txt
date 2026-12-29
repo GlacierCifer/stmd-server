@@ -1,0 +1,7 @@
+        await fetch(getThumbnailUrl('persona', avatarId), { cache: 'reload' });
+        // [tavern-tools] 0.8.116: 换 URL 版本参数，绕开 Safari/WebKit 的同 URL 图片缓存。
+        // 0.8.117: 只记这个文件名，别的头像 URL 不受影响。
+        globalThis.__stmdAvatarBusts = globalThis.__stmdAvatarBusts || {};
+        globalThis.__stmdAvatarBusts[String(avatarId)] = Date.now();
+        reloadUserAvatar(true);
+        return true;

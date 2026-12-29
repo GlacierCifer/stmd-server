@@ -1,3 +1,22 @@
+## 0.8.117 — 2026-12-29
+
+### 优化（Safari 头像缓存 bust 改为按文件名 —— 只重拉被换的那张）
+
+- 0.8.116 的 `globalThis.__stmdAvatarBust` 是全局时间戳：换完一个头像，之后所有 persona 头像 URL 都带同一个 `&b=` → 全部重新下载（13 张×~35KB ≈ 450KB）。
+- 改成 `globalThis.__stmdAvatarBusts[文件名] = Date.now()`（两个上传入口都是）；`persona-avatar-direct-url` 的 persona URL 只对该文件名查 `globalThis.__stmdAvatarBusts?.[file]`，有才拼 `&b=<时间戳>`。
+- 效果：只有刚换的那个人设头像 URL 变新（Safari 也会立刻取新图）；其它人设头像 URL 不变、不再重新下载。下一次页面加载 busts 为空，URL 回到原样（mtime 缓存文件仍是同一份）。
+
+## 0.8.116 — 2026-12-29
+
+### 修复（Safari/WebKit：换人设头像后要「重启/清缓存」才显示新头像）
+
+- 原生流程：上传（overwrite_name 同名覆盖）→ ST 删原生缩图 → `fetch(getUserAvatar, cache:'reload')` + `fetch(getThumbnailUrl('persona', …), cache:'reload')` → `reloadUserAvatar(true)`（对所有 .mes 头像重新赋 src）→ `getUserAvatars(true)` 重建人设列表。
+- 实测（1.19.130 / 0.8.115，云上）：Chromium 里上传后 avatar-thumb 立即是新字节（34870→1038，ETag 变了），列表 img 约 2.7s 内变成新图像素。**但 Playwright WebKit（Safari 引擎）里：fetch(cache:'reload') 拿到新图之后，对 <img> 重新 setAttribute 同一个 src，图片还是旧像素（512 旧像素不变）。** 这就是 iPhone 上「要重启才显示」的原因：Safari 的同 URL 图片缓存不跟着 `cache:'reload'` 的 fetch 更新（WebKit bug 243312 / Safari 不尊重 no-store 的已知问题）。
+- 修：新增 perf 补丁 `persona-avatar-bust-after-upload`（public/scripts/personas.js，supports 1.18.0-1.20.1，2 个 hunk）：上传成功后（`changeUserAvatar` 与 `uploadPersonaAvatar` 两处 `reloadUserAvatar(true)` 前）设 `globalThis.__stmdAvatarBust = Date.now()`。
+- `persona-avatar-direct-url` after：persona 的 URL 在 file 前拼 `&b=undefined`（有才带，t 之后）→ 上传后 URL 换新，Safari 也会重新取图；下次页面加载 bust 未设，URL 回到原样。
+- init 迁移：state 没有 `persona-avatar-bust-after-upload` 时继承 `persona-avatar-direct-url` 开关（默认 true），写 state 并立刻 materialize —— 老用户升级后不用手动 reconcile。
+- 配套前端 1.19.131 只加新补丁的 title/why/fix 文案（中英）。
+
 ## 0.8.115 — 2026-12-27
 
 ### 改进（角色卡头像也源头直链 /avatar-display —— 消掉冷启动主页头像闪动）
