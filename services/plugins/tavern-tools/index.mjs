@@ -1693,7 +1693,17 @@ export async function init(router) {
                 timeout: genProxyTimeoutMs,
                 // 不复用连接：Node 19+ 默认 keepAlive 会复用已连上的 socket，
                 // 那样 'connect'/'secureConnect' 不会再次触发，无法判断请求是否已发出。
-                agent: false,
+                //
+                // 注意：这里 **不能** 用 `agent: false`。酒馆会为了 SSRF 防护把
+                // https.globalAgent / http.globalAgent 换成 PrivateRequestAgent；Node 在
+                // `agent: false` 时会用 globalAgent 的构造器新建一个**空白名单**实例，
+                // 结果连 127.0.0.1:8000 都被拦成「Blocked request to private IP address」
+                // （0.8.131 的回归，导致所有生成都退化成无捕获的直连）。显式用 Node 自带
+                // Agent（keepAlive:false）既不复用连接，也不经过酒馆的私网过滤代理；
+                // 目标固定为本机 127.0.0.1，且 target 已经过 /api/backends/ 白名单校验。
+                agent: secure
+                    ? new https.Agent({ keepAlive: false, rejectUnauthorized: false })
+                    : new http.Agent({ keepAlive: false }),
             };
             const client = secure ? https : http;
             const upstreamReq = client.request(url, init, (upstream) => {
@@ -1763,6 +1773,21 @@ export async function init(router) {
             });
             upstreamReq.on('error', (error) => {
                 const decision = genCapture.decideProxyFailure(attempt);
+                try {
+                    console.warn('[tt-gen] proxy-error id=' + (id || '?') + ' port=' + port
+                        + ' secure=' + (secure ? '1' : '0')
+                        + ' code=' + String(error?.code || error?.name || '')
+                        + ' msg=' + String(error?.message || error).replace(/\s+/g, ' ').slice(0, 180));
+                } catch { /* 日志不能影响代理 */ }
+                try {
+                    genDiagnostics.record({
+                        kind: 'proxy-error',
+                        id,
+                        httpStatus: 504,
+                        errorName: String(error?.code || error?.name || '').slice(0, 48),
+                        reason: decision.safeRetry ? 'not-sent' : 'maybe-sent',
+                    });
+                } catch { /* ignore */ }
                 // https 连不上时退回 http（酒馆可能没开 ssl）；只有确认请求还没发出才允许，
                 // 超时/已发出过/已收到响应都绝不重试——重放会重复生成。
                 if (secure && decision.fallbackToHttp && !httpFallbackUsed && !upstreamReq.__ttStopped) {

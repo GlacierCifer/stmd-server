@@ -1,3 +1,13 @@
+## 0.8.133 — 2026-12-30
+
+### 修复：0.8.131 的 `agent: false` 被酒馆 SSRF 过滤代理拦掉，导致代理每次 504 并退化为无捕获直连
+
+- 云端实锤：`/gen-proxy` 返回 504，原因文本为 `Blocked request to private IP address: 127.0.0.1 ... privateAddressWhitelist.allowedRanges`；同时所有真实生成的 `[tt-gen] finish` 都是 `status=error text=0`，前端走 `safe-retry` 直连后失去后台捕获，切后台即断。
+- 根因：酒馆 1.20.1 会把 `https.globalAgent` / `http.globalAgent` 换成 `PrivateRequestAgent`。Node 在 `agent: false` 时用 globalAgent 的构造器新建 Agent，拿到的是**空白名单**的 PrivateRequestAgent，连 `127.0.0.1:8000` 也被拦。0.8.131 为避免 keep-alive 复用而加的 `agent:false` 是回归；0.8.130 用默认 globalAgent（已允许 127/8）所以正常。
+- 现在显式使用 Node 自带 `new https.Agent({ keepAlive:false, rejectUnauthorized:false })` / `new http.Agent({ keepAlive:false })`：既不复用连接（保留 connect/secureConnect 判定），也不经过酒馆的私网过滤代理；目标固定为 `127.0.0.1`，target 仍用 `/api/backends/` 白名单校验。
+- 代理错误增加 `console.warn('[tt-gen] proxy-error ...')`（id/port/secure/code/message，不含正文）与诊断事件 `proxy-error`（errorName、safeRetry 原因），以后这类问题可以直接从日志/导出的诊断里看到。
+- `tools/test-gen-proxy.mjs` 增加第 8 个场景：模拟酒馆把 `https.globalAgent` 换成会拦截私网的过滤代理，确认显式核心 Agent 仍能把 `/gen-proxy` 转发到本机 HTTPS 上游。
+
 ## 0.8.132 — 2026-12-30
 
 ### 恢复诊断账本与导出接口

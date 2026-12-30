@@ -268,6 +268,41 @@ async function childMain(entry) {
                 await server.close();
             }
         }
+
+        // 8) 酒馆会把 globalAgent 换成 SSRF 过滤代理（PrivateRequestAgent）。
+        //    `agent: false` 会用它的构造器新建空白名单实例，连 127.0.0.1 都被拦；
+        //    插件必须显式使用 Node 自带 Agent（keepAlive:false），把代理请求正常送进酒馆。
+        {
+            const savedHttpsGlobal = https.globalAgent;
+            class BlockingGlobalAgent extends https.Agent {
+                createConnection(_options, callback) {
+                    const error = new Error('Blocked request to private IP address: 127.0.0.1');
+                    if (typeof callback === 'function') {
+                        process.nextTick(() => callback(error));
+                        return undefined;
+                    }
+                    throw error;
+                }
+            }
+            https.globalAgent = new BlockingGlobalAgent({ keepAlive: false });
+            let hits = 0;
+            const server = await startHttpsServer((req, res) => {
+                hits += 1;
+                res.writeHead(200, { 'content-type': 'application/json' });
+                res.end('{"ok":true,"via":"https"}');
+            });
+            try {
+                const out = await callProxy(handler, server.port);
+                assert.equal(out.statusCode, 200, 'globalAgent 被 SSRF 过滤代理替换后，本机回环仍需正常转发');
+                assert.equal(out.text, '{"ok":true,"via":"https"}');
+                assert.equal(out.headers['x-tt-proxy-error'], undefined);
+                assert.equal(hits, 1);
+                cases.push('酒馆替换 globalAgent 为 SSRF 过滤代理：显式核心 Agent 仍能转发到本机酒馆');
+            } finally {
+                https.globalAgent = savedHttpsGlobal;
+                await server.close();
+            }
+        }
     } catch (error) {
         console.error('[child] ' + (error?.stack || error));
         process.exit(1);
