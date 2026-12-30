@@ -49,6 +49,7 @@ try {
 }
 import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
+import * as genCommit from './gen-commit.mjs';
 import * as safeFs from './safeFs.mjs';
 import * as materialize from './materialize.mjs';
 // 设置指纹是「跨会话复用」用的可选件：装到一半 / 手工只换了一部分文件时，
@@ -109,6 +110,31 @@ function dirMB(dir) {
 const VERSION = readVersion();
 const genRequests = new Map();
 const activeCaptures = new Map();
+/**
+ * 结束一条捕获并留一行诊断日志：只记长度，不记正文。
+ * 用来区分「上游生成完了」「上游报错」「用户停止」——恢复链路出问题时先看这一行。
+ */
+const finishCapture = (capture, status) => {
+    if (!capture) return;
+    try { capture.finish(status); } catch { /* ignore */ }
+    try {
+        const entry = capture.entry || {};
+        const id = String(entry.id || '');
+        const meta = entry.meta || {};
+        console.log('[tt-gen] finish id=' + (id || '?') + ' status=' + status
+            + ' text=' + String(entry.text || '').length
+            + ' reasoning=' + String(entry.reasoning || '').length
+            + ' raw=' + (id && genCapture.rawInfo(id).available ? '1' : '0')
+            + ' type=' + String(meta.type || '')
+            + ' index=' + (Number.isInteger(Number(meta.index)) ? Number(meta.index) : '-'));
+    } catch { /* 日志不能影响生成 */ }
+    // 后台生成结束（哪怕没人再来取）后，按锚点把回复直接写进聊天文件。
+    // 浏览器若还在，正常保存会在延迟窗口内 ack 掉这条捕获，定时器就不会再写。
+    try {
+        const id = String(capture.entry?.id || '');
+        if (id) genCommit.schedule(id);
+    } catch { /* 调度失败不影响生成 */ }
+};
 // 酒馆根目录不靠推算（软链会让相对层级失真）：优先环境变量，其次用酒馆进程的 cwd。
 const ST_ROOT = process.env.TT_ST || process.cwd();
 /**
@@ -189,13 +215,9 @@ function bgShrinkEnv() {
 }
 
 /**
- * 聊天文件是**酒馆的**，我们只读不写。
- *
- * 以前这里有个 ttAppendChatMessage：客户端断开后把完整回复 append 到聊天 JSONL 里，
- * 想着「服务端成为唯一真相」。但聊天文件的写入者是浏览器（酒馆保存时整份
- * writeFileAtomicSync 重写），我们是第二个写者：任何一次酒馆保存都会把我们的追加整份覆盖掉，
- * 而且两个写者抢同一个文件时还会互相踩。所以这条路整个删掉——
- * 服务端只负责把捕获存好（gen-capture），回来由前端合并进内存再统一保存一次。
+ * 聊天文件是**酒馆的**，服务端只读不写（单一写入者）。
+ * 后台生成期间，代理把结果缓存在 gen-capture（落盘、7 天）；
+ * 任意设备回到这个聊天时，由前端用酒馆自己的收尾流程（cleanUpMessage → saveReply → 事件 → 保存）写回。
  */
 const KEEP_BACKUPS = Number(process.env.TT_BACKUP_KEEP || 5);
 const MIN_AGE_MS = Number(process.env.TT_BACKUP_MIN_AGE_MS || 30_000);
@@ -1368,7 +1390,10 @@ export async function init(router) {
         const enabled = req.body?.enabled !== false;
         const dryRun = req.body?.dryRun === true;
         if (!['perf', 'ios', 'logo'].includes(group)) return res.status(400).json({ ok: false, reason: 'bad-group' });
-        const list = listPatches(ROOT, ST_ROOT, { group });
+        // exclude：视觉上已归属其它功能（如后台生成恢复的聊天保存增量补丁）的条目，
+        // 不跟随这个组的总开关一起改，避免「启动加速」总开关偷偷把别的功能也关掉。
+        const exclude = new Set(Array.isArray(req.body?.exclude) ? req.body.exclude.map(String) : []);
+        const list = listPatches(ROOT, ST_ROOT, { group }).filter((patch) => !exclude.has(patch.id));
         if (!list.length) return res.status(409).json({ ok: false, reason: 'no-patches' });
         const switchBefore = snapshotPatchState();
         if (!dryRun) {
@@ -1590,8 +1615,20 @@ export async function init(router) {
             try { return decodeURIComponent(String(value)); } catch { return String(value); }
         };
         const chat = decodeSafe(req.body?.chat_id || req.headers['x-tt-chat'] || '');
+        const charName = decodeSafe(req.headers['x-tt-char'] || '');
+        const apiName = String(req.body?.chat_completion_source || req.body?.api || 'custom');
+        const modelName = String(req.body?.model || '');
         // 只登记「哪条捕获属于哪个聊天」，方便前端回来按聊天查（索引落盘，重启不丢）
         if (id && chat) genCapture.setChat(id, chat);
+        let meta = null;
+        try {
+            const rawMeta = req.headers['x-tt-meta'];
+            if (rawMeta) meta = JSON.parse(decodeSafe(rawMeta));
+        } catch { /* 元数据坏了就当没有：只是不能自动放回原位，内容仍在捕获里 */ }
+        const mode = meta && typeof meta.type === 'string' ? meta.type : '';
+        console.log('[tt-gen] meta id=' + (id || '(none)') + ' type=' + (mode || '')
+            + ' index=' + (Number.isInteger(Number(meta?.index)) ? Number(meta.index) : '-'));
+        if (id) genCapture.setMeta(id, { chat, name: charName, api: apiName, model: modelName, mode, meta });
         const port = req.socket?.localPort || 8000;
         let clientGone = false;
         res.on('close', () => { clientGone = true; });
@@ -1607,22 +1644,50 @@ export async function init(router) {
         const body = req.method === 'GET' || req.method === 'HEAD' ? null : Buffer.from(JSON.stringify(req.body ?? {}));
         if (body) headers['content-length'] = String(Buffer.byteLength(body));
 
+        const genProxyTimeoutMs = Math.max(100, Number(process.env.TT_GEN_PROXY_TIMEOUT_MS) || 300000);
+        let captureFinished = false;
+        let httpFallbackUsed = false;
+        const finishOnce = (status) => {
+            if (captureFinished) return;
+            captureFinished = true;
+            if (capture) {
+                try { finishCapture(capture, status); } catch { /* ignore */ }
+            }
+            activeCaptures.delete(id);
+        };
         const forward = (secure) => {
             const url = new URL(`${secure ? 'https' : 'http'}://127.0.0.1:${port}${target}`);
+            // 记录这一跳有没有可能已经把请求送到了酒馆：
+            // 纯 http 以 TCP connect 为准；https 要等 TLS 握手完成（secureConnect）——
+            // 握手失败时 HTTP 请求还没写出，才能安全退回 http。
+            // 超时/已连上/已收到响应后一律不能重发，否则就是重复生成、重复扣费。
+            const attempt = { secure, timedOut: false, requestMayHaveReached: false, responseStarted: false };
             const init = {
                 method: req.method,
                 headers: { ...headers, host: `127.0.0.1:${port}` },
                 rejectUnauthorized: false,
-                timeout: 300000,
+                timeout: genProxyTimeoutMs,
+                // 不复用连接：Node 19+ 默认 keepAlive 会复用已连上的 socket，
+                // 那样 'connect'/'secureConnect' 不会再次触发，无法判断请求是否已发出。
+                agent: false,
             };
             const client = secure ? https : http;
             const upstreamReq = client.request(url, init, (upstream) => {
+                attempt.responseStarted = true;
+                attempt.requestMayHaveReached = true;
                 // proxy 自己造出来的错误才打这个头；前端只对它回退原地址。
                 // 上游模型/酒馆回的状态码（包括 502）原样交回去，不能重发（重发=重复生成）。
                 if (!upstream.statusCode) res.setHeader('x-tt-proxy-error', '1');
                 res.status(upstream.statusCode || 502);
-                const contentType = upstream.headers['content-type'] || 'text/plain; charset=utf-8';
-                const streaming = /text\/event-stream/i.test(contentType);
+                const upstreamType = String(upstream.headers['content-type'] || '');
+                // 酒馆的 forwardFetchResponse 不设置 Content-Type：流式响应到这里时头可能是空的，
+                // 以前就退回 text/plain，前端因此认不出 SSE、续流包装整个没挂上。请求体 stream:true
+                // 且上游 2xx，就按 SSE 对待；非流式（JSON）响应保持原样。
+                const upstreamOk = (upstream.statusCode || 500) < 400;
+                const streaming = /text\/event-stream/i.test(upstreamType)
+                    || (upstreamOk && req.body?.stream === true && !/application\/json|\+json/i.test(upstreamType));
+                let contentType = upstreamType || (streaming ? 'text/event-stream; charset=utf-8' : 'text/plain; charset=utf-8');
+                if (streaming && /^text\/plain/i.test(contentType)) contentType = 'text/event-stream; charset=utf-8';
                 res.setHeader('content-type', contentType);
                 // 酒馆全局开了 compression()。只要响应有 content-type，压缩中间件就会把 SSE
                 // 缓冲到结束才吐（表现就是“流式失效、最后一次性大放送”）。no-transform 让它跳过。
@@ -1643,37 +1708,49 @@ export async function init(router) {
                 });
                 upstream.on('end', () => {
                     if (!clientGone) { try { res.end(); } catch { /* ignore */ } }
-                    // 客户端断开（切后台/被杀）时也照常收完：只落捕获，不碰聊天文件。
-                    // 聊天文件由浏览器在回来时合并后统一保存（单一写入者，见文件头说明）。
-                    if (capture) capture.finish('ok');
-                    activeCaptures.delete(id);
+                    // 客户端断开（切后台/被杀）也照常收完，结果只固化成捕获；
+                    // 绝不碰聊天文件——酒馆（浏览器）是聊天文件的唯一写入者。
+                    finishOnce('ok');
                 });
                 upstream.on('error', () => {
-                    if (capture) capture.finish('error');
-                    activeCaptures.delete(id);
+                    finishOnce('error');
                     res.end();
                 });
+            });
+            upstreamReq.on('socket', (socket) => {
+                // 防御：万一将来改回复用连接，'socket' 事件里已经连上的也视为可能已发出
+                const alreadyConnected = socket.connecting === false
+                    && (secure ? socket.secureConnecting !== true : true);
+                if (alreadyConnected) {
+                    attempt.requestMayHaveReached = true;
+                    return;
+                }
+                socket.once(secure ? 'secureConnect' : 'connect', () => { attempt.requestMayHaveReached = true; });
             });
             if (id) genRequests.set(id, upstreamReq);
             upstreamReq.on('close', () => { if (id && genRequests.get(id) === upstreamReq) genRequests.delete(id); });
             // timeout 只 emit 'timeout'，不监听的话 socket 会一直挂着：上游半开（无 FIN/RST）时
             // 请求、SSE 响应、捕获对象全部永远不结束，前端看门狗还会以为「一直在生成」。
-            upstreamReq.setTimeout(300000, () => {
+            upstreamReq.setTimeout(genProxyTimeoutMs, () => {
+                attempt.timedOut = true;
                 upstreamReq.timedOut = true;
-                if (capture) { try { capture.finish('error'); } catch { /* ignore */ } }
-                activeCaptures.delete(id);
+                finishOnce('error');
                 upstreamReq.destroy(new Error('upstream-timeout'));
             });
             upstreamReq.on('error', (error) => {
-                // https 连不上时退回 http（酒馆可能没开 ssl）；但超时不能重试——重放会重复生成
-                if (secure && !upstreamReq.timedOut) {
+                const decision = genCapture.decideProxyFailure(attempt);
+                // https 连不上时退回 http（酒馆可能没开 ssl）；只有确认请求还没发出才允许，
+                // 超时/已发出过/已收到响应都绝不重试——重放会重复生成。
+                if (secure && decision.fallbackToHttp && !httpFallbackUsed) {
+                    httpFallbackUsed = true;
                     forward(false);
                     return;
                 }
-                if (capture) capture.finish('error');
-                activeCaptures.delete(id);
+                finishOnce('error');
                 if (!res.headersSent) {
                     res.setHeader('x-tt-proxy-error', '1');
+                    // 只有确认请求没到达酒馆时才允许前端直连重试一次；其他代理错误不给这个头
+                    if (decision.safeRetry) res.setHeader('x-tt-proxy-safe-retry', '1');
                     res.status(504).json({ ok: false, reason: String(error?.message || error) });
                 } else res.end();
             });
@@ -1694,7 +1771,7 @@ export async function init(router) {
         }
         const capture = id ? activeCaptures.get(id) : null;
         if (capture) {
-            try { capture.finish('stopped'); } catch { /* ignore */ }
+            try { finishCapture(capture, 'stopped'); } catch { /* ignore */ }
             activeCaptures.delete(id);
         }
         res.json({ ok: true, stopped, id });
@@ -1704,7 +1781,29 @@ export async function init(router) {
         const id = String(req.query?.id || '');
         const item = id ? genCapture.get(id) : null;
         if (!item) return res.status(404).json({ ok: false, reason: 'not-found' });
-        res.json({ ok: true, ...item });
+        // 只需要「还在不在跑」的调用方（看门狗）走轻量模式：不传正文/思维链。
+        if (req.query?.light === '1') {
+            return res.json({
+                ok: true,
+                id: item.id,
+                status: item.status,
+                startedAt: item.startedAt,
+                finishedAt: item.finishedAt,
+                bytes: item.bytes,
+            });
+        }
+        // 支持按已接收字符数续读（append-only）：返回全量兼容旧前端 + 本次增量。
+        const text = String(item.text || '');
+        const reasoning = String(item.reasoning || '');
+        const offset = Math.max(0, Math.min(text.length, Number(req.query?.offset) || 0));
+        const reasoningOffset = Math.max(0, Math.min(reasoning.length, Number(req.query?.reasoningOffset) || 0));
+        res.json({
+            ok: true, ...item,
+            offset,
+            deltaText: text.slice(offset),
+            reasoningOffset,
+            deltaReasoning: reasoning.slice(reasoningOffset),
+        });
     });
 
     router.get('/generation/latest', (req, res) => {
@@ -1714,8 +1813,141 @@ export async function init(router) {
         res.json({ ok: true, ...item });
     });
 
+    // 原始 SSE 字节续流（仅内存缓存）：页面还活着但网络断了一下时，前端按已交付字节数
+    // 从这里取回剩余原始字节喂回酒馆自己的流式解析器。二进制帧 = 4 字节大端长度 + 原始字节；
+    // 长度 0 是保活心跳（不进入酒馆、不推进 offset）。缓存不可用/越界 → 410，前端退回「等结束再写回」。
+    router.get('/generation/raw', (req, res) => {
+        const id = String(req.query?.id || '');
+        const item = id ? genCapture.get(id) : null;
+        if (!item) return res.status(404).json({ ok: false, reason: 'not-found' });
+        const info = genCapture.rawInfo(id);
+        if (!info.available) return res.status(410).json({ ok: false, reason: 'raw-unavailable' });
+        const offset = Math.max(0, Math.floor(Number(req.query?.offset) || 0));
+        if (offset > info.bytes) return res.status(410).json({ ok: false, reason: 'offset-out-of-range' });
+        res.status(200);
+        res.setHeader('content-type', 'application/octet-stream');
+        res.setHeader('cache-control', 'no-cache, no-transform');
+        res.setHeader('x-accel-buffering', 'no');
+        try { res.flushHeaders?.(); } catch { /* ignore */ }
+        let sent = offset;
+        let closed = false;
+        let idleSince = Date.now();
+        const writeFrame = (payload) => {
+            const header = Buffer.alloc(4);
+            header.writeUInt32BE(payload.length, 0);
+            res.write(Buffer.concat([header, payload]));
+        };
+        const stop = () => {
+            if (closed) return;
+            closed = true;
+            clearInterval(timer);
+        };
+        const finish = () => {
+            if (closed) return;
+            stop();
+            try {
+                res.write(Buffer.from([0xff, 0xff, 0xff, 0xff]));
+                res.end();
+            } catch { /* ignore */ }
+        };
+        const pump = () => {
+            if (closed) return;
+            const cur = genCapture.get(id);
+            const now = genCapture.rawInfo(id);
+            if (!cur || !now.available) return stop();
+            if (now.bytes > sent) {
+                const chunk = genCapture.readRawFrom(id, sent);
+                if (chunk && chunk.length) {
+                    sent += chunk.length;
+                    try { writeFrame(chunk); } catch { return stop(); }
+                    idleSince = Date.now();
+                }
+            }
+            if (cur.status !== 'running') {
+                const rest = genCapture.readRawFrom(id, sent);
+                if (rest && rest.length) {
+                    sent += rest.length;
+                    try { writeFrame(rest); } catch { /* ignore */ }
+                }
+                return finish();
+            }
+            if (Date.now() - idleSince >= 10000) {
+                try { writeFrame(Buffer.alloc(0)); } catch { return stop(); }
+                idleSince = Date.now();
+            }
+        };
+        const timer = setInterval(pump, 100);
+        req.on('close', stop);
+        res.on('close', stop);
+        pump();
+    });
+
     router.get('/generation/list', (req, res) => {
         res.json({ ok: true, list: genCapture.list(Number(req.query?.limit) || 20) });
+    });
+
+    // 前端回到这个聊天时按聊天拉取最近的捕获（含 running / ok / error / stopped 与锚点 meta）。
+    // 不做任何磁盘对账：聊天文件由酒馆自己写，前端拿到后用酒馆的收尾流程决定怎么写回。
+    router.get('/generation/sync', (req, res) => {
+        const chat = String(req.query?.chat || '');
+        if (!chat) return res.json({ ok: true, items: [] });
+        const entries = genCapture.listByChat(chat);
+        // light=1：还在生成的捕获不返回正文/思维链（轮询只管「有没有跑完」，
+        // 避免每 2–10 秒把越写越长的全文重复拉一遍）；已结束的照常带全文供写回。
+        const light = req.query?.light === '1';
+        const items = light
+            ? entries.map((entry) => (entry.status === 'running'
+                ? { ...entry, text: '', reasoning: '' }
+                : entry))
+            : entries;
+        res.json({ ok: true, items });
+    });
+
+    // 前端确认「已写进聊天 / 用户丢弃」后删除捕获；未确认前服务端一直保留（TTL 7 天）。
+    router.post('/generation/ack', (req, res) => {
+        const id = String(req.body?.id || req.query?.id || '');
+        if (!id) return res.status(400).json({ ok: false, reason: 'bad-id' });
+        if (!genCapture.isValidId(id)) return res.status(400).json({ ok: false, reason: 'bad-id' });
+        const reason = String(req.body?.reason || '').slice(0, 60);
+        const item = genCapture.get(id);
+        // 只有明确丢弃 / 无内容 / 过期才允许不看磁盘就删。其余（saved / already-in-chat /
+        // backend-committed / backend-formatted …）必须能在聊天文件里找到这条完整回复：
+        // 否则前端可能只是内存里有、磁盘没写成功；删掉捕获就真的丢了。
+        const skipDiskCheck = ['discarded', 'no-chat', 'expired'].includes(reason)
+            || reason.startsWith('empty-') || reason.startsWith('fallback-');
+        if (item && !skipDiskCheck) {
+            const check = genCommit.captureOnDisk(item);
+            if (!check.ok) {
+                const detail = check.reason + (check.detail ? ':' + check.detail : '');
+                console.log('[tt-gen] ack rejected id=' + id + ' reason=' + (reason || '-') + ' disk=' + detail);
+                return res.status(409).json({ ok: false, reason: 'not-persisted', detail, id });
+            }
+        }
+        genCommit.cancel(id);
+        const removed = genCapture.removeCapture(id);
+        console.log('[tt-gen] ack id=' + id + ' reason=' + (reason || '-') + ' removed=' + removed);
+        res.json({ ok: true, removed, id });
+    });
+
+    // 写回认领（租约）：同一捕获同一时刻只让一个客户端 saveReply；写成功用 ack 删除，
+    // 放弃写回用 release 释放，客户端崩了等租约到期别的设备可接手。
+    router.post('/generation/claim', (req, res) => {
+        const id = String(req.body?.id || '');
+        const client = String(req.body?.client || '');
+        if (!genCapture.isValidId(id) || !genCapture.isValidId(client)) {
+            return res.status(400).json({ ok: false, reason: 'bad-id' });
+        }
+        const result = genCapture.claimCapture(id, client, Number(req.body?.ttlMs) || 60000);
+        res.status(result.ok ? 200 : 409).json(result);
+    });
+
+    router.post('/generation/release', (req, res) => {
+        const id = String(req.body?.id || '');
+        const client = String(req.body?.client || '');
+        if (!genCapture.isValidId(id) || !genCapture.isValidId(client)) {
+            return res.status(400).json({ ok: false, reason: 'bad-id' });
+        }
+        res.json({ ok: true, id, released: genCapture.releaseClaim(id, client) });
     });
 
     // ── 卡顿日志（长线）：前端只上报慢事件，服务端按天 JSONL 存储，按功能排名 ──
@@ -1916,12 +2148,29 @@ export async function init(router) {
     } catch (error) {
         console.warn('[tavern-tools] 清理旧 bust 补丁残留失败:', String(error?.message || error));
     }
+    // 0.8.121：撤销未发布的 chat-save-merge 补丁（方案 A 不再让服务端写聊天文件）。
+    // 先在云端调用 /patches/revert 还原源码；这里清理降级式同步不会删掉的旧补丁目录/state 键。
+    try {
+        const staleDir = path.join(ROOT, 'patches', 'perf', 'chat-save-merge');
+        if (fs.existsSync(staleDir)) fs.rmSync(staleDir, { recursive: true, force: true });
+        const staleStateFile = path.join(ROOT, 'state', 'patches.json');
+        if (fs.existsSync(staleStateFile)) {
+            const staleState = JSON.parse(fs.readFileSync(staleStateFile, 'utf8')) || {};
+            if (Object.prototype.hasOwnProperty.call(staleState, 'chat-save-merge')) {
+                delete staleState['chat-save-merge'];
+                fs.writeFileSync(staleStateFile, JSON.stringify(staleState, null, 2));
+            }
+        }
+    } catch (error) {
+        console.warn('[tavern-tools] 清理旧 chat-save-merge 补丁残留失败:', String(error?.message || error));
+    }
     // 回收站只留 7 天：清旧备份、清垃圾时进这里的文件，过期自动消失
     try {
         const pruned = safeFs.pruneTrash();
         if (pruned.removed) console.log('[tt-fs] 清理回收站目录 ' + pruned.removed + ' 个');
     } catch { /* 清不动不影响启动 */ }
     genCapture.configure(path.join(ROOT, 'generations'));
+    genCommit.configure({ stRoot: ST_ROOT, userDir: USER_DIR });
     // 遥测/捕获都默认写 /opt，手动模式（Windows/Termux）下 ROOT 在别处：
     // 显式指到 ROOT 下，避免往一个不存在或没权限的目录写
     telemetry.configure(path.join(ROOT, 'telemetry'));

@@ -1,3 +1,104 @@
+## 0.8.131 — 2026-12-30
+
+### P0：生成代理不再自动重复调用模型
+
+- 新增 `decideProxyFailure()`：只有 HTTPS 首跳在 TLS 握手完成前失败（请求确定还没写出）才允许退回本机 HTTP；只有确实没到达酒馆、且没有超时，才给响应加 `x-tt-proxy-safe-retry: 1`。
+- 生成请求记录连接阶段（HTTP `connect` / HTTPS `secureConnect` / 已收到响应 / 已超时）；一旦可能已到达酒馆，出错或超时都不再重发。`agent: false` 禁用 keep-alive 连接复用，避免复用时无法判断请求是否已发出。
+- 超时 504 不再自动重试、不带安全重试头；代理自己造的错误才带 `x-tt-proxy-error`，上游返回的 502/504 原样透传。新增 `finishOnce` 防止超时与 error 重复结束捕获。
+- 新增 `tools/test-gen-proxy.mjs`：7 个代理场景（HTTPS 首跳失败可退回、到达后出错不重发、超时不给 safe-retry、上游 504 透传、连续 HTTPS 不复用误判等）。
+
+### P0：完成标记，避免清理后正文变短被当成半截
+
+- `findCaptureIndex` / `captureOnDisk` / `applyCaptureToChat` 把带本次 `stmdGenId` 且 `stmdGenFinal === true` 或 `stmdBackendFormatted === true` 的消息视为完整；同时检查消息顶层 `extra` 与 `swipe_info[*].extra`。
+- 没有完成标记的半截仍严格判断；别的捕获 id 的完成标记不生效。ack 与 30 秒后的直接写入都不会再把前端格式化后的短正文误判为半截、再覆盖回原文。
+
+### P2：按角色目录 / 群聊目录定位聊天文件
+
+- 新增 `resolveChatFile(chat, meta)`：群聊按 `group chats/<chat>.jsonl`；角色聊天按 `chats/<meta.speaker.avatar 的目录>/<chat>.jsonl`（兼容 `.png` 后缀）；找不到或重名时宁可不写并记录原因。
+- basename 索引改为“同名文件列表”，不再互相覆盖；只有旧捕获没有头像/群聊信息时才允许唯一 basename 匹配，多份同名返回 `ambiguous-basename`。
+- `no-chat-file` 日志与 ack 409 响应都带上具体 `detail`。
+
+### 验证
+
+- `test-gen-commit` 16 项、`test-gen-capture` 13 项、`test-gen-proxy` 7 场景、`test-routes` 24/24 通过；`verify:backend` 现在跑 6 项（含生成捕获、提交、代理安全重试）。
+
+## 0.8.130 — 2026-12-30
+
+### 后台直接写入：把新 integrity 交给前端
+
+- `gen-commit` 在写聊天文件时会把轮换后的 `chat_metadata.integrity` 随捕获的 `committedIntegrity` 保存；`/generation/sync` 返回给前端。
+- 前端据此把本地 `chatMetadata.integrity` 对齐后再用 `saveReply` 增量保存，避免整页重载才能通过酒馆的完整性检查。
+
+## 0.8.129 — 2026-12-30
+
+### 后台生成：日志补上生成类型/位置
+
+- `[tt-gen] proxy/meta` 日志增加 `type` 与 `index`；`[tt-gen] finish` 日志也带 `type/index`，便于区分 normal / regenerate、定位锚点。
+- 不改变写入行为。
+
+## 0.8.128 — 2026-12-30
+
+### 后台生成：ack 前以聊天文件为准
+
+- `/generation/ack` 增加磁盘验证：除用户明确丢弃、无内容、过期、回退失败等外，`saved` / `already-in-chat` / `backend-committed` / `backend-formatted` 等都必须能在聊天 JSONL 里找到这条**完整**回复才允许删除捕获；找不到就返回 409 `not-persisted` 并保留捕获。
+- 修复事故：前端可能只在内存里有回复（带捕获 id）而磁盘没写成功，却按 `already-in-chat` 删了捕获，刷新后旧记录还在、新回复彻底丢失。
+
+## 0.8.127 — 2026-12-30
+
+### 后台直接写入：给前端补跑清理/正则留锚点
+
+- 后端直接写入的消息带 `stmdBackend` 与 `stmdBackendRawHash`（写入时正文的哈希）；前端回来补跑 `cleanUpMessage` / 正则前，用哈希确认正文未被用户改过，改过就不覆盖。
+- `continue` 直接写入时记录 `stmdPrevReasoningLen`，前端补跑时只对新追加的思维链做正则，不重复处理原有思维链。
+- 后端写入仍是原文；格式化由前端完成（不调用模型 API）。
+
+## 0.8.126 — 2026-12-30
+
+### 后台生成：服务端直接写聊天文件（只在生成期间）
+
+- 新增 `gen-commit.mjs`：主生成（normal / regenerate / swipe / continue）结束后延迟 30 秒（`TT_GEN_COMMIT_DELAY_MS` 可调），若捕获仍在且未被浏览器认领/ack，就按 `meta` 锚点核对聊天 JSONL，直接追加 / 替换 / 滑动 / 续写回复；临时文件 + rename 原子写，写后回读校验，失败恢复原文件；写前用 claim 互斥，写后标记 `backendCommitted`（不删捕获，等前端确认或 TTL）。没有进行中的生成、没有 meta、正文为空、锚点对不上时都不写。
+- `gen-capture`：`claimCapture` 允许 `error` / `stopped` 但已有内容的捕获（以前一直返回 `not-ready`，前端恢复会卡住）；序列化增加 `backendCommitted` / `committedAt` / `committedIndex`。
+- 日志：捕获结束时仍记录 `[tt-gen] finish …`；新增 `[tt-gen] commit id=… ok=… index=…`，可查后端是否直接落盘、落在第几条。
+- 说明：后端直接写的是模型捕获文本，不经过浏览器里的 `cleanUpMessage` / 正则 / 变量 / 记忆 / 扩展事件后处理；浏览器若在线并正常保存，会在延迟窗口内 ack，后端不会重复写。
+
+## 0.8.125 — 2026-12-30
+
+### 后台生成恢复：流式响应头 + 捕获诊断
+
+- `gen-proxy`：酒馆的 `forwardFetchResponse` 不设置 Content-Type，以前流式响应会被退回 `text/plain`，前端因此挂不上可续流包装。现在「请求体 `stream:true` 且上游 2xx、非 JSON」的响应标为 `text/event-stream; charset=utf-8`；非流式响应保持原样。切回前台 / 网络恢复时原始字节续流才能真正生效。
+- 捕获结束时记录 `[tt-gen] finish id=… status=… text=… reasoning=… raw=…`（只记长度，不记内容）；`/generation/ack` 记录 `[tt-gen] ack id=… reason=… removed=…`，方便查一条捕获为什么被删。
+
+## 0.8.124 — 2026-12-30
+
+### 面板配套：后台生成恢复的补丁归位
+
+- `POST /patches/group` 支持可选 `exclude: string[]`：分组总开关只改该组里未被排除的补丁；「启动加速」总开关不再联动已归到「后台生成恢复」下面的 `chat-append-client` / `chat-append-server`（它们改为在恢复面板里单独开关）。
+
+## 0.8.123 — 2026-12-30
+
+### 后台生成：原始 SSE 字节续流（仅内存、有上限）
+
+- gen-capture 为主生成（normal / regenerate / swipe / continue）在内存保留原始 SSE 字节：每条上限 2 MB（`TT_GEN_RAW_CAP`）、全局上限 32 MB（`TT_GEN_RAW_TOTAL_CAP`，超出时先淘汰已结束的旧条目）；**不落盘**，生成结束 10 分钟后自动释放（`TT_GEN_RAW_KEEP_MS`），`ack`/删除捕获时立即释放。
+- 新增 `GET /generation/raw?id=…&offset=N`：按已交付字节数返回剩余原始字节，二进制帧（4 字节大端长度 + 字节；长度 0 保活，0xFFFFFFFF 结束）；页面存活但网络断一下时，前端可把剩余原始 SSE 喂回酒馆自己的流式解析器。原始缓存不可用/offset 越界返回 410，前端退回「等结束再按酒馆原生流程写回」。
+
+## 0.8.122 — 2026-12-30
+
+### 后台生成：写入认领（claim/lease）+ 轻量轮询
+
+- 新增 `POST /generation/claim` / `POST /generation/release`：同一捕获同一时刻只允许一个客户端写回聊天（租约默认 30 秒，可续租；过期后别的设备可接手；`ack` 删除捕获时租约一起清）。防多设备/多标签页同时 `saveReply` 的竞态。
+- `GET /generation/get` 支持 `light=1`：只回 id/status/起止时间/字节数，不传正文与思维链（看门狗用）。
+- `GET /generation/sync?light=1`：还在生成（running）的捕获不返回正文/思维链，已结束的照常带全文；避免每几秒重复拉越来越长的全文。
+
+## 0.8.121 — 2026-12-30
+
+### 后台生成：服务端只缓存、酒馆仍是聊天文件唯一写者
+
+- 撤销未发布的 0.8.119/0.8.120 双写方案：删除 `chat-commit.mjs` 与 `chat-save-merge` 补丁，服务端不再写聊天文件、不再做磁盘保存对账（避免两个写者抢同一个 JSONL，也避免绕过酒馆的正则/事件/扩展后处理）。
+- gen-capture 保留最近 8 条/聊天，TTL 从 24 小时放宽到 **7 天**（`TT_GEN_TTL_MS` 可改）；捕获新增 `mode`（normal / regenerate / swipe / continue）与 `meta` 锚点（生成时聊天位置、前后消息指纹、swipe 数、重新生成被替换的旧回复指纹、群聊说话人），供前端判断能否放回原位。
+- `GET /generation/get?id=…[&offset=N&reasoningOffset=M]` 支持按已接收字符数增量读取（返回全量兼容旧前端 + `deltaText` / `deltaReasoning`）。
+- `GET /generation/sync?chat=…` 只返回该聊天最近的捕获列表（含 running / 已结束与锚点 meta），不再读聊天文件、不返回 inDisk/disk。
+- 新增 `POST /generation/ack`：前端确认「已通过酒馆收尾流程写进聊天」或用户选择丢弃后再删除捕获；未确认前一直保留到 TTL。
+- 思维链继续单独捕获（`reasoning_content` / `reasoning` 与非流式兜底），供前端写回时交给酒馆自己的 saveReply。
+
 ## 0.8.118 — 2026-12-29
 
 ### 回退版（0.8.116/117 的 Safari bust 撤掉；版本号高于 0.8.117 让用户能正常更新回来）
