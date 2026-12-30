@@ -1,3 +1,21 @@
+## 0.8.132 — 2026-12-30
+
+### 恢复诊断账本与导出接口
+
+- 新增 `gen-diagnostics.mjs`：只保存白名单结构化字段的轻量账本（`generations/gen-events.jsonl`，最近 7 天、约 500 条，滚动紧凑），日志里绝不保存聊天正文、聊天标题、请求头或密钥；写入失败不影响生成。
+- 新增 `POST /generation/event`（前端批量上报，单批最多 50 条，返回 `{ok,accepted}`）与 `GET /generation/diagnostics?limit=300&chat=...`（最近事件 + 当前聊天的脱敏捕获摘要 + 后端/酒馆/Node 版本；`no-store`）。两个接口都在现有管理员闸门之后。
+- 服务端记录 `proxy-start / finish / stop / commit / commit-resume / ack` 事件（只记 id、类型、位置、长度、原因等元数据）；`ack` 被拒时把磁盘校验详情放在 `errorName`。
+- 修掉「用户停止后，销毁请求触发的 error 又把捕获状态从 stopped 写成 error、并重复记 finish」的问题（`finishCapture` 幂等）；停止后的请求不再被误判为 HTTPS 首跳失败而回退重发。
+
+### 启动续排未提交捕获
+
+- 新增 `genCapture.listStored()` 与 `genCommit.resumePending()`：服务启动后扫描磁盘上已完成、未提交、未被 ack 的捕获（normal/regenerate/swipe/continue，7 天内），按剩余 30 秒延迟重新排程；`TT_GEN_COMMIT_DELAY_MS` 仍可调。最多优先恢复最近 100 条，失败不影响启动。
+- 修复重启后 `claimCapture` / `markCommitted` 只认内存捕获、会报 `not-found` 的断点：现在先从 `<id>.json` 恢复进内存再认领/标记，并写回 `backendCommitted` / `committedIntegrity`。端到端测试验证「重启续排 → 到点真正写入聊天文件」。
+
+### 测试
+
+- 新增 `tools/test-gen-diagnostics.mjs`（8 项：白名单脱敏、截断、批次/上限、重启加载、写入失败降级、捕获摘要脱敏）；`test-gen-commit` 20 项、`test-gen-capture` 15 项、`test-gen-proxy` 7 场景、`test-routes` 24/24。`verify:backend` 现共 7 项（加入生成诊断测试）。
+
 ## 0.8.131 — 2026-12-30
 
 ### P0：生成代理不再自动重复调用模型

@@ -11,7 +11,7 @@ import path from 'node:path';
 import {
     createCapture, get, configure, setChat, listByChat, setMeta, removeCapture, save,
     claimCapture, releaseClaim, claimState, rawInfo, readRawFrom, markCommitted,
-    decideProxyFailure,
+    decideProxyFailure, listStored,
 } from '../services/plugins/tavern-tools/gen-capture.mjs';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-gen-'));
@@ -222,6 +222,56 @@ test('代理失败判定：只有请求未发出且未超时才允许回退/安�
         decideProxyFailure({ secure: false, requestMayHaveReached: false, responseStarted: false, timedOut: false }),
         { fallbackToHttp: false, safeRetry: true },
     );
+});
+
+test('listStored：只返回已完成的捕获，跳过 index.json、损坏文件和正在生成的捕获', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-gen-stored-'));
+    const write = (name, value) => fs.writeFileSync(path.join(dir, name), typeof value === 'string' ? value : JSON.stringify(value), 'utf8');
+    write('index.json', { chat: [{ id: 'idx', at: Date.now() }] });
+    write('done-ok.json', { id: 'done-ok', status: 'ok', text: 'a', finishedAt: 1 });
+    write('done-error.json', { id: 'done-error', status: 'error', text: 'b', finishedAt: 2 });
+    write('done-stopped.json', { id: 'done-stopped', status: 'stopped', text: 'c', finishedAt: 3 });
+    write('still-running.json', { id: 'still-running', status: 'running', text: '', finishedAt: 0 });
+    write('broken.json', '{not json');
+    write('weird.json', { id: 'weird-id', status: 'ok' });
+    write('not-json.txt', 'ignored');
+    try {
+        configure(dir);
+        const ids = listStored().map((item) => item.id).sort();
+        assert.deepEqual(ids, ['done-error', 'done-ok', 'done-stopped', 'weird-id']);
+        assert.equal(listStored().every((item) => item.status !== 'running'), true);
+    } finally {
+        // 复原主测试目录，避免影响其它引用模块状态的地方
+        configure(DIR);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('重启后只在磁盘上的捕获也能 claim / markCommitted：先恢复进内存再改状态', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-gen-hydrate-'));
+    const id = 'disk-only-1';
+    const saved = {
+        id, type: 'chat', status: 'ok', text: '回复正文', bytes: 12, startedAt: 1, finishedAt: 2,
+        reasoning: '', chat: '聊天', name: '角色', api: 'custom', model: 'm', mode: 'normal',
+        meta: { type: 'normal', index: 1 }, persisted: false, backendCommitted: false,
+        committedAt: 0, committedIndex: -1, committedIntegrity: '',
+    };
+    fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify(saved), 'utf8');
+    try {
+        configure(dir);
+        const claim = claimCapture(id, 'disk-client', 30000);
+        assert.equal(claim.ok, true, '磁盘捕获 claim 不能返回 not-found');
+        assert.equal(claimCapture(id, 'other-client', 30000).reason, 'claimed');
+        assert.equal(markCommitted(id, { index: 3, integrity: 'ig-new' }), true);
+        const disk = JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), 'utf8'));
+        assert.equal(disk.backendCommitted, true);
+        assert.equal(disk.committedIndex, 3);
+        assert.equal(disk.committedIntegrity, 'ig-new');
+        releaseClaim(id, 'disk-client');
+    } finally {
+        configure(DIR);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 });
 
 console.log(`\n${passed} 项通过`);

@@ -17,10 +17,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import * as genCapture from './gen-capture.mjs';
+import * as genDiagnostics from './gen-diagnostics.mjs';
 
 const SERVER_CLIENT = 'server-commit';
 const MAIN_TYPES = new Set(['normal', 'regenerate', 'swipe', 'continue']);
 const DEFAULT_DELAY_MS = Math.max(5000, Number(process.env.TT_GEN_COMMIT_DELAY_MS || 30000));
+const RESUME_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const RESUME_MAX_ITEMS = 100;
 
 let chatsDir = '';
 let groupChatsDir = '';
@@ -517,6 +520,96 @@ export function schedule(id, delayMs = DEFAULT_DELAY_MS, attempt = 0) {
     timers.set(id, timer);
 }
 
+function metaIndexOf(item) {
+    const num = Number(item?.meta?.index);
+    return Number.isInteger(num) ? num : undefined;
+}
+
+/** 只记结构化字段：不写聊天标题、正文或异常 message（可能带路径/内容片段）。 */
+function recordCommitEvent(item, { ok, index, reason, attempt, errorName } = {}) {
+    try {
+        const meta = item?.meta || {};
+        genDiagnostics.record({
+            kind: 'commit',
+            id: String(item?.id || ''),
+            ok: ok === true,
+            attempt: Number.isInteger(attempt) ? attempt : 0,
+            reason: String(reason || ''),
+            type: typeof meta.type === 'string' ? meta.type : undefined,
+            index: index !== undefined ? index : metaIndexOf(item),
+            errorName: errorName ? String(errorName) : undefined,
+        });
+    } catch { /* 诊断失败不影响提交 */ }
+}
+
+/**
+ * 一条已落盘捕获能否在重启后续排提交（纯判断，方便单测）。
+ * 与 run()/捕获 TTL 保持一致：非 running、未提交、有正文、有 chat、meta 类型可写、7 天内完成。
+ */
+export function isResumableCapture(item, now = Date.now()) {
+    if (!item || typeof item !== 'object') return false;
+    if (typeof item.status !== 'string' || !item.status || item.status === 'running') return false;
+    if (item.backendCommitted === true) return false;
+    if (!String(item.text || '').trim()) return false;
+    if (!item.chat) return false;
+    if (!item.meta || !MAIN_TYPES.has(String(item.meta.type || ''))) return false;
+    const finishedAt = Number(item.finishedAt);
+    if (!Number.isFinite(finishedAt) || finishedAt <= 0) return false;
+    const age = now - finishedAt;
+    if (age < 0 || age > RESUME_MAX_AGE_MS) return false;
+    return true;
+}
+
+/** 续排延迟：从完成时刻起算还差多少到默认提交窗口，至少 1 秒（重启后已经等够则尽快提交）。 */
+export function resumeWaitMs(finishedAt, now = Date.now(), delayMs = DEFAULT_DELAY_MS) {
+    const age = Math.max(0, now - Number(finishedAt || 0));
+    return Math.max(1000, delayMs - age);
+}
+
+/**
+ * 启动续排：把磁盘上「已完成但后端没提交、也没被前端 ack」的捕获重新排进提交流程。
+ *
+ * 之前只在 finishCapture 时排一次；如果服务在延迟窗口内重启，定时器就丢了，
+ * 前端即使回来也只会走自己的写回，后端直接写聊天那条路永远不再发生。
+ * 只做排程 + 诊断事件，不改 finishCapture 的正常实时排程。
+ */
+export function resumePending({ now = Date.now(), maxItems = RESUME_MAX_ITEMS } = {}) {
+    const result = { scanned: 0, scheduled: [] };
+    try {
+        const stored = typeof genCapture.listStored === 'function' ? genCapture.listStored() : [];
+        const items = Array.isArray(stored) ? stored : [];
+        result.scanned = items.length;
+        const candidates = [];
+        for (const item of items) {
+            if (!isResumableCapture(item, now)) continue;
+            if (!genCapture.isValidId(item.id)) continue;
+            if (timers.has(item.id) || running.has(item.id)) continue;
+            candidates.push(item);
+        }
+        // 优先恢复最近完成的（最可能还是用户正在等的那条）；超过上限时旧捕获让位。
+        candidates.sort((a, b) => Number(b.finishedAt) - Number(a.finishedAt));
+        const limit = Math.max(1, Math.min(RESUME_MAX_ITEMS, Number(maxItems) || RESUME_MAX_ITEMS));
+        for (const item of candidates.slice(0, limit)) {
+            const finishedAt = Number(item.finishedAt);
+            const waitMs = resumeWaitMs(finishedAt, now);
+            schedule(item.id, waitMs, 0);
+            if (!timers.has(item.id)) continue;
+            const meta = item.meta || {};
+            genDiagnostics.record({
+                kind: 'commit-resume',
+                id: item.id,
+                waitMs,
+                type: String(meta.type || ''),
+                index: metaIndexOf(item),
+            });
+            result.scheduled.push({ id: item.id, waitMs });
+        }
+    } catch {
+        // 扫描/解析失败不能影响启动
+    }
+    return result;
+}
+
 async function run(id, attempt) {
     if (running.has(id)) return;
     const item = genCapture.get(id);
@@ -527,16 +620,19 @@ async function run(id, attempt) {
     const located = resolveChatFile(item.chat, item.meta);
     if (!located.file) {
         console.log('[tt-gen] commit id=' + id + ' ok=0 reason=no-chat-file detail=' + located.reason + ' chat=' + item.chat);
+        recordCommitEvent(item, { ok: false, reason: 'no-chat-file:' + located.reason, attempt });
         return;
     }
     const file = located.file;
     const claim = genCapture.claimCapture(id, SERVER_CLIENT, 30000);
     if (!claim.ok) {
         if (claim.reason === 'claimed') {
+            recordCommitEvent(item, { ok: false, reason: 'claim-claimed', attempt });
             if (attempt < 4) schedule(id, 20000, attempt + 1);
             return;
         }
         console.log('[tt-gen] commit id=' + id + ' ok=0 reason=claim-' + claim.reason);
+        recordCommitEvent(item, { ok: false, reason: 'claim-' + claim.reason, attempt });
         return;
     }
     running.add(id);
@@ -545,18 +641,22 @@ async function run(id, attempt) {
         if (result.ok) {
             if (result.already) {
                 console.log('[tt-gen] commit id=' + id + ' already=1 index=' + result.index);
+                recordCommitEvent(item, { ok: true, reason: 'already', index: result.index, attempt });
             } else {
                 genCapture.markCommitted(id, { index: result.index, integrity: result.integrity });
                 console.log('[tt-gen] commit id=' + id + ' ok=1 index=' + result.index);
+                recordCommitEvent(item, { ok: true, reason: 'committed', index: result.index, attempt });
             }
         } else {
             console.log('[tt-gen] commit id=' + id + ' ok=0 reason=' + result.reason);
+            recordCommitEvent(item, { ok: false, reason: result.reason, attempt });
             if (result.reason === 'write-failed' || result.reason === 'verify-failed' || result.reason === 'read-failed') {
                 if (attempt < 3) schedule(id, 20000, attempt + 1);
             }
         }
     } catch (error) {
         console.log('[tt-gen] commit id=' + id + ' ok=0 reason=error ' + String(error?.message || error));
+        recordCommitEvent(item, { ok: false, reason: 'exception', attempt, errorName: String(error?.name || 'Error') });
         if (attempt < 3) schedule(id, 20000, attempt + 1);
     } finally {
         running.delete(id);

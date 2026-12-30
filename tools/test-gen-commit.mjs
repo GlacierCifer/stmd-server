@@ -8,20 +8,16 @@ import os from 'node:os';
 import path from 'node:path';
 import {
     applyCaptureToChat, messageFingerprint, hashString, configure, captureOnDisk,
-    resolveChatFile, findChatFile,
+    resolveChatFile, findChatFile, isResumableCapture, resumePending, resumeWaitMs, cancel,
 } from '../services/plugins/tavern-tools/gen-commit.mjs';
+import { configure as configureCapture } from '../services/plugins/tavern-tools/gen-capture.mjs';
+import { configure as configureDiag, list as listDiag } from '../services/plugins/tavern-tools/gen-diagnostics.mjs';
 
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-'));
 let passed = 0;
+const queue = [];
 function test(name, fn) {
-    try {
-        fn();
-        passed += 1;
-        console.log(`  ok   ${name}`);
-    } catch (error) {
-        console.error(`  FAIL ${name}\n       ${error.message}`);
-        process.exitCode = 1;
-    }
+    queue.push({ name, fn });
 }
 
 const header = { chat_metadata: { integrity: 'old-integrity' }, user_name: 'user', character_name: 'char' };
@@ -372,4 +368,175 @@ test('聊天文件解析：优先按头像目录 / 群聊目录，同名文件�
     }
 });
 
+test('resumePending 候选判定：running / 已提交 / 超 7 天 / 无正文 / 无 chat / 无 meta 都跳过', () => {
+    const now = Date.parse('2026-12-30T12:00:00.000Z');
+    const base = {
+        id: 'resume-candidate', status: 'ok', text: '正文', chat: '聊天',
+        finishedAt: now - 60_000, backendCommitted: false, meta: { type: 'normal', index: 1 },
+    };
+    assert.equal(isResumableCapture(base, now), true);
+    assert.equal(isResumableCapture({ ...base, status: 'error' }, now), true);
+    assert.equal(isResumableCapture({ ...base, status: 'stopped' }, now), true);
+    assert.equal(isResumableCapture({ ...base, status: 'running' }, now), false);
+    assert.equal(isResumableCapture({ ...base, backendCommitted: true }, now), false);
+    assert.equal(isResumableCapture({ ...base, finishedAt: now - 8 * 24 * 60 * 60 * 1000 }, now), false);
+    assert.equal(isResumableCapture({ ...base, finishedAt: 0 }, now), false);
+    assert.equal(isResumableCapture({ ...base, finishedAt: now + 60_000 }, now), false);
+    assert.equal(isResumableCapture({ ...base, text: '   ' }, now), false);
+    assert.equal(isResumableCapture({ ...base, chat: '' }, now), false);
+    assert.equal(isResumableCapture({ ...base, meta: null }, now), false);
+    assert.equal(isResumableCapture({ ...base, meta: { type: 'other', index: 1 } }, now), false);
+});
+
+test('resumeWaitMs：按完成时刻计算剩余延迟，已等够则至少 1 秒', () => {
+    const now = Date.parse('2026-12-30T12:00:00.000Z');
+    assert.equal(resumeWaitMs(now - 1000, now, 30000), 29000);
+    assert.equal(resumeWaitMs(now - 29_500, now, 30000), 1000);
+    assert.equal(resumeWaitMs(now - 60_000, now, 30000), 1000);
+    assert.equal(resumeWaitMs(now + 5000, now, 30000), 30000);
+});
+
+test('resumePending：重启后重新排程未提交捕获，跳过不满足条件的，并写 commit-resume 诊断事件', () => {
+    const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-resume-cap-'));
+    const diagDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-resume-diag-'));
+    const stRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-resume-st-'));
+    const now = Date.now();
+    const capture = (id, patch = {}) => ({
+        id,
+        type: 'chat',
+        status: 'ok',
+        text: '私密回复正文',
+        bytes: 8,
+        startedAt: now - 70_000,
+        finishedAt: now - 60_000,
+        reasoning: '',
+        chat: '私密聊天标题',
+        name: '私密角色名',
+        api: 'custom',
+        model: 'm',
+        mode: 'normal',
+        meta: { type: 'normal', index: 1, speaker: { avatar: 'Alice.png' } },
+        persisted: false,
+        backendCommitted: false,
+        committedAt: 0,
+        committedIndex: -1,
+        committedIntegrity: '',
+        ...patch,
+    });
+    const scheduledIds = [];
+    try {
+        // 先指向临时目录、再写夹具：避免 configure 的 TTL 清理把测试文件当过期文件删掉
+        configureCapture(capDir);
+        configureDiag(diagDir);
+        configure({ stRoot, userDir: 'default-user' });
+        const write = (id, patch = {}) => fs.writeFileSync(path.join(capDir, `${id}.json`), JSON.stringify(capture(id, patch)), 'utf8');
+        write('resume-ok');
+        write('resume-stopped', { status: 'stopped', finishedAt: now - 50_000 });
+        write('resume-running', { status: 'running', finishedAt: 0 });
+        write('resume-committed', { backendCommitted: true });
+        write('resume-old', { finishedAt: now - 8 * 24 * 60 * 60 * 1000 });
+        write('resume-empty', { text: '   ' });
+        write('resume-nochat', { chat: '' });
+        write('resume-nometa', { meta: null });
+        write('resume-badtype', { meta: { type: 'other', index: 1 } });
+        fs.writeFileSync(path.join(capDir, 'broken.json'), '{not-json', 'utf8');
+        fs.writeFileSync(path.join(capDir, 'index.json'), JSON.stringify({ '私密聊天标题': [{ id: 'resume-ok', at: now }] }), 'utf8');
+
+        const first = resumePending();
+        scheduledIds.push(...first.scheduled.map((entry) => entry.id));
+        assert.deepEqual(first.scheduled.map((entry) => entry.id).sort(), ['resume-ok', 'resume-stopped']);
+        for (const entry of first.scheduled) assert.ok(entry.waitMs >= 1000, '续排延迟至少 1 秒');
+
+        // 已经排程过的（timers 里有）第二次不应重复排
+        const second = resumePending();
+        assert.deepEqual(second.scheduled, []);
+
+        const events = listDiag({ limit: 100 });
+        const resumes = events.filter((event) => event.kind === 'commit-resume');
+        assert.deepEqual(resumes.map((event) => event.id).sort(), ['resume-ok', 'resume-stopped']);
+        for (const event of resumes) {
+            assert.equal(event.source, 'server');
+            assert.equal(event.type, 'normal');
+            assert.equal(event.index, 1);
+            assert.equal(typeof event.waitMs, 'number');
+            assert.equal('text' in event, false, '诊断事件不能带正文');
+            assert.equal('chat' in event, false, '诊断事件不能带聊天标题');
+            assert.equal('name' in event, false);
+            assert.equal('model' in event, false);
+        }
+    } finally {
+        for (const id of scheduledIds) cancel(id);
+        fs.rmSync(capDir, { recursive: true, force: true });
+        fs.rmSync(diagDir, { recursive: true, force: true });
+        fs.rmSync(stRoot, { recursive: true, force: true });
+    }
+});
+
+test('重启续排端到端：定时器到点后真正写入聊天文件，并记录 commit 诊断事件', async () => {
+    const capDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-e2e-cap-'));
+    const diagDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-e2e-diag-'));
+    const stRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-commit-e2e-st-'));
+    const id = 'resume-e2e-1';
+    const chatName = 'chat-resume';
+    const finishedAt = Date.now() - 10 * 60 * 1000;
+    try {
+        const chatDir = path.join(stRoot, 'data', 'default-user', 'chats', 'Alice');
+        fs.mkdirSync(chatDir, { recursive: true });
+        const chatFile = path.join(chatDir, `${chatName}.jsonl`);
+        fs.writeFileSync(chatFile, [header, user].map((message) => JSON.stringify(message)).join('\n') + '\n', 'utf8');
+        configureCapture(capDir);
+        configureDiag(diagDir);
+        configure({ stRoot, userDir: 'default-user' });
+        fs.writeFileSync(path.join(capDir, `${id}.json`), JSON.stringify({
+            id, type: 'chat', status: 'ok', text: '重启后补写的回复', bytes: 24,
+            startedAt: finishedAt - 1000, finishedAt, reasoning: '',
+            chat: chatName, name: '角色', api: 'custom', model: 'm', mode: 'normal',
+            meta: { type: 'normal', index: 1, prevFp: messageFingerprint(user), speaker: { avatar: 'Alice.png' } },
+            persisted: false, backendCommitted: false, committedAt: 0, committedIndex: -1, committedIntegrity: '',
+        }), 'utf8');
+
+        const scheduled = resumePending();
+        assert.deepEqual(scheduled.scheduled.map((entry) => entry.id), [id]);
+        // 续排延迟 1s（完成已 10 分钟，超过默认 30s 窗口）；最多等 5s
+        const deadline = Date.now() + 5000;
+        let commitEvent = null;
+        while (Date.now() < deadline) {
+            const events = listDiag({ limit: 100 });
+            commitEvent = events.find((event) => event.kind === 'commit' && event.id === id) || null;
+            if (commitEvent) break;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        assert.ok(commitEvent, '到点后应写入 commit 诊断事件');
+        assert.equal(commitEvent.ok, true);
+        assert.equal(commitEvent.reason, 'committed');
+        assert.equal(commitEvent.index, 1);
+        assert.equal('text' in commitEvent, false);
+        assert.equal('chat' in commitEvent, false);
+
+        const messages = readMessages(chatFile);
+        assert.equal(messages.length, 2);
+        assert.equal(messages[1].mes, '重启后补写的回复');
+        assert.equal(messages[1].extra.stmdGenId, id);
+        assert.equal(messages[1].extra.stmdBackend, true);
+        const stored = JSON.parse(fs.readFileSync(path.join(capDir, `${id}.json`), 'utf8'));
+        assert.equal(stored.backendCommitted, true, '提交后捕获状态要落盘');
+        assert.equal(listDiag({ limit: 100 }).filter((event) => event.kind === 'commit-resume').length, 1);
+    } finally {
+        cancel(id);
+        fs.rmSync(capDir, { recursive: true, force: true });
+        fs.rmSync(diagDir, { recursive: true, force: true });
+        fs.rmSync(stRoot, { recursive: true, force: true });
+    }
+});
+
+for (const { name, fn } of queue) {
+    try {
+        await fn();
+        passed += 1;
+        console.log(`  ok   ${name}`);
+    } catch (error) {
+        console.error(`  FAIL ${name}\n       ${error.message}`);
+        process.exitCode = 1;
+    }
+}
 console.log(`\n${passed} 项通过`);

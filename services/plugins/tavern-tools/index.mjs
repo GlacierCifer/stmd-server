@@ -50,6 +50,7 @@ try {
 import * as telemetry from './telemetry.mjs';
 import * as genCapture from './gen-capture.mjs';
 import * as genCommit from './gen-commit.mjs';
+import * as genDiagnostics from './gen-diagnostics.mjs';
 import * as safeFs from './safeFs.mjs';
 import * as materialize from './materialize.mjs';
 // 设置指纹是「跨会话复用」用的可选件：装到一半 / 手工只换了一部分文件时，
@@ -116,6 +117,10 @@ const activeCaptures = new Map();
  */
 const finishCapture = (capture, status) => {
     if (!capture) return;
+    // 同一条捕获只结束一次：用户 stop 之后 destroy() 还会触发 request error，
+    // 不拦住的话状态会从 stopped 被改写成 error，诊断账本也会多出一条 finish。
+    if (capture.__ttFinished) return;
+    capture.__ttFinished = true;
     try { capture.finish(status); } catch { /* ignore */ }
     try {
         const entry = capture.entry || {};
@@ -127,6 +132,17 @@ const finishCapture = (capture, status) => {
             + ' raw=' + (id && genCapture.rawInfo(id).available ? '1' : '0')
             + ' type=' + String(meta.type || '')
             + ' index=' + (Number.isInteger(Number(meta.index)) ? Number(meta.index) : '-'));
+        genDiagnostics.record({
+            kind: 'finish',
+            id,
+            ok: status === 'ok',
+            // 白名单没有 status 字段：用 reason 承载 'ok' / 'error' / 'stopped'
+            reason: status,
+            textLen: String(entry.text || '').length,
+            reasoningLen: String(entry.reasoning || '').length,
+            type: typeof meta.type === 'string' ? meta.type : undefined,
+            index: Number.isInteger(Number(meta.index)) ? Number(meta.index) : undefined,
+        });
     } catch { /* 日志不能影响生成 */ }
     // 后台生成结束（哪怕没人再来取）后，按锚点把回复直接写进聊天文件。
     // 浏览器若还在，正常保存会在延迟窗口内 ack 掉这条捕获，定时器就不会再写。
@@ -1629,6 +1645,14 @@ export async function init(router) {
         console.log('[tt-gen] meta id=' + (id || '(none)') + ' type=' + (mode || '')
             + ' index=' + (Number.isInteger(Number(meta?.index)) ? Number(meta.index) : '-'));
         if (id) genCapture.setMeta(id, { chat, name: charName, api: apiName, model: modelName, mode, meta });
+        try {
+            genDiagnostics.record({
+                kind: 'proxy-start',
+                id,
+                type: mode || undefined,
+                index: Number.isInteger(Number(meta?.index)) ? Number(meta.index) : undefined,
+            });
+        } catch { /* ignore */ }
         const port = req.socket?.localPort || 8000;
         let clientGone = false;
         res.on('close', () => { clientGone = true; });
@@ -1741,7 +1765,7 @@ export async function init(router) {
                 const decision = genCapture.decideProxyFailure(attempt);
                 // https 连不上时退回 http（酒馆可能没开 ssl）；只有确认请求还没发出才允许，
                 // 超时/已发出过/已收到响应都绝不重试——重放会重复生成。
-                if (secure && decision.fallbackToHttp && !httpFallbackUsed) {
+                if (secure && decision.fallbackToHttp && !httpFallbackUsed && !upstreamReq.__ttStopped) {
                     httpFallbackUsed = true;
                     forward(false);
                     return;
@@ -1766,14 +1790,26 @@ export async function init(router) {
         const upstreamReq = id ? genRequests.get(id) : null;
         let stopped = false;
         if (upstreamReq) {
+            // 用户主动停掉：错误事件里绝不能再当成「https 首跳失败」去回退重发
+            upstreamReq.__ttStopped = true;
             try { upstreamReq.destroy(); stopped = true; } catch { /* ignore */ }
             genRequests.delete(id);
         }
         const capture = id ? activeCaptures.get(id) : null;
+        const stopMeta = capture?.entry?.meta || {};
         if (capture) {
             try { finishCapture(capture, 'stopped'); } catch { /* ignore */ }
             activeCaptures.delete(id);
         }
+        try {
+            genDiagnostics.record({
+                kind: 'stop',
+                id,
+                ok: stopped,
+                type: typeof stopMeta.type === 'string' ? stopMeta.type : undefined,
+                index: Number.isInteger(Number(stopMeta.index)) ? Number(stopMeta.index) : undefined,
+            });
+        } catch { /* ignore */ }
         res.json({ ok: true, stopped, id });
     });
 
@@ -1906,8 +1942,10 @@ export async function init(router) {
     // 前端确认「已写进聊天 / 用户丢弃」后删除捕获；未确认前服务端一直保留（TTL 7 天）。
     router.post('/generation/ack', (req, res) => {
         const id = String(req.body?.id || req.query?.id || '');
-        if (!id) return res.status(400).json({ ok: false, reason: 'bad-id' });
-        if (!genCapture.isValidId(id)) return res.status(400).json({ ok: false, reason: 'bad-id' });
+        if (!id || !genCapture.isValidId(id)) {
+            try { genDiagnostics.record({ kind: 'ack', ok: false, reason: 'bad-id' }); } catch { /* ignore */ }
+            return res.status(400).json({ ok: false, reason: 'bad-id' });
+        }
         const reason = String(req.body?.reason || '').slice(0, 60);
         const item = genCapture.get(id);
         // 只有明确丢弃 / 无内容 / 过期才允许不看磁盘就删。其余（saved / already-in-chat /
@@ -1920,13 +1958,62 @@ export async function init(router) {
             if (!check.ok) {
                 const detail = check.reason + (check.detail ? ':' + check.detail : '');
                 console.log('[tt-gen] ack rejected id=' + id + ' reason=' + (reason || '-') + ' disk=' + detail);
+                try {
+                    // 白名单没有 detail 字段：errorName 承载磁盘校验失败码，reason 保留 ack 原因
+                    genDiagnostics.record({ kind: 'ack', id, ok: false, reason: reason || 'unknown', errorName: detail });
+                } catch { /* ignore */ }
                 return res.status(409).json({ ok: false, reason: 'not-persisted', detail, id });
             }
         }
         genCommit.cancel(id);
         const removed = genCapture.removeCapture(id);
         console.log('[tt-gen] ack id=' + id + ' reason=' + (reason || '-') + ' removed=' + removed);
+        try {
+            genDiagnostics.record({ kind: 'ack', id, ok: true, reason: reason || 'unknown' });
+        } catch { /* ignore */ }
         res.json({ ok: true, removed, id });
+    });
+
+    // 前端恢复诊断事件上报：只收白名单字段（模块内强制），最多 50 条/批；不回显原始 body。
+    router.post('/generation/event', (req, res) => {
+        let accepted = 0;
+        try {
+            const body = req.body;
+            let incoming = [];
+            if (Array.isArray(body?.events)) incoming = body.events;
+            else if (Array.isArray(body)) incoming = body;
+            else if (body && typeof body === 'object' && Object.keys(body).length) incoming = [body];
+            accepted = genDiagnostics.ingest(incoming);
+        } catch { accepted = 0; }
+        res.json({ ok: true, accepted });
+    });
+
+    // 恢复诊断导出：结构化事件 + （指定 chat 时）脱敏捕获摘要；不含正文/聊天标题/请求头。
+    router.get('/generation/diagnostics', (req, res) => {
+        res.setHeader('cache-control', 'no-store');
+        const rawLimit = Number(req.query?.limit);
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(1000, Math.floor(rawLimit)) : 300;
+        const chat = String(req.query?.chat || '');
+        let captures = [];
+        if (chat) {
+            try {
+                captures = genCapture.listByChat(chat)
+                    .map(genDiagnostics.captureSummary)
+                    .filter(Boolean);
+            } catch { captures = []; }
+        }
+        res.json({
+            ok: true,
+            generatedAt: new Date().toISOString(),
+            backend: {
+                version: VERSION,
+                stVersion: runtimePatches?.stVersion?.() || '',
+                node: process.version,
+                platform: process.platform,
+            },
+            events: genDiagnostics.list({ limit }),
+            captures,
+        });
     });
 
     // 写回认领（租约）：同一捕获同一时刻只让一个客户端 saveReply；写成功用 ack 删除，
@@ -2171,6 +2258,22 @@ export async function init(router) {
     } catch { /* 清不动不影响启动 */ }
     genCapture.configure(path.join(ROOT, 'generations'));
     genCommit.configure({ stRoot: ST_ROOT, userDir: USER_DIR });
+    genDiagnostics.configure(path.join(ROOT, 'generations'));
+    // 服务重启后，延迟把「已完成但还没提交、也没被前端 ack」的捕获重新排进提交队列；
+    // 放在 ready 之后跑，扫描/解析失败不能影响启动，也不改 finishCapture 的实时排程。
+    try {
+        const resumeTimer = setTimeout(() => {
+            try {
+                const resumed = genCommit.resumePending();
+                if (resumed?.scheduled?.length) {
+                    console.log('[tt-gen] commit resume scheduled=' + resumed.scheduled.length);
+                }
+            } catch (error) {
+                console.warn('[tt-gen] commit resume failed: ' + String(error?.message || error));
+            }
+        }, 500);
+        resumeTimer.unref?.();
+    } catch { /* ignore */ }
     // 遥测/捕获都默认写 /opt，手动模式（Windows/Termux）下 ROOT 在别处：
     // 显式指到 ROOT 下，避免往一个不存在或没权限的目录写
     telemetry.configure(path.join(ROOT, 'telemetry'));

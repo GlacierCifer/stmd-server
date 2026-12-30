@@ -408,6 +408,33 @@ export function list(limit = 20) {
         .map(({ id, type, status, bytes, startedAt, finishedAt }) => ({ id, type, status, bytes, startedAt, finishedAt }));
 }
 
+/**
+ * 读取 generations 目录下已完成的捕获（进程重启后内存为空，续排未提交捕获用）。
+ * 只读；跳过 index.json、非 .json 文件和损坏文件。返回顺序不做保证，由调用方筛选/排序。
+ */
+export function listStored() {
+    const out = [];
+    const seen = new Set();
+    let names;
+    try { names = fs.readdirSync(DIR); } catch { return out; }
+    for (const name of names) {
+        if (!name.endsWith('.json') || name === 'index.json') continue;
+        const full = path.join(DIR, name);
+        let stat;
+        try { stat = fs.statSync(full); } catch { continue; }
+        if (!stat.isFile()) continue;
+        let entry;
+        try { entry = JSON.parse(fs.readFileSync(full, 'utf8')); } catch { continue; }
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        if (typeof entry.id !== 'string' || !isValidId(entry.id)) continue;
+        if (typeof entry.status !== 'string' || !entry.status || entry.status === 'running') continue;
+        if (seen.has(entry.id)) continue;
+        seen.add(entry.id);
+        out.push(entry);
+    }
+    return out;
+}
+
 /** 登记某个聊天的本次生成。旧捕获（含落盘文件）不立刻删：前端可能还没恢复。TTL 会清。 */
 export function setChat(id, chat) {
     if (!id || !chat || !isValidId(id)) return;
@@ -482,15 +509,38 @@ export function setMeta(id, meta = {}) {
 
 /** 把某条捕获标成已写进聊天文件（落盘）。 */
 export function markPersisted(id) {
-    const entry = captures.get(id);
+    const entry = entryForWrite(id);
     if (!entry) return;
     entry.persisted = true;
     save(id);
 }
 
+/**
+ * 取内存条目；重启后内存里没有的话从捕获文件恢复进来。
+ * 前端 claim、后端续排提交都要改捕获落盘状态（backendCommitted 等），没有条目会静默失败。
+ */
+function entryForWrite(id) {
+    const existing = captures.get(id);
+    if (existing) return existing;
+    if (!isValidId(id)) return null;
+    const file = fileOf(id);
+    if (!file) return null;
+    try {
+        if (!fs.existsSync(file)) return null;
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+        if (String(raw.id || '') !== String(id)) return null;
+        const entry = { ...raw, id };
+        captures.set(id, entry);
+        return entry;
+    } catch {
+        return null;
+    }
+}
+
 /** 后端已把这条捕获写进聊天文件（记录位置；不删除捕获，等前端确认或 TTL）。 */
 export function markCommitted(id, info = {}) {
-    const entry = captures.get(id);
+    const entry = entryForWrite(id);
     if (!entry) return false;
     entry.backendCommitted = true;
     entry.committedAt = Date.now();
@@ -546,7 +596,8 @@ export function removeCapture(id) {
  */
 export function claimCapture(id, client, ttlMs = 60000) {
     if (!isValidId(id) || !isValidId(client)) return { ok: false, reason: 'bad-id' };
-    const entry = captures.get(id);
+    // 重启后捕获只在磁盘上；不先从文件恢复的话 claim 会误报 not-found，续排/前端恢复都会断。
+    const entry = entryForWrite(id);
     if (!entry) return { ok: false, reason: 'not-found' };
     // 出错 / 用户停止但已有内容的捕获也要允许写回（前端会按已有内容恢复）；只有还在生成时不能认领。
     if (entry.status === 'running' || !['ok', 'error', 'stopped'].includes(entry.status)) {

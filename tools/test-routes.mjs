@@ -660,12 +660,29 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
     fs.cpSync(fileURLToPath(new URL('../services/plugins/tavern-tools', import.meta.url)), pluginDir, { recursive: true });
     // findRoot 的判据是「这一层有 VERSION」：放进沙箱根，ROOT 就落在沙箱里，不会碰真仓库
     fs.writeFileSync(path.join(sandbox, 'root', 'VERSION'), '9.9.9-test\n');
+    // 给诊断接口造一条捕获夹具（含敏感字段，用来验证摘要脱敏）
+    const generations = path.join(sandbox, 'root', 'generations');
+    fs.mkdirSync(generations, { recursive: true });
+    const seedNow = Date.now();
+    // finishedAt 设为 8 天前：启动续排会按 7 天窗口跳过它，避免 init 的短延时扫描在慢机器上
+    // 给这条例外排程、把 commit-resume 事件混进接口断言。
+    const seedFinished = seedNow - 8 * 24 * 60 * 60 * 1000;
+    fs.writeFileSync(path.join(generations, 'seed-cap.json'), JSON.stringify({
+        id: 'seed-cap', type: 'chat', status: 'ok', text: '秘密正文', reasoning: '秘密思维',
+        chat: '私密标题', name: '角色名', startedAt: seedFinished - 1000, finishedAt: seedFinished,
+        meta: { type: 'normal', index: 3, speaker: { avatar: 'Alice.png' } }, persisted: false,
+        backendCommitted: false, committedAt: 0, committedIndex: -1,
+    }), 'utf8');
+    fs.writeFileSync(path.join(generations, 'index.json'), JSON.stringify({
+        '私密聊天': [{ id: 'seed-cap', at: seedNow }],
+    }), 'utf8');
 
     const entry = new URL(`file://${path.join(pluginDir, 'index.mjs').replace(/\\/g, '/')}`).href;
     const scriptFile = path.join(sandbox, 'smoke.mjs');
     fs.writeFileSync(scriptFile, [
         'const routes = [];',
-        "const record = (method) => (pattern) => { routes.push(method + ' ' + pattern); };",
+        'const handlers = {};',
+        "const record = (method) => (pattern, handler) => { routes.push(method + ' ' + pattern); handlers[method + ' ' + pattern] = handler; };",
         'const uses = [];',
         'const router = {',
         "    get: record('GET'), post: record('POST'), all: record('ALL'),",
@@ -680,7 +697,16 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         '    return { statusCode: res.statusCode, nextCalled, reason: res.body?.reason };',
         '}',
         'const gate = { noUser: callGate(1, undefined), nonAdmin: callGate(1, { profile: { admin: false } }), admin: callGate(1, { profile: { admin: true } }) };',
-        'console.log(JSON.stringify({ keys: Object.keys(mod), routes, gate }));',
+        'function makeRes() {',
+        '    return { statusCode: 200, headers: {}, body: undefined, status(code) { this.statusCode = code; return this; }, setHeader(name, value) { this.headers[String(name).toLowerCase()] = value; return this; }, json(body) { this.body = body; return this; } };',
+        '}',
+        "const eventRes = makeRes();",
+        "await handlers['POST /generation/event']({ body: { events: [{ kind: 'session', browser: 'Chrome', at: new Date().toISOString(), text: 'SECRET_TEXT', chat: 'SECRET_CHAT', token: 'SECRET_TOKEN', headers: { authorization: 'SECRET_HEADER' } }] } }, eventRes, () => {});",
+        'const singleRes = makeRes();',
+        "await handlers['POST /generation/event']({ body: { kind: 'single', browser: 'Firefox', at: new Date().toISOString() } }, singleRes, () => {});",
+        'const diagRes = makeRes();',
+        "await handlers['GET /generation/diagnostics']({ query: { limit: '100', chat: '私密聊天' } }, diagRes, () => {});",
+        'console.log(JSON.stringify({ keys: Object.keys(mod), routes, gate, eventRes: { statusCode: eventRes.statusCode, body: eventRes.body }, singleRes: { statusCode: singleRes.statusCode, body: singleRes.body }, diagRes: { statusCode: diagRes.statusCode, headers: diagRes.headers, body: diagRes.body } }));',
         'process.exit(0);',
     ].join('\n'));
 
@@ -706,6 +732,35 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         nonAdmin: { statusCode: 403, nextCalled: false, reason: 'admin-only' },
         admin: { statusCode: 200, nextCalled: true },
     });
+    // 新诊断路由：只回 accepted，不回显原始 body；事件按白名单入库；捕获摘要脱敏
+    assert.deepEqual(result.eventRes, { statusCode: 200, body: { ok: true, accepted: 1 } });
+    assert.deepEqual(result.singleRes, { statusCode: 200, body: { ok: true, accepted: 1 } });
+    assert.equal(result.diagRes.statusCode, 200);
+    assert.equal(result.diagRes.headers['cache-control'], 'no-store');
+    assert.equal(result.diagRes.body.ok, true);
+    assert.equal(Number.isFinite(Date.parse(result.diagRes.body.generatedAt)), true);
+    assert.equal(result.diagRes.body.backend.version, '9.9.9-test');
+    assert.equal(typeof result.diagRes.body.backend.node, 'string');
+    assert.equal(typeof result.diagRes.body.backend.platform, 'string');
+    assert.equal(result.diagRes.body.events.length, 2);
+    assert.deepEqual(result.diagRes.body.events.map((event) => event.kind).sort(), ['session', 'single']);
+    assert.equal(result.diagRes.body.events.every((event) => event.source === 'client'
+        && Number.isFinite(Date.parse(event.receivedAt))), true);
+    const eventsJson = JSON.stringify(result.diagRes.body.events);
+    for (const secret of ['SECRET_TEXT', 'SECRET_CHAT', 'SECRET_TOKEN', 'SECRET_HEADER']) {
+        assert.equal(eventsJson.includes(secret), false, `诊断事件不能带 ${secret}`);
+    }
+    assert.equal(result.diagRes.body.captures.length, 1);
+    const cap = result.diagRes.body.captures[0];
+    assert.equal(cap.id, 'seed-cap');
+    assert.equal(cap.textLength, 4);
+    assert.equal(cap.reasoningLength, 4);
+    assert.equal(cap.metaType, 'normal');
+    assert.equal(cap.index, 3);
+    const wholeDiag = JSON.stringify(result.diagRes.body);
+    for (const secret of ['秘密正文', '秘密思维', '私密标题', '角色名', 'Alice.png', '私密聊天']) {
+        assert.equal(wholeDiag.includes(secret), false, `诊断响应不能泄露 ${secret}`);
+    }
     assert.deepEqual(result.routes, [
         'USE',
         'USE',
@@ -765,6 +820,8 @@ test('init() 在隔离目录里能跑完，全部路由的注册顺序不变，�
         'GET /generation/list',
         'GET /generation/sync',
         'POST /generation/ack',
+        'POST /generation/event',
+        'GET /generation/diagnostics',
         'POST /generation/claim',
         'POST /generation/release',
         'GET /avatar-thumb',
