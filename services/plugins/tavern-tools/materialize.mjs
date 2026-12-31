@@ -17,8 +17,10 @@
  *     不能算一个写一个——写到第五个发现被外部改过，前四个已经动过了。
  *   - **行尾**：引擎匹配前会把 CRLF 归一成 LF，返回的也是 LF 文本。Windows 上的检出是 CRLF，
  *     直接写回会把整个文件的行尾换掉（git diff 变成全文重写）。所以按原文件的行尾写回。
- *   - **哈希**：末尾那行 `// [stmd-patched: ...]` 标记只是给人看的注释，判断状态时先剥掉再算 sha1，
+ *   - **哈希**：末尾那行按文件类型生成的 `[stmd-patched: ...]` 标记（HTML 用尖括号注释、CSS 用块注释、
+ *     JS 等用 `//`）只是给人看的注释，判断状态时先剥掉再算 sha1；
  *     但"是不是我们的版本"那一条用带标记的原文哈希（patchedSha1 就是带标记算的）。
+ *     HTML/CSS 不能用 `//`：HTML 里的会被浏览器当可见文字渲染出来，CSS 里则是非法语法。
  *
  * 命令行（给 install.sh / 手工排障用）：
  *   node materialize.mjs --patches status [--json]
@@ -46,8 +48,10 @@ const enginePath = [path.join(HERE, 'boot', 'engine.mjs'), path.resolve(HERE, '.
 if (!enginePath) throw new Error('找不到补丁引擎 boot/engine.mjs');
 const { applyPatch, inRange } = await import(pathToFileURL(enginePath).href);
 const GROUPS = ['perf', 'ios', 'logo'];
-const MARKER_PREFIX = '// [stmd-patched: ';
-const MARKER_RE = /\r?\n?\/\/ \[stmd-patched: [^\]]*\]\r?\n?$/;
+const MARKER_TAG = '[stmd-patched: ';
+// 尾标记的三种注释写法都要认；旧版所有文件都用 `//`（HTML/CSS 也写过），必须继续能剥，
+// 否则已物化的老文件会被误判成外部改动，或者还原时把旧标记留在正文里。
+const MARKER_RE = /\r?\n?(?:\/\/[ \t]*\[stmd-patched: [^\]]*\]|<!--[ \t]*\[stmd-patched: [^\]]*\][ \t]*-->|\/\*[ \t]*\[stmd-patched: [^\]]*\][ \t]*\*\/)[ \t]*\r?\n?$/;
 // 主插件的头像模块往 public/index.html 里注入的前端脚本块。它和物化补丁都会改同一个文件：
 // 状态比对 / 重放 / 还原时把它当可叠加层，不把它算成「被外部改过」。
 const AVATAR_BLOCK_START = '<!-- tavern-avatar frontend start -->';
@@ -162,14 +166,35 @@ function applyStrict(text, list) {
 /**
  * 末尾那行标记。**不带时间戳**：带上就会让每次重算的 sha1 都变，
  * 每次开补丁都要重写全部文件（mtime 抖动、git diff 噪声），时间记在 journal 里。
+ * 注释格式按目标文件类型选：HTML 必须用 `<!-- -->`，否则标记会变成页面上的可见文字。
  */
-function withMarker(text, ids) {
+function markerFor(target, ids) {
+    const body = `${MARKER_TAG}${ids.join(',')}]`;
+    const ext = path.extname(String(target || '')).toLowerCase();
+    if (ext === '.html' || ext === '.htm') return `<!-- ${body} -->`;
+    if (ext === '.css') return `/* ${body} */`;
+    return `// ${body}`;
+}
+
+function withMarker(text, ids, target = '') {
     const clean = text.replace(MARKER_RE, '');
-    return `${clean}\n${MARKER_PREFIX}${ids.join(',')}]\n`;
+    return `${clean}\n${markerFor(target, ids)}\n`;
 }
 
 function stripMarker(text) {
     return text.replace(MARKER_RE, '');
+}
+
+/**
+ * 两个「带标记的补丁产物」是否同一份文本：容许尾标记注释格式不同（旧 `//` 与新的 HTML/CSS 注释）。
+ * 只用于认领我们自己的产物（journal 丢失时重算，或已卸载清场的 salvage），不用于原版比对。
+ */
+function sameMarkedProduct(raw, expected) {
+    if (!raw || !expected) return false;
+    if (sha1(raw) === sha1(expected)) return true;
+    const rawStripped = stripMarker(raw);
+    if (rawStripped === raw) return false; // 磁盘内容不带标记，不做宽松匹配
+    return sha1(rawStripped) === sha1(stripMarker(expected));
 }
 
 /**
@@ -697,9 +722,9 @@ export function materialize(ROOT, ST_ROOT, {
             } else {
                 // journal 丢了也能认：从官方原版重算一次，哈希一模一样才是我们的产物。
                 const probe = applyStrict(archiveBase, list);
-                let expected = probe.ok ? applyText(archiveBase, probe.text, list) : '';
+                let expected = probe.ok ? applyText(archiveBase, probe.text, list, target) : '';
                 if (expected && hasAvatarBlock(raw)) expected = withAvatarBlock(expected);
-                if (expected && sha1(raw) === sha1(expected)) {
+                if (expected && sameMarkedProduct(raw, expected)) {
                     baseText = archiveBase;
                     baselineFromArchive = true;
                 } else if (replaced.has(target)) {
@@ -727,7 +752,7 @@ export function materialize(ROOT, ST_ROOT, {
         }
         // 当前文件若有 avatar 注入块而补丁基线里没有（本文件是后装的），重放时把它带回来。
         // 若备份基线本身就包含这段（在装 avatar 之后才开始物化），withAvatarBlock 是幂等的。
-        let patchedText = applyText(baseText, applied.text, list);
+        let patchedText = applyText(baseText, applied.text, list, target);
         if (hasAvatarBlock(raw)) patchedText = withAvatarBlock(patchedText);
         if (sha1(raw) === sha1(patchedText) && entry && conflictText === null) {
             plan.push({ target, kind: 'skip', entry, why: 'already-materialized' });
@@ -870,9 +895,9 @@ export function materialize(ROOT, ST_ROOT, {
  * 把补丁结果变成最终要落盘的文本：剥掉旧标记 → 追新标记 → 按原文件行尾写。
  * 抽出来是为了让「已经是我们版本」的判断和实际写盘用同一份文本。
  */
-function applyText(baseText, patchedText, list) {
+function applyText(baseText, patchedText, list, target) {
     const eol = eolOf(baseText);
-    return withEol(withMarker(patchedText, list.map((p) => p.id)), eol);
+    return withEol(withMarker(patchedText, list.map((p) => p.id), target), eol);
 }
 
 /**
@@ -1029,11 +1054,11 @@ export function revertAll(ROOT, ST_ROOT, {
                 const list = loadPatches(ROOT).filter((p) => p.target === target && isEnabled(ROOT, p.id) && supportedBy(p, stVersion));
                 const applied = list.length ? applyStrict(base, list) : { ok: false };
                 if (applied.ok) {
-                    expected = applyText(base, applied.text, list);
+                    expected = applyText(base, applied.text, list, target);
                     if (hasAvatarBlock(raw)) expected = withAvatarBlock(expected);
                 }
             }
-            if (raw && official && expected && sha1(expected) === sha1(raw)) {
+            if (raw && official && expected && sameMarkedProduct(raw, expected)) {
                 plans.push({
                     kind: 'salvage', target, reason: 'own-patch-without-journal',
                     source: 'archive', expectedRawSha1: sha1(raw),

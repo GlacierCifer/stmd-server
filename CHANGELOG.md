@@ -1,3 +1,13 @@
+## 0.8.134 — 2027-01-01
+
+### 修复：补丁尾标记按文件类型生成，HTML/CSS 不再泄漏可见文字
+
+- 根因：`materialize.mjs` 的 `withMarker()` 给所有被物化文件都追加 JS 注释 `// [stmd-patched: ...]`。目标是 `public/index.html`、`public/login.html`、`public/scripts/templates/welcomePanel.html` 时，浏览器会把 `</html>` 后面的 `// ...` 当正文文本渲染——主题透明/顶栏透出时能看到 `//[stmd-patched: st-logo-splash-config,early-bridge,modulepreload-core,template-preload]` 之类的字样；`public/css/mobile-styles.css` 里的 `//` 也不是合法 CSS 注释。
+- 现在按目标扩展名生成标记：`.html` / `.htm` → `<!-- [stmd-patched: ids] -->`，`.css` → `/* [stmd-patched: ids] */`，JS 等 → `// [stmd-patched: ids]`。`MARKER_RE` / `stripMarker` 同时识别并剥离三种新格式与旧的 `//` 格式（兼容已物化文件）；下一次 `materialize()` 会自动把旧标记迁移成正确格式。
+- 为 journal 丢失 / 清场 salvage 增加 `sameMarkedProduct()`：只比较去掉尾标记后的正文，容许旧 `//` 与新的 HTML/CSS 注释格式互换，旧物化文件不会被误判成外部改动。
+- 测试：`tools/test-materialize.mjs` 按扩展名断言标记；新增旧标记兼容、迁移、还原回归；38/38 通过；`test-installer-flow`、`test-originals` 通过。
+- **升级后需要重放一次补丁**才能把磁盘上已有的旧标记改成 HTML/CSS 注释：部署 0.8.134 后运行 `node /opt/tavern-tools/services/plugins/tavern-tools/materialize.mjs --patches materialized --root /opt/tavern-tools --st /root/SillyTavern-1.19.1`（或面板补丁对账）。只更新程序不会自动改已有物化文件。
+
 ## 0.8.133 — 2026-12-30
 
 ### 修复：0.8.131 的 `agent: false` 被酒馆 SSRF 过滤代理拦掉，导致代理每次 504 并退化为无捕获直连

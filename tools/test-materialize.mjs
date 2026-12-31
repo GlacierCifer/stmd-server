@@ -113,11 +113,25 @@ test('物化：全部目标文件全改，diff 只有这些文件', () => {
     assert.ok(st.files.every((f) => f.state === 'patched'), JSON.stringify(st.files.map((f) => [f.target, f.state])));
 });
 
-test('标记：每个文件的末尾都有一行 // [stmd-patched: ...]', () => {
+test('标记：HTML 用 <!-- -->、CSS 用块注释、JS 用 //，均单行在文件尾', () => {
     const targets = status(ROOT, ST).files.map((f) => f.target);
+    const htmlTargets = targets.filter((target) => /\.html?$/i.test(target));
+    const cssTargets = targets.filter((target) => /\.css$/i.test(target));
+    assert.ok(htmlTargets.length > 0, '测试夹具里应至少有一个 HTML 目标');
+    assert.ok(cssTargets.length > 0, '测试夹具里应至少有一个 CSS 目标');
     for (const target of targets) {
         const text = fs.readFileSync(path.join(ST, target), 'utf8');
-        assert.match(text.trimEnd().split(/\r?\n/).pop(), /^\/\/ \[stmd-patched: .+\]$/, target);
+        const last = text.trimEnd().split(/\r?\n/).pop();
+        if (/\.html?$/i.test(target)) {
+            assert.match(last, /^<!-- \[stmd-patched: .+\] -->$/, target);
+            assert.equal(text.includes('// [stmd-patched:'), false, `${target} 不得含 JS 风格的 // 尾标记`);
+            assert.equal(/<!-- \[stmd-patched:/.test(text), true, `${target} 应有 HTML 注释尾标记`);
+        } else if (/\.css$/i.test(target)) {
+            assert.match(last, /^\/\* \[stmd-patched: .+\] \*\/$/, target);
+            assert.equal(text.includes('// [stmd-patched:'), false, `${target} 不得含 JS 风格的 // 尾标记`);
+        } else {
+            assert.match(last, /^\/\/ \[stmd-patched: .+\]$/, target);
+        }
     }
 });
 
@@ -740,6 +754,84 @@ test('预检有真错误时一个文件也不还原（不再半还原后报失�
         assert.equal(status(ROOT, ST).files.find((f) => f.target === target).state, 'patched');
     } finally {
         fs.rmSync(path.join(ROOT, 'upstream'), { recursive: true, force: true });
+    }
+});
+
+test('向后兼容：旧版 // 尾标记在 HTML/CSS 上仍认作 patched，下一次 materialize 自动迁移为正确注释', () => {
+    cleanMine();
+    writeState({});
+    try {
+        const first = materialize(ROOT, ST);
+        assert.equal(first.ok, true, JSON.stringify(first.errors));
+        const journalFile = path.join(ROOT, 'backup', 'materialized', 'journal.json');
+        const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+        const sha1 = (text) => createHash('sha1').update(text).digest('hex');
+        const targets = ['public/index.html', 'public/css/mobile-styles.css'];
+        const legacyHashes = new Map();
+        for (const target of targets) {
+            const full = path.join(ST, target);
+            const current = fs.readFileSync(full, 'utf8');
+            const legacy = target.endsWith('.html')
+                ? current.replace(/(\r?\n?)<!-- \[stmd-patched: ([^\]]*)\] -->([ \t]*\r?\n?)$/, '$1// [stmd-patched: $2]$3')
+                : current.replace(/(\r?\n?)\/\* \[stmd-patched: ([^\]]*)\] \*\/([ \t]*\r?\n?)$/, '$1// [stmd-patched: $2]$3');
+            assert.notEqual(legacy, current, `${target} 应成功改写为旧 // 标记夹具`);
+            assert.match(legacy.trimEnd().split(/\r?\n/).pop(), /^\/\/ \[stmd-patched: .+\]$/, target);
+            fs.writeFileSync(full, legacy, 'utf8');
+            legacyHashes.set(target, sha1(legacy));
+            // 模拟旧版落盘后的 journal：记录的 patchedSha1 是带旧 // 标记的哈希，没有历史列表。
+            journal.files[target].patchedSha1 = sha1(legacy);
+            delete journal.files[target].patchedHistory;
+        }
+        fs.writeFileSync(journalFile, JSON.stringify(journal, null, 2), 'utf8');
+
+        const before = status(ROOT, ST);
+        for (const target of targets) {
+            assert.equal(before.files.find((f) => f.target === target).state, 'patched', `${target} 旧 // 标记不能误判成 modified/unmanaged`);
+        }
+        assert.ok(before.files.every((f) => f.state === 'patched'));
+
+        const migrated = materialize(ROOT, ST);
+        assert.equal(migrated.ok, true, JSON.stringify(migrated.errors));
+        assert.deepEqual(migrated.changed.slice().sort(), targets.slice().sort(), '只重写带旧标记的 HTML/CSS');
+        for (const target of targets) {
+            const text = fs.readFileSync(path.join(ST, target), 'utf8');
+            const last = text.trimEnd().split(/\r?\n/).pop();
+            assert.equal(text.includes('// [stmd-patched:'), false, `${target} 迁移后不得残留 // 标记`);
+            if (target.endsWith('.html')) assert.match(last, /^<!-- \[stmd-patched: .+\] -->$/);
+            else assert.match(last, /^\/\* \[stmd-patched: .+\] \*\/$/);
+        }
+        const journalAfter = JSON.parse(fs.readFileSync(journalFile, 'utf8'));
+        for (const target of targets) {
+            const history = journalAfter.files[target].patchedHistory;
+            assert.ok(Array.isArray(history) && history.includes(legacyHashes.get(target)), `${target} 旧产物哈希应进入 patchedHistory`);
+        }
+        assert.ok(status(ROOT, ST).files.every((f) => f.state === 'patched'));
+        const reverted = revertAll(ROOT, ST);
+        assert.equal(reverted.ok, true, JSON.stringify(reverted.errors));
+        assert.equal(gitClean(), true);
+    } finally {
+        writeState({});
+    }
+});
+
+test('journal/备份丢失：旧版 // 标记的 HTML 仍能从官方归档认领为我们的产物并还原', () => {
+    cleanMine();
+    writeState({});
+    try {
+        assert.equal(materialize(ROOT, ST).ok, true);
+        const target = 'public/index.html';
+        const full = path.join(ST, target);
+        const current = fs.readFileSync(full, 'utf8');
+        const legacy = current.replace(/(\r?\n?)<!-- \[stmd-patched: ([^\]]*)\] -->([ \t]*\r?\n?)$/, '$1// [stmd-patched: $2]$3');
+        assert.notEqual(legacy, current, '应能把 HTML 标记改成旧 // 格式');
+        fs.writeFileSync(full, legacy, 'utf8');
+        fs.rmSync(path.join(ROOT, 'backup'), { recursive: true, force: true });
+        const result = revertAll(ROOT, ST, { allowExternal: true });
+        assert.equal(result.ok, true, JSON.stringify(result.errors));
+        assert.equal(result.restored.length, 14, JSON.stringify(result.restored));
+        assert.equal(gitClean(), true);
+    } finally {
+        writeState({});
     }
 });
 
