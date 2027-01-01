@@ -2,7 +2,10 @@
     // 扩展脚本当成另一个模块再执行一遍（有 activate 钩子的扩展——如酒馆助手——会注册两次）。
     // manifest.js 自带 v= 时（例如 bundle.js?v=1.19.43）不重复拼，才能和 early-bridge 的预载 URL 一致、命中 modulepreload。
     const jsPath = String(manifest.js);
-    const versionedPath = /[?&]v=/.test(jsPath)
+    // 与 addExtensionScript 保持一致：TTS 入口不拼 ?v=，否则 provider 反向 import './index.js'
+    // 会形成两个模块实例，触发 EdgeTtsProvider 初始化前访问。
+    const skipVersion = name === 'tts';
+    const versionedPath = skipVersion || /[?&]v=/.test(jsPath)
         ? jsPath
         : `${jsPath}${jsPath.includes('?') ? '&' : '?'}v=${encodeURIComponent(String(manifest.version || '0'))}`;
     const url = `/scripts/extensions/${name}/${versionedPath}`;

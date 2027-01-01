@@ -1,0 +1,3 @@
+    await Promise.allSettled(promises);
+    $('#extensions_details').toggleClass('warning', extensionLoadErrors.size > 0);
+}

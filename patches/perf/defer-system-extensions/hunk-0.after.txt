@@ -1,8 +1,9 @@
 const sortManifestsByOrder = (a, b) => parseInt(a.loading_order) - parseInt(b.loading_order) || String(a.display_name).localeCompare(String(b.display_name));
 
 // [tavern-tools] 启动加速（可见优先）：体感上「看得见」才算启动速度。
-// 第一轮只激活首屏看得见的扩展（小美化集 + 头像改写），其余全部排进队列；
-// 遮罩消失后 3 秒加载「聊天时才用」的，再过 12 秒加载「点面板才用」的。
+// 第 0 档只激活首屏必需的扩展；第 1 档（聊天必需）等首屏就绪后由浏览器空闲槽位启动；
+// 第 2 档（按需）等第 1 档完成并再次空闲后启动。打开顶部菜单/设置会提前唤醒。
+// 正常路径不按固定秒数排程：快设备空闲得早就连续推进，忙设备自动往后等；超时只做兜底。
 const stmdFirstPassExtensions = new Set([
     'third-party/ST-Model-Display',
     'third-party/SillyTavern-AvatarDeblur',
@@ -10,6 +11,168 @@ const stmdFirstPassExtensions = new Set([
 const stmdChatExtensions = new Set([
     'quick-reply', 'expressions', 'regex', 'memory', 'token-counter', 'attachments',
     'third-party/RecentRequestLog',
+    // 直接参与聊天渲染/提示词处理的第三方扩展，不能等用户打开菜单才加载。
+    'third-party/JS-Slash-Runner',
+    'third-party/ST-Prompt-Template',
 ]);
 const stmdDeferredQueue = [];
 let stmdDeferredPass = 0;
+let stmdAppReady = false;
+let stmdAppReadyWatching = false;
+// 页面持续忙、浏览器一直不给空闲槽位时的兜底；不定义各档开始时间。
+const STMD_DEFER_IDLE_FALLBACK_MS = 10000;
+let stmdDeferredWake = null;
+let stmdDeferredIntent = false;
+let stmdDeferredRunning = null;
+let stmdDeferredWakeHandler = null;
+
+function stmdPreloaderVisible() {
+    const el = document.getElementById('preloader');
+    if (!el) return false;
+    const cs = getComputedStyle(el);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && Number(cs.opacity) !== 0;
+}
+
+function stmdWaitForPreloaderGone() {
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+        };
+        const check = () => {
+            if (done) return;
+            if (!stmdPreloaderVisible()) {
+                finish();
+                return;
+            }
+            setTimeout(check, 200);
+        };
+        setTimeout(check, 0);
+    });
+}
+
+function stmdWaitForFirstScreen() {
+    if (stmdAppReady) return Promise.resolve();
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            resolve();
+        };
+        let listening = false;
+        try {
+            if (eventSource?.once) {
+                eventSource.once(event_types.APP_READY, finish);
+                listening = true;
+            }
+        } catch (error) {
+            console.warn('[tavern-tools] APP_READY 监听失败，改用首屏检测', error);
+        }
+        // 防止「检查期间事件刚触发」：注册监听后再确认一次已接住的标记。
+        if (stmdAppReady) {
+            finish();
+            return;
+        }
+        // 事件源不可用（或监听失败）时退回首屏遮罩检测；有 APP_READY 时不走这条路。
+        if (!listening) {
+            stmdWaitForPreloaderGone().then(finish);
+        }
+    });
+}
+
+function stmdWhenIdle() {
+    return new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+            if (settled) return;
+            settled = true;
+            stmdDeferredWake = null;
+            resolve();
+        };
+        const request = typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback.bind(window) : null;
+        if (request) {
+            const id = request(finish, { timeout: STMD_DEFER_IDLE_FALLBACK_MS });
+            stmdDeferredWake = () => {
+                if (settled) return;
+                settled = true;
+                try { window.cancelIdleCallback?.(id); } catch { /* ignore */ }
+                stmdDeferredWake = null;
+                resolve();
+            };
+            return;
+        }
+        // Safari / WebKit 没有 requestIdleCallback：至少让出当前帧再跑。
+        const timer = setTimeout(() => {
+            if (typeof window.requestAnimationFrame === 'function') {
+                window.requestAnimationFrame(finish);
+            } else {
+                finish();
+            }
+        }, 0);
+        stmdDeferredWake = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            stmdDeferredWake = null;
+            resolve();
+        };
+    });
+}
+
+function stmdWakeDeferredForUi() {
+    stmdDeferredIntent = true;
+    if (typeof stmdDeferredWake === 'function') stmdDeferredWake();
+    else if (!stmdDeferredRunning && stmdDeferredPass === 0) stmdStartDeferredWaves();
+}
+
+function stmdInstallDeferredWake() {
+    if (stmdDeferredWakeHandler) return;
+    stmdDeferredWakeHandler = (event) => {
+        // 只认真实用户操作：酒馆启动时会自己触发一些 click（例如自动点连接按钮），
+        // 那些程序化事件不能把延迟档提前叫醒。
+        if (!event.isTrusted) return;
+        const target = event.target;
+        if (!(target instanceof Element)) return;
+        if (!target.closest('#top-settings-holder, #top-bar, #extensionsMenuButton, #extensionsMenu')) return;
+        stmdWakeDeferredForUi();
+    };
+    document.addEventListener('click', stmdDeferredWakeHandler, true);
+}
+
+function stmdRemoveDeferredWake() {
+    if (!stmdDeferredWakeHandler) return;
+    document.removeEventListener('click', stmdDeferredWakeHandler, true);
+    stmdDeferredWakeHandler = null;
+}
+
+function stmdStartDeferredWaves() {
+    if (stmdDeferredRunning || stmdDeferredPass !== 0 || !stmdDeferredQueue.length) return stmdDeferredRunning;
+    stmdInstallDeferredWake();
+    stmdDeferredRunning = (async () => {
+        try {
+            await stmdWaitForFirstScreen();
+            for (const pass of [1, 2]) {
+                if (stmdDeferredPass >= pass) continue;
+                // 用户打开顶部菜单/设置时直接推进；否则等浏览器交出空闲槽位。
+                if (!stmdDeferredIntent) await stmdWhenIdle();
+                if (stmdDeferredPass >= pass) continue;
+                stmdDeferredPass = pass;
+                try {
+                    await activateExtensions();
+                } catch (error) {
+                    console.warn(`[tavern-tools] 第 ${pass + 1} 档延后激活失败`, error);
+                }
+            }
+        } finally {
+            stmdDeferredRunning = null;
+            if (stmdDeferredPass >= 2) {
+                stmdRemoveDeferredWake();
+                stmdDeferredIntent = false;
+            }
+        }
+    })();
+    return stmdDeferredRunning;
+}

@@ -1,11 +1,11 @@
-        if (activeExtensions.has(name)) {
-            continue;
+async function activateExtensions() {
+    // [tavern-tools] APP_READY 可能在首屏第一档加载期间就触发；先在这里接住它，
+    // 后面的延迟档调度器就不必依赖「注册监听时事件还没发生」。
+    if (!stmdAppReadyWatching) {
+        stmdAppReadyWatching = true;
+        try {
+            eventSource.once(event_types.APP_READY, () => { stmdAppReady = true; });
+        } catch (error) {
+            console.warn('[tavern-tools] APP_READY 监听失败，改用首屏检测', error);
         }
-        // [tavern-tools] 第一轮只放白名单；第二轮只放聊天档；第三轮全部放
-        if (stmdDeferredPass === 0 && !stmdFirstPassExtensions.has(name)) {
-            stmdDeferredQueue.push(entry);
-            continue;
-        }
-        if (stmdDeferredPass === 1 && !stmdChatExtensions.has(name)) {
-            continue;
-        }
+    }

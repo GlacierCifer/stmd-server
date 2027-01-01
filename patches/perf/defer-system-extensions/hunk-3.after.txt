@@ -1,0 +1,8 @@
+    await Promise.allSettled(promises);
+    $('#extensions_details').toggleClass('warning', extensionLoadErrors.size > 0);
+
+    // [tavern-tools] 第一档完成后再按事件/空闲推进后面的档；不在调用栈里 await，避免卡住酒馆启动。
+    if (stmdDeferredPass === 0 && stmdDeferredQueue.length > 0) {
+        stmdStartDeferredWaves();
+    }
+}

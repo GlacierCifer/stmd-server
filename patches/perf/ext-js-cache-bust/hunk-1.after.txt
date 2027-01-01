@@ -2,7 +2,10 @@
         // manifest.js 自己已经带了 v= 参数（例如小美化集的 bundle.js?v=1.19.43）时不要再拼一个：
         // early-bridge 的 modulepreload 用的就是 manifest.js 原样 URL；这里拼成另一个 URL 会让预载白下、真正 import 再下一遍。
         const jsPath = String(manifest.js);
-        const versionedPath = /[?&]v=/.test(jsPath)
+        // TTS 的 provider 会反向 import './index.js'（不带查询串）。入口若拼 ?v=，同一份 index.js
+        // 会被 ESM 当成两个模块，EdgeTtsProvider 在初始化前被访问（TDZ）。TTS 随酒馆本体升级，不为它做缓存破坏。
+        const skipVersion = name === 'tts';
+        const versionedPath = skipVersion || /[?&]v=/.test(jsPath)
             ? jsPath
             : `${jsPath}${jsPath.includes('?') ? '&' : '?'}v=${encodeURIComponent(String(manifest.version || '0'))}`;
         const url = `/scripts/extensions/${name}/${versionedPath}`;

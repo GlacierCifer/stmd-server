@@ -1,3 +1,25 @@
+## 0.8.135 — 2027-01-01
+
+### 启动加速：分档加载改为「首屏就绪 + 浏览器空闲」推进
+
+- 旧行为：首屏档立即；聊天档在 `APP_READY` 后固定等 3 秒；按需档在聊天档完成后再固定等 12 秒。相当于用同一套秒数套所有设备：快的设备白等，慢的设备可能恰好在最忙时开工。
+- 新行为：首屏档立即；其余档先等 `APP_READY` 并取得浏览器空闲槽位。聊天档全部结束后，再等到下一次空闲才启动按需档。正常路径不再按固定秒数开始下一档。
+- 浏览器支持 `requestIdleCallback` 时使用它；Safari / WebKit 没有该 API 时退到「让出一帧」（`setTimeout(0)` + `requestAnimationFrame`）。`requestIdleCallback` 的 timeout（10 秒）只作页面长期不空闲时的兜底，不是分档节奏。
+- 在 `activateExtensions()` 入口提前接住 `APP_READY`，避免首屏档加载较慢时错过事件后卡住；`APP_READY` 监听失败才退回首屏遮罩检测。
+- 用户打开顶部菜单、设置或扩展菜单（`#top-settings-holder` / `#top-bar` / `#extensionsMenuButton` / `#extensionsMenu`）时，会提前唤醒待加载的档，不再等空闲槽位；全部加载完后移除该点击监听。只响应真实用户点击（`event.isTrusted`），酒馆启动时自己触发的程序化 click（例如自动点连接按钮）不会误唤醒。
+- 聊天档把 `third-party/JS-Slash-Runner`、`third-party/ST-Prompt-Template` 也算进去（它们参与聊天渲染/提示词处理），不再和 TTS、向量、画图等一起等到按需档；其他第三方扩展仍在按需档。
+- 新增 `tools/test-defer-scheduler.mjs`：用假 `APP_READY`、空闲回调和点击事件直接加载补丁里的调度代码，覆盖首屏前不加载、聊天档只等空闲、按需档等聊天档完成后的下一次空闲、真实菜单点击跳过空闲、程序化 click 不唤醒、无空闲 API 时按帧推进、完成后移除监听，共 5 项。`verify:backend` 从 7 项变为 8 项（加入本测试）。
+- 补丁后文本改为 4 个 hunk（新增 `activateExtensions()` 入口的 `APP_READY` 监听），`test-materialize` 38/38 通过；本地物化后的 `extensions.js` 通过 `node --check`。
+- 升级后需要重放一次补丁才会把新调度写进酒馆源码（`POST /patches/reconcile` 或 materialize 重放）；本次云端预览部署后已重放并验证。
+- 云端实测：自然启动下 `APP_READY` 后 **37ms** 开始聊天档（旧固定等待 3 秒）；按需档在聊天档脚本结束后约 **1.8 秒**开始，包含了 `ST-Prompt-Template` 的激活钩子与下一次空闲等待（旧固定等待 12 秒）。扣住空闲回调时，首屏档后 / 聊天档后都只请求一个空闲槽位；真实点击顶部菜单可取消第二个空闲回调并立即加载按需档。自然启动 8/8、受控空闲 9/9 通过；冒烟与兼容性金丝雀通过（物化 18 个文件，0 modified/unmanaged/missing）。
+
+### 修复：TTS 入口被版本号缓存破坏后出现双模块（EdgeTtsProvider 初始化报错）
+
+- 复现：云端按需档加载 TTS 时，`tts/index.js?v=1.0.0` 与 provider 反向 import 的无查询串 `./index.js` 被 ESM 当成两个模块，`EdgeTtsProvider` 在初始化前被访问，报 `Cannot access 'EdgeTtsProvider' before initialization`；接下来 `activate` 钩子也失败。这正是之前用户启动诊断里 19.5 秒抓到的那条报错，旧调度下要到延迟档才触发，因此旧冒烟窗口经常看不到。
+- 修复：`ext-js-cache-bust` 对系统 TTS 扩展不再给入口拼 `?v=`（`addExtensionScript` 与 `callExtensionHook` 两处一致），让 TTS 入口和 provider 的相对 import 落在同一个 URL 上；其他扩展（含第三方）的缓存破坏保持不变。
+- 说明：这个报错不是新调度引入的，但新调度把按需档提前到约 13 秒开始，旧的云端冒烟等待窗口会稳定遇到它，因此本轮一起修复。
+- 云端验证：`tts/index.js` 只加载一次（`/scripts/extensions/tts/index.js`，无查询串），`activate` 钩子正常完成，不再出现 `EdgeTtsProvider` / `callExtensionHook` 报错；冒烟与兼容性金丝雀通过。
+
 ## 0.8.134 — 2027-01-01
 
 ### 修复：补丁尾标记按文件类型生成，HTML/CSS 不再泄漏可见文字
