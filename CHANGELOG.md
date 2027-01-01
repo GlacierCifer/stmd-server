@@ -1,3 +1,17 @@
+## 0.8.136 — 2027-01-01
+
+### 适配酒馆 1.20.2（补丁层；前端 1.20.0 不变）
+
+- 1.20.2 是 1.20.1 的热修（20 个提交、31 个文件）；与补丁目标重叠的只有 `public/script.js`、`public/scripts/backgrounds.js`、`src/endpoints/chats.js` 三个文件。
+- 新增官方原版归档 `upstream/files/1.20.2.json.gz`（官方 tag `1.20.2`，commit `ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4`），36 个在用补丁的 `supports` 上限从 1.20.1 扩到 1.20.2；`compatibility.json` 记录 1.20.2 声明 36 个、实测命中 36 个。
+- **`chat-append-server`**：1.20.2 把 `trySaveChat` 的并发校验从 `ctimeNs` 改为 `mtimeNs`（只改文件元数据也会更新 ctime，继续比 ctime 会误报“文件已变化”）。`/append` 自己的校验同步改用 `mtimeNs`，并注明原因；`chat-append-client` 与 1.20.2 的 `saveChat` 锚点仍命中，其余补丁目标未变。
+- **版本闸门修复**：补丁声明 `upstreamFixedIn` 且当前酒馆已达到该版本时（如 `st-6250-card-replace` 自 1.20.0 起由官方修复），不再被当作“启用但未审计”的补丁参与物化/升级预检，也不挡版本闸门。否则 1.20.x 全新安装或开关里没有显式关过它的机器会被 `version-gate` 整次拒绝（云端 1.20.2 实测闸门正是被它挡住）。
+- 其余常驻功能不受 1.20.2 改动影响：1.20.2 改动的 TTS、生图、CORS 代理、聊天导出、变量接口和前端 `Generate` 群聊参数均不在小美化集/小优化集的调用路径；后端生成恢复直接写聊天文件并轮换 `chat_metadata.integrity`，与新的 mtime 校验不冲突。小美化集的聊天顶栏、全局查找、归档/导出、音频播放均未使用被改接口。
+- 测试：`audit-originals` 17 个版本全部通过（1.20.2 36/36）；`test-originals` 17 个版本；`test-materialize` 39/39；在官方 1.20.2 原版树上实际物化 16 个目标文件、0 conflict，14 个 JS `node --check` 通过；`verify:backend` 8 项通过。
+- 升级提示：已有物化文件在部署后需重放一次（`materialize.mjs --patches materialized` 或面板补丁对账）并重启酒馆，补丁才会在 1.20.2 上重新生效。
+- 云端实测（2027-01-01）：部署 0.8.136 后重放物化 18 个文件（18 patched、0 modified/unmanaged/missing），重启后 smoke 中英文全过、compat canary 通过（37 个补丁：applied 36、official-fixed 1；23 个开关启用；物化 18/18）。
+- Docker 自定义 Python 镜像的默认 `ST_IMAGE` 从写死的 1.19.1 改为官方 `latest`（稳定版）；README 手动构建示例同步去掉写死版本。一键脚本 `--with-python` 仍会读取当前容器版本并显式传 `ST_IMAGE`；读不到版本时改为明确报错，不再默默回退到 1.19.1。
+
 ## 0.8.135 — 2027-01-01
 
 ### 启动加速：分档加载改为「首屏就绪 + 浏览器空闲」推进

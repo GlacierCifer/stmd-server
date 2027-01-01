@@ -3,7 +3,7 @@
     "target": "public/script.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
     "supports": [
-        "1.16.0-1.20.1"
+        "1.16.0-1.20.2"
     ],
     "restart": false
 }

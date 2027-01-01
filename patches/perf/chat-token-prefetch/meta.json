@@ -3,7 +3,7 @@
     "target": "public/scripts/openai.js",
     "upstream": "SillyTavern/SillyTavern 1.19.1",
     "supports": [
-        "1.13.4-1.20.1"
+        "1.13.4-1.20.2"
     ],
     "restart": false
 }

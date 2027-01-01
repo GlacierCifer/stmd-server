@@ -664,7 +664,9 @@ docker_switch_to_python_image() {
         fail "源码仓库里没有 docker/Dockerfile（$dockerfile），无法自动制作带 Python 的镜像。请先把一键脚本更新到最新再试。" 2
     fi
     stver="$(docker exec -u 0 "$CONTAINER" node -p "require('/home/node/app/package.json').version" 2>/dev/null | tr -d '\r' || true)"
-    [ -n "$stver" ] || stver="1.19.1"
+    if [ -z "$stver" ]; then
+        fail "读不到容器内的酒馆版本，无法为 --with-python 选择对应官方镜像；请确认容器在运行，或手动 docker build --build-arg ST_IMAGE=ghcr.io/sillytavern/sillytavern:<版本>。" 2
+    fi
     tag="sillytavern-stmd:${stver}"
     mirror="${TT_ALPINE_MIRROR-https://mirrors.aliyun.com/alpine}"
     build_args=(build --build-arg "ST_IMAGE=ghcr.io/sillytavern/sillytavern:${stver}")

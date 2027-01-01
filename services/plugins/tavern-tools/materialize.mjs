@@ -46,7 +46,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const enginePath = [path.join(HERE, 'boot', 'engine.mjs'), path.resolve(HERE, '..', '..', '..', 'boot', 'engine.mjs')]
     .find((candidate) => fs.existsSync(candidate));
 if (!enginePath) throw new Error('找不到补丁引擎 boot/engine.mjs');
-const { applyPatch, inRange } = await import(pathToFileURL(enginePath).href);
+const { applyPatch, inRange, versionAtLeast } = await import(pathToFileURL(enginePath).href);
 const GROUPS = ['perf', 'ios', 'logo'];
 const MARKER_TAG = '[stmd-patched: ';
 // 尾标记的三种注释写法都要认；旧版所有文件都用 `//`（HTML/CSS 也写过），必须继续能剥，
@@ -121,6 +121,7 @@ function loadPatches(ROOT) {
                 group,
                 target: String(meta.target),
                 supports: Array.isArray(meta.supports) ? meta.supports : [],
+                upstreamFixedIn: typeof meta.upstreamFixedIn === 'string' ? meta.upstreamFixedIn : '',
                 requires: Array.isArray(meta.requires) ? meta.requires : [],
                 requiresProxy: meta.requiresProxy === true,
                 defaultEnabled: meta.defaultEnabled !== false,
@@ -139,6 +140,11 @@ function enabledIds(ROOT, patches = []) {
 
 function supportedBy(patch, stVersion) {
     return Boolean(stVersion) && patch.supports.some((range) => inRange(stVersion, range));
+}
+
+/** 上游已官方修掉的补丁不再参与版本闸门/物化；否则 fresh install 会被它一直挡住。 */
+function fixedByUpstream(patch, stVersion) {
+    return Boolean(patch.upstreamFixedIn && stVersion && versionAtLeast(stVersion, patch.upstreamFixedIn));
 }
 
 /**
@@ -294,7 +300,7 @@ export function status(ROOT, ST_ROOT, { viaProxy = false, originalsDir = '' } = 
     const gitCache = new Map();
     // 和 materialize() 用同一套过滤：没审计的、只在反代下生效的补丁不参与，
     // 否则「状态」和「实际会打什么」两套口径，升到新版后会把干净文件报成被外部改过。
-    const enabled = patches.filter((p) => isEnabled(p.id));
+    const enabled = patches.filter((p) => isEnabled(p.id) && !fixedByUpstream(p, stVersion));
     const unsupported = enabled.filter((p) => !supportedBy(p, stVersion)).map((p) => p.id);
     const active = enabled.filter((p) => !unsupported.includes(p.id) && (p.requiresProxy !== true || viaProxy));
 
@@ -541,7 +547,7 @@ export function materialize(ROOT, ST_ROOT, {
 
     const patches = loadPatches(ROOT);
     const isEnabled = enabledIds(ROOT, patches);
-    const enabled = patches.filter((p) => isEnabled(p.id));
+    const enabled = patches.filter((p) => isEnabled(p.id) && !fixedByUpstream(p, stVersion));
     const unsupported = enabled.filter((p) => !supportedBy(p, stVersion));
     const proxyOnly = enabled.filter((p) => p.requiresProxy === true);
     // 版本闸门：没审计过的补丁一个都不打。strict 时整次拒绝；默认只跳过它们并把「跳过了哪些」报出来，

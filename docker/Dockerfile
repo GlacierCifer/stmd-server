@@ -4,9 +4,10 @@
 # 官方镜像基于 Alpine，只有 Node/Git 等；这里补的图像能力对应：
 #   头像缩图 / 角色卡去重 / 背景图自动压缩 / 预模糊
 # 构建（在 stmd-server 仓库根目录）：
-#   docker build -t sillytavern-stmd:1.19.1 -f docker/Dockerfile .
-# 想跟别的 ST 版本时传 --build-arg ST_IMAGE=ghcr.io/sillytavern/sillytavern:<版本>
-ARG ST_IMAGE=ghcr.io/sillytavern/sillytavern:1.19.1
+#   docker build -t sillytavern-stmd:latest -f docker/Dockerfile .
+# 默认跟随官方 latest（稳定版）；要与当前酒馆一致，传 --build-arg ST_IMAGE=ghcr.io/sillytavern/sillytavern:<版本>
+# 一键脚本 --with-python 会读取当前容器版本并显式传 ST_IMAGE，不依赖这个默认值。
+ARG ST_IMAGE=ghcr.io/sillytavern/sillytavern:latest
 FROM ${ST_IMAGE}
 
 # python3 + py3-pillow：图像处理；bash：插件生成的 services.sh 用来起维护 API / 预模糊服务。

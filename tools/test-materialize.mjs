@@ -213,6 +213,21 @@ test('版本闸门：没审计的补丁一个都不打（默认只跳过，stric
     }
 });
 
+test('官方已修掉的补丁不参与版本闸门（1.20.2）', () => {
+    cleanMine();
+    const prev = process.env.TT_ST_VERSION;
+    process.env.TT_ST_VERSION = '1.20.2';
+    try {
+        const result = status(ROOT, ST);
+        assert.equal(result.gate.ok, true, JSON.stringify(result.gate));
+        assert.ok(!result.gate.unsupported.includes('st-6250-card-replace'), JSON.stringify(result.gate));
+        assert.ok(result.files.every((f) => !f.patches.includes('st-6250-card-replace')));
+    } finally {
+        if (prev === undefined) delete process.env.TT_ST_VERSION;
+        else process.env.TT_ST_VERSION = prev;
+    }
+});
+
 test('关掉一个补丁：只重放受影响文件，其它文件不动', () => {
     cleanMine();
     materialize(ROOT, ST);

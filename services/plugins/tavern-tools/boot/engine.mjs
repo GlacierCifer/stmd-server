@@ -30,7 +30,7 @@ export function stVersion() {
 }
 
 /** 数字点分版本比较：a >= b。 */
-function versionAtLeast(a, b) {
+export function versionAtLeast(a, b) {
     const pa = String(a).split('.').map((x) => parseInt(x, 10) || 0);
     const pb = String(b).split('.').map((x) => parseInt(x, 10) || 0);
     for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {

@@ -1260,6 +1260,88 @@
         }
       },
       "absent": []
+    },
+    "1.20.2": {
+      "tag": "1.20.2",
+      "commit": "ee4bd4fd7bcafc58e35bbad0df2af8b8498859e4",
+      "archive": "files/1.20.2.json.gz",
+      "archiveSha256": "dec8638cb16108707d92629cd17b2e0cc8cfd9afd267fb19cd7b7ea6d74b3c58",
+      "archiveBytes": 496368,
+      "files": {
+        "public/css/mobile-styles.css": {
+          "sha1": "321b12451aa8b90d8a5f3b14f69b05d4b6210331",
+          "size": 14343
+        },
+        "public/index.html": {
+          "sha1": "30ca0e29d4a37bbc67b588de2803ccd4a3648dd5",
+          "size": 746236
+        },
+        "public/lib/eventemitter.js": {
+          "sha1": "72540d1c8884bf0da475ef92191508f1d4b074f5",
+          "size": 5097
+        },
+        "public/login.html": {
+          "sha1": "b11d4e06e381c7e18a5f82c12b64b8c1bfe61c1a",
+          "size": 4905
+        },
+        "public/script.js": {
+          "sha1": "85b300fcb86ff72b0fec6c42998edad7cf708665",
+          "size": 520520
+        },
+        "public/scripts/backgrounds.js": {
+          "sha1": "5f637ce960adf73779971be69a274c5a7a371e28",
+          "size": 66080
+        },
+        "public/scripts/extensions.js": {
+          "sha1": "95b38a6e5e29c3a649e398d63fba5e066a5b8787",
+          "size": 89246
+        },
+        "public/scripts/extensions/connection-manager/index.js": {
+          "sha1": "c4245d64f118f58576d0cef2286d161090486359",
+          "size": 53960
+        },
+        "public/scripts/extensions/quick-reply/index.js": {
+          "sha1": "4585308bbcc409614185501b5e389509cf50f822",
+          "size": 11538
+        },
+        "public/scripts/extensions/regex/index.js": {
+          "sha1": "c4befe9f628b6b49a398c45062003094b4ec4227",
+          "size": 86460
+        },
+        "public/scripts/extensions/shared.js": {
+          "sha1": "9ca0b8b8695df7419f466cf2d552069ddc45274e",
+          "size": 35893
+        },
+        "public/scripts/openai.js": {
+          "sha1": "815c20255a00d34499d6d59b390e161d35717d54",
+          "size": 348558
+        },
+        "public/scripts/personas.js": {
+          "sha1": "d04f71d620046db2edca402ea8b0bf9e2acf295b",
+          "size": 123727
+        },
+        "public/scripts/power-user.js": {
+          "sha1": "bade1aa10a4e147d367daa14f937c3cfd45f2070",
+          "size": 175633
+        },
+        "public/scripts/templates/welcomePanel.html": {
+          "sha1": "d5ac14d9d34f5463515eac5b1b8a3a03510fb448",
+          "size": 5548
+        },
+        "public/scripts/world-info.js": {
+          "sha1": "fa12d510063dbd5f534f038e094750406cf5573d",
+          "size": 278557
+        },
+        "src/endpoints/chats.js": {
+          "sha1": "44559f5c51a72d2d2c05be341af5bbebc14a5698",
+          "size": 52547
+        },
+        "src/endpoints/settings.js": {
+          "sha1": "6eb5704f5ebb427c6d99e241b7509d41c68af0d5",
+          "size": 13765
+        }
+      },
+      "absent": []
     }
   }
 }

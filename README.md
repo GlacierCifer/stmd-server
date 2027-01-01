@@ -141,19 +141,19 @@ curl -fsSL https://raw.githubusercontent.com/GlacierCifer/stmd-server/main/scrip
 
 ```bash
 # 1) 在 stmd-server 仓库根目录（本仓库源码所在目录）构建，约 1–2 分钟
-docker build -t sillytavern-stmd:1.19.1 -f docker/Dockerfile .
-# 想跟别的 ST 版本：加 --build-arg ST_IMAGE=ghcr.io/sillytavern/sillytavern:<版本>，tag 也改对应版本
+docker build -t sillytavern-stmd:latest -f docker/Dockerfile .
+# 默认跟随官方 latest（稳定版）；要与当前酒馆一致：加 --build-arg ST_IMAGE=ghcr.io/sillytavern/sillytavern:<你的酒馆版本>，tag 也改对应版本
 # 国内网络 apk 下载慢：再加 --build-arg ALPINE_MIRROR=https://mirrors.aliyun.com/alpine
 
 # 2) 验证镜像里 Pillow 真能导入
-docker run --rm --entrypoint python3 sillytavern-stmd:1.19.1 -c "import PIL; print('Pillow', PIL.__version__)"
+docker run --rm --entrypoint python3 sillytavern-stmd:latest -c "import PIL; print('Pillow', PIL.__version__)"
 ```
 
 然后把现有 `docker-compose.yml` 里酒馆服务的 `image:` 改成刚构建的 tag（改前备份），`container_name`、`ports`、
 四卷 `volumes` 都保持原样：
 
 ```yaml
-    image: sillytavern-stmd:1.19.1
+    image: sillytavern-stmd:latest
 ```
 
 ```bash
@@ -471,17 +471,22 @@ node tools/audit-patches.mjs --src /path/to/stsrc            # 只看结果
 node tools/audit-patches.mjs --src /path/to/stsrc --write    # 写回各补丁的 meta.supports
 ```
 
-当前审计结果（1.12.14 → 1.19.1 共 9 个版本，15 个补丁）：
+当前审计结果（1.12.14 → 1.20.2 共 17 个版本，37 个补丁）：36 个补丁支持到 1.20.2；`st-6250-card-replace` 只到 1.19.1，1.20.0 起上游已官方修复，不再参与物化，也不挡版本闸门。
 
 | 补丁 | 已审计区间 |
 |---|---|
-| defer-system-extensions | 1.13.5-1.19.1 |
-| st-wallpaper-mobile-menu | 1.15.0-1.19.1 |
-| openai-presets-lazy-client | 1.15.0-1.19.1 |
+| early-bridge / event-slow-log / lazy-character-avatars / modulepreload-core / openai-presets-lazy-server / prompt-manager-lazy-render / quick-reply-reuse / settings-get-cache / settings-payload-cache / st-logo-login / template-preload / themes-lazy-client / themes-lazy-server | 1.12.14-1.20.2 |
+| defer-system-extensions | 1.13.1-1.20.2 |
+| persona-avatar-lazy | 1.13.2-1.20.2 |
+| wi-token-budget / world-info-reuse | 1.13.3-1.20.2 |
+| chat-token-prefetch / st-wallpaper-mobile-menu-css | 1.13.4-1.20.2 |
+| persona-avatar-direct-url | 1.14.0-1.20.2 |
+| chat-append-server / openai-presets-lazy-client / st-wallpaper-mobile-menu | 1.15.0-1.20.2 |
 | st-6250-card-replace | 1.16.0-1.19.1 |
-| defer-heavy-init / ext-js-cache-bust / parallel-activate-extensions / parallel-startup-init | 1.17.0-1.19.1 |
-| openai-presets-lazy-server / quick-reply-reuse / settings-payload-cache / themes-lazy-client / themes-lazy-server / world-info-reuse | 1.12.14-1.19.1 |
-| persona-avatar-lazy | 1.19.1-1.19.1 |
+| stream-render-morph | 1.16.0-1.20.2 |
+| chat-append-client / defer-heavy-init / ext-js-cache-bust / parallel-activate-extensions / parallel-startup-init / st-logo-splash / st-logo-splash-config / st-logo-splash-custom / st-logo-welcome | 1.17.0-1.20.2 |
+| regex-disabled-no-reload | 1.19.1-1.20.2 |
+| openai-presets-lazy-connection-manager / openai-presets-lazy-shared | 1.20.0-1.20.2 |
 
 > 已删除 4 个补丁，都不再需要改酒馆源码：
 > - 生成相关 3 个（`gen-capture-server` / `gen-keepalive-openai` / `gen-stop-notify`）：

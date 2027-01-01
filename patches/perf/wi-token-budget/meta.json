@@ -4,7 +4,7 @@
     "upstream": "SillyTavern/SillyTavern 1.19.1",
     "note": "最初以为「被拒条目留在 newContent 会把后面的条目误拒」，代码复核后不成立：预算一溢出，下一轮开头就 break（有 ignoreBudget 条目时会 continue 跳过非 ignore 条目，不再做预算判断）。所以这是纯性能补丁，不改判定规则（除 BPE 边界误差）。",
     "supports": [
-        "1.13.3-1.20.1"
+        "1.13.3-1.20.2"
     ],
     "restart": false
 }
